@@ -10,6 +10,32 @@ import {
 import { DEFAULT_TOAST_DURATION } from "@/components/ui/app-toast";
 import type { NotificationDemo } from "./notifications";
 
+export const workspaceExamples = {
+  "": "Inbox · Sentry question",
+  pilot: "Chats · Recording review",
+  narrow: "280 px sidebar",
+  working: "Working + queue",
+  slow: "Slow chat switch",
+  "load-error": "Failed chat switch",
+  loading: "Destinations loading",
+  offline: "No machines online",
+  "no-projects": "No projects",
+  "send-error": "Failed first message",
+  first: "First conversation",
+  "empty-archive": "Empty archive",
+  "long-title": "Long title",
+  "long-names": "Long destinations",
+  "no-progress": "No progress",
+  two: "Goal and tasks",
+  one: "Tasks only",
+  "long-tasks": "Long checklist",
+  "empty-tasks": "Empty checklist",
+} as const;
+
+export function workspaceExample(value?: string | null) {
+  return value && Object.hasOwn(workspaceExamples, value) ? value : "";
+}
+
 export const STRESS_SAMPLES = {
   inbox: "Inbox flows",
   question: "Queue + ask",

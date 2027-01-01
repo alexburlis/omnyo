@@ -6,6 +6,7 @@ import type { NotificationDemo } from "./notifications";
 import {
   DEFAULTS,
   composerSample,
+  workspaceExample,
   type ComposerSample,
   changedKeys,
   encodeSettings,
@@ -34,6 +35,7 @@ function designURL(
   demo: NotificationDemo,
   composer: ComposerSample,
   current: boolean,
+  example: string,
 ) {
   const url = new URL(location.href);
   const design = encodeSettings(settings);
@@ -41,6 +43,9 @@ function designURL(
   if (current) url.searchParams.set("view", "current");
   else url.searchParams.delete("view");
   url.searchParams.set("design", design || "v1");
+
+  if (composer === "inbox" && example) url.searchParams.set("case", example);
+  else url.searchParams.delete("case");
 
   if (composer === "chat") url.searchParams.delete("composer");
   else url.searchParams.set("composer", composer);
@@ -82,6 +87,7 @@ function previewSize(
 }
 
 function Viewport({
+  example,
   switched,
   current,
   standalone,
@@ -94,6 +100,7 @@ function Viewport({
   glanceToggle,
   sidebarToggle,
 }: {
+  example: string;
   current: boolean;
   switched: boolean;
   standalone: boolean;
@@ -119,6 +126,7 @@ function Viewport({
     sidebarToggle,
     composer,
     compactLayout ? "compact" : "original",
+    example,
   ].join(":");
 
   useEffect(() => {
@@ -324,8 +332,14 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
     );
   });
 
+  const [example, setExample] = useState(() =>
+    workspaceExample(new URLSearchParams(location.search).get("case")),
+  );
+
   const [composer, setComposer] = useState(() =>
-    composerSample(new URLSearchParams(location.search).get("composer")),
+    current && !new URLSearchParams(location.search).has("composer")
+      ? "inbox"
+      : composerSample(new URLSearchParams(location.search).get("composer")),
   );
 
   const [original, compare] = useState(false);
@@ -340,9 +354,9 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
       history.replaceState(
         history.state,
         "",
-        designURL(settings, device, toast.demo, composer, current),
+        designURL(settings, device, toast.demo, composer, current, example),
       );
-  }, [standalone, settings, device, toast.demo, composer, current]);
+  }, [standalone, settings, device, toast.demo, composer, current, example]);
 
   useEffect(() => {
     if (status.kind !== "copied") return;
@@ -361,7 +375,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
     const text =
       action === "agent"
         ? handoff(settings)
-        : designURL(settings, device, toast.demo, composer, current);
+        : designURL(settings, device, toast.demo, composer, current, example);
 
     try {
       await navigator.clipboard.writeText(text);
@@ -540,6 +554,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
             )}
           </div>
           <Viewport
+            example={example}
             switched={switched}
             current={current}
             standalone={standalone}
@@ -555,6 +570,8 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
         </div>
         {!current && (
           <Inspector
+            example={example}
+            onExample={setExample}
             settings={settings}
             update={update}
             composer={composer}
@@ -563,6 +580,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
               setGlanceToggle(0);
               setSidebarToggle(0);
               setComposer(next);
+              setExample("");
               compare(false);
               notify({ kind: "idle" });
             }}

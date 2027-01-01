@@ -40,11 +40,19 @@ type Route = { app: App["label"]; selected: number; scope: string };
 
 export function useSceneNavigation(
   scope: string,
-  inbox?: { first: number; markRead: (id: number) => void },
+  inbox?: {
+    first: number;
+    start?: "Chats" | "Inbox";
+    markRead: (id: number) => void;
+  },
 ) {
   const [history, setHistory] = useState<{ routes: Route[]; index: number }>({
     routes: [
-      { app: inbox ? "Inbox" : "Chats", selected: inbox?.first ?? 0, scope },
+      {
+        app: inbox ? (inbox.start ?? "Inbox") : "Chats",
+        selected: inbox?.first ?? 0,
+        scope,
+      },
     ],
     index: 0,
   });

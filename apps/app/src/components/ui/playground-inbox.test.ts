@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   advance,
   inboxChats,
+  workspaceChats,
+  startConversation,
   inboxGroups,
   visibleRows,
   type Chat,
@@ -86,5 +88,67 @@ describe("Inbox playground", () => {
     expect(placement(advance(sent, id, "wait", id, 16), id)).toEqual([
       "Waiting",
     ]);
+  });
+  it("only restores children archived with their parent and keeps draft context", () => {
+    const initial = workspaceChats("pilot");
+    const child = initial.find((row) => row.id === 17)!;
+    child.draft = "Unsaved notes";
+    const removed = advance(initial, 18, "archive", 2, 1);
+    const archived = advance(removed, 3, "archive", 2, 2);
+    expect(
+      archived.filter((row) => row.archivedWith === 3).map((row) => row.id),
+    ).toEqual([17]);
+    const restored = advance(archived, 3, "archive", 2, 3);
+    expect(restored.find((row) => row.id === 17)).toMatchObject({
+      draft: "Unsaved notes",
+      archived: false,
+    });
+    expect(restored.find((row) => row.id === 18)?.archived).toBe(true);
+    expect(restored.map((row) => row.id)).toEqual(initial.map((row) => row.id));
+  });
+  it("advances exactly one queued reply and returns remaining text on interruption", () => {
+    const initial = workspaceChats("working");
+    const pilot = initial[1]!;
+    pilot.queue = ["A", "B", "C"];
+    pilot.draft = "typed";
+    const [next] = advance(initial, pilot.id, "finish", pilot.id, 10);
+    expect(next).toMatchObject({
+      draft: "typed",
+      queue: ["B", "C"],
+      flow: {
+        phase: "Working",
+        finishAt: 8010,
+        messages: [{ from: "user", text: "A" }],
+      },
+    });
+
+    for (const action of ["ask", "wait", "fail", "stop"] as const) {
+      const [stopped] = advance([next!], pilot.id, action, pilot.id, 11);
+      expect(stopped).toMatchObject({ draft: "B\n\nC\n\ntyped", queue: [] });
+      expect(stopped?.flow?.finishAt).toBeUndefined();
+    }
+  });
+  it("starts a fresh conversation with settings and moves the file out of the editor", () => {
+    const setup = {
+      project: "Studio",
+      branch: "main",
+      machine: "Mac Pro",
+      mode: "Chat",
+      fast: true,
+      permissions: "Ask",
+      model: "Sample",
+      files: ["frame.png"],
+    };
+
+    const rows = startConversation([], "First draft", setup, 0);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      project: "Studio",
+      prompt: "First draft",
+      setup: { ...setup, files: [] },
+      attachments: setup.files,
+      flow: { phase: "Working", finishAt: 8000 },
+    });
+    expect(visibleRows(rows, "Bots", false)).toHaveLength(0);
   });
 });

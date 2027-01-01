@@ -6,6 +6,7 @@ import { Scene } from "./scene";
 import { Notifications } from "./notifications";
 import {
   composerSample,
+  workspaceExample,
   changedKeys,
   decodeSettings,
   toastSample,
@@ -92,6 +93,7 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
     sidebarToggle,
     composer,
     layout,
+    example,
   ] = snapshot.split(":");
 
   const settings = decodeSettings(encoded);
@@ -150,6 +152,9 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
       {settings.refraction === 1 && <GlassLens />}
       <ComposerTimingContext.Provider value={settings}>
         <Scene
+          example={workspaceExample(
+            example ?? new URLSearchParams(location.search).get("case"),
+          )}
           composer={composerSample(
             composer || new URLSearchParams(location.search).get("composer"),
           )}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { checkManagedPreview } from "./managed-preview.mjs";
+import { checkWorkspace } from "./workspace.mjs";
 import { checkInbox } from "./inbox.mjs";
 import { checkRowActions } from "./row-actions.mjs";
 
@@ -119,6 +120,8 @@ const browser = await chromium.launch({
 
 try {
   if (!process.argv[2]) await checkManagedPreview(browser, url, expect);
+
+  if (!process.argv[2]) await checkWorkspace(browser, url, expect);
   await checkInbox(browser, url, expect);
   await checkRowActions(browser, url, expect);
 
@@ -205,6 +208,8 @@ try {
   ).toBeInViewport();
   await button("Desktop").click();
   await button("Prototype").click();
+  await expect(preview.locator("[data-flow-list=Inbox]")).toBeVisible();
+  await button("Default").click();
   await expect(preview.locator("[data-atlas-map]")).toBeVisible();
   await button("Current app").click();
   await expect(sample).toBeVisible();

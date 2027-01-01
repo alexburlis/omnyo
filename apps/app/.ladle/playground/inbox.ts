@@ -12,7 +12,25 @@ export type Flow = {
   finishAt?: number;
 };
 
+export type Setup = {
+  project: string;
+  machine: string;
+  branch: string;
+  model: string;
+  fast: boolean;
+  permissions: string;
+  mode: string;
+  files: string[];
+};
+
 export type Chat = {
+  history?: boolean;
+  setup?: Setup;
+  queue?: string[];
+  expanded?: boolean;
+  progress?: { paused: boolean; checked: boolean[] };
+  archivedWith?: number;
+  attachments?: string[];
   id: number;
   project: string;
   title: string;
@@ -36,6 +54,7 @@ export const inboxProjects = [
   "Cedar",
   "Delta",
   "Ember",
+  "Studio",
 ];
 
 export function initialFlow(phase: Phase, summary: string): Flow {
@@ -216,6 +235,75 @@ export function inboxChats(): Chat[] {
   return rows;
 }
 
+// INVARIANT: Keep the same IDs in the inbox, activity list, and simulated history.
+export function workspaceChats(example: string): Chat[] {
+  const rows = inboxChats();
+
+  if (example === "first") return [];
+  const pilot = rows[1]!;
+
+  if (example === "long-title") pilot.title = "RecordingOverlay".repeat(12);
+  pilot.prompt =
+    "Can we reuse the recording controls from Knock Twice for the desktop overlay?";
+  pilot.reply =
+    "Yes. The overlay fits in a single row. The timer has a fixed width so the controls stay put as the numbers change.";
+
+  if (example === "working")
+    pilot.flow = initialFlow("Working", "Checking the recording overlay.");
+  const tiles = rows[2]!;
+  tiles.flow = { ...tiles.flow!, unread: true };
+
+  for (const [title, description] of [
+    ["Map legend contrast", "Checked the labels against both map styles."],
+    ["Earlier tile survey", "Compared vector and raster tiles."],
+  ] as const) {
+    rows.push({
+      ...tiles,
+      id: rows.length + 1,
+      parent: tiles.id,
+      history: rows.length === 17,
+      time: rows.length === 17 ? "1d" : "6h",
+      title,
+      prompt: title,
+      reply: description,
+      flow: initialFlow("Results", description),
+    });
+  }
+
+  return example === "empty-archive"
+    ? rows.filter((row) => !row.archived)
+    : rows;
+}
+
+export function startConversation(
+  rows: Chat[],
+  text: string,
+  setup: Setup,
+  now: number,
+) {
+  const id = Math.max(18, ...rows.map((row) => row.id)) + 1;
+
+  const chat: Chat = {
+    id,
+    project: setup.project,
+    title: text.trim().slice(0, 45),
+    time: "now",
+    tone: "active",
+    prompt: text,
+    reply: "",
+    draft: "",
+    sent: [],
+    attachments: setup.files,
+    setup: { ...setup, files: [] },
+    flow: {
+      ...initialFlow("Working", "Working on your message."),
+      finishAt: now + 8000,
+    },
+  };
+
+  return [chat, ...rows];
+}
+
 export type InboxView = "Inbox" | "Bots" | "Chats";
 
 export const groups = [
@@ -256,6 +344,7 @@ export function inboxGroups(rows: Chat[]) {
 }
 
 export type FlowEvent =
+  | "stop"
   | "finish"
   | "ask"
   | "wait"
@@ -299,17 +388,63 @@ export function advance(
   if (event === "shelf")
     return replace({ flow: { ...flow, shelf: !flow.shelf } });
 
-  if (event === "archive")
-    return replace({
-      archived: !chat.archived,
-      flow: {
-        ...flow,
-        finishAt:
-          chat.archived && flow.phase === "Working" ? now + 8000 : undefined,
-      },
+  if (event === "archive") {
+    const closing = !chat.archived;
+
+    return rows.map((row) => {
+      if (
+        !row.flow ||
+        (row.id !== id &&
+          !(closing
+            ? row.parent === id && !row.archived
+            : row.archivedWith === id))
+      )
+        return row;
+
+      return {
+        ...row,
+        archived: closing,
+        archivedWith: closing && row.id !== id ? id : undefined,
+        flow: {
+          ...row.flow,
+          finishAt:
+            !closing && row.flow.phase === "Working" ? now + 8000 : undefined,
+        },
+      };
     });
+  }
 
   if (chat.archived) return rows;
+
+  if (event === "stop") {
+    return replace({
+      draft: [...(chat.queue ?? []), chat.draft].filter(Boolean).join("\n\n"),
+      queue: [],
+      flow: {
+        ...flow,
+        phase: "Results",
+        finishAt: undefined,
+        summary: "Stopped. Unsent replies are back in the editor.",
+      },
+    });
+  }
+
+  if (event === "finish" && chat.queue?.length) {
+    const [queued, ...rest] = chat.queue;
+
+    const updated = advance(
+      replace({ queue: rest }),
+      id,
+      { send: queued! },
+      selected,
+      now,
+    );
+
+    return updated.map((row) =>
+      row.id === id ? { ...row, draft: chat.draft } : row,
+    );
+  }
+
   const message = typeof event === "object" ? event.send.trim() : "";
 
   if (typeof event === "object" && !message) return rows;
@@ -345,7 +480,17 @@ export function advance(
         chat.title === "New chat" && message
           ? message.slice(0, 45)
           : chat.title,
-      draft: message && message === chat.draft.trim() ? "" : chat.draft,
+      queue: phase === "Working" ? chat.queue : [],
+      draft:
+        phase !== "Working" && chat.queue?.length
+          ? [...chat.queue, chat.draft].filter(Boolean).join("\n\n")
+          : message && message === chat.draft.trim()
+            ? ""
+            : chat.draft,
+      setup:
+        message && message === chat.draft.trim() && chat.setup
+          ? { ...chat.setup, files: [] }
+          : chat.setup,
     },
     ...rows.filter((row) => row.id !== id),
   ];

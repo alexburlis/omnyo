@@ -99,16 +99,25 @@ import { subchatAriaLabel } from "../../../../standalone-plugins/chat-topics/lib
 import atlasMap from "./atlas-map.svg?inline";
 import {
   advance,
-  inboxChats,
+  workspaceChats,
+  startConversation,
+  type Setup,
   inboxProjects,
   initialFlow,
   type Chat,
   type FlowEvent,
 } from "./inbox";
 import { InboxList, InboxMark, FlowActions } from "./inbox-list";
+import { NewChat } from "./new-chat";
+import { Recording, Reply } from "./reply";
+import {
+  ConversationOutline,
+  createPositionStore,
+} from "./conversation-outline";
 import "./scene.css";
 
 type SceneProps = {
+  example?: string;
   composer: ComposerSample;
   compactLayout: boolean;
   settings: Settings;
@@ -287,11 +296,15 @@ function placement(settings: Settings) {
 
 export function Scene(props: SceneProps) {
   return (
-    <SidebarProvider framed width="320px" className="h-dvh">
+    <SidebarProvider
+      framed
+      width={props.example === "narrow" ? "280px" : "320px"}
+      className="h-dvh"
+    >
       <Workspace
         key={
           Object.hasOwn(STRESS_SAMPLES, props.composer)
-            ? props.composer
+            ? props.composer + (props.example ?? "")
             : "basic"
         }
         {...props}
@@ -301,6 +314,7 @@ export function Scene(props: SceneProps) {
 }
 
 function Workspace({
+  example = "",
   composer,
   compactLayout,
   settings,
@@ -320,13 +334,18 @@ function Workspace({
   const inbox = composer === "inbox";
 
   const [threads, setThreads] = useState(() =>
-    inbox ? inboxChats() : scenarioChats(composer),
+    inbox ? workspaceChats(example) : scenarioChats(composer),
   );
 
   const [archiveView, setArchiveView] = useState<string | null>(null);
 
   const projects = inbox
-    ? inboxProjects
+    ? [
+        ...inboxProjects,
+        ...(threads.some((row) => row.project === "No project")
+          ? ["No project"]
+          : []),
+      ]
     : profile.busy
       ? [...defaultProjects, ...moreProjects]
       : profile.labels
@@ -354,13 +373,118 @@ function Workspace({
 
   const navigation = useSceneNavigation(
     all,
-    inbox ? { first: threads[0]!.id, markRead } : undefined,
+    inbox
+      ? {
+          first: example === "first" ? -1 : example ? 2 : 1,
+          start: example ? "Chats" : "Inbox",
+          markRead,
+        }
+      : undefined,
   );
 
   const { app, scope, selected, browsing, navigate } = navigation;
   const [query, search] = useState<string | null>(null);
   const [activity, setActivity] = useState(true);
   const active = threads.find((chat) => chat.id === selected);
+  const [positions] = useState(createPositionStore);
+  const [creating, setCreating] = useState(false);
+  const previousFocus = useRef<HTMLElement | null>(null);
+
+  const [notice, setNotice] = useState<{
+    kind: "confirm" | "undo" | "loading" | "failed";
+    id: number;
+  } | null>(null);
+
+  const [loadSimulated, setLoadSimulated] = useState(false);
+  const noticeChat = threads.find((chat) => chat.id === notice?.id);
+
+  const childCount = (id: number) =>
+    threads.filter((row) => row.parent === id && !row.archived).length;
+
+  function launch() {
+    previousFocus.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setNotice(null);
+
+    if (compact) closeMobileSidebar();
+    setCreating(true);
+  }
+
+  const shortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      !inbox ||
+      creating ||
+      event.isComposing ||
+      event.defaultPrevented ||
+      event.repeat ||
+      event.altKey ||
+      event.key.toLowerCase() !== "n"
+    )
+      return;
+
+    if (document.querySelector('[role="dialog"],[role="menu"]')) return;
+
+    if (
+      !event.metaKey &&
+      !event.ctrlKey &&
+      event.target instanceof HTMLElement &&
+      event.target.closest("input,textarea,[contenteditable=true]")
+    )
+      return;
+    event.preventDefault();
+    launch();
+  });
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => shortcut(e);
+    window.addEventListener("keydown", key);
+
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  function create(text: string, setup: Setup) {
+    const rows = startConversation(threads, text, setup, Date.now());
+    setThreads(rows);
+    setCreating(false);
+    setArchiveView(null);
+    search(null);
+    navigate({
+      app: "Chats",
+      selected: rows[0]!.id,
+      scope: scope === all ? all : setup.project,
+    });
+    requestAnimationFrame(() => editor.current?.focus());
+  }
+
+  function apply(id: number, event: FlowEvent) {
+    const now = Date.now();
+    setThreads((rows) => advance(rows, id, event, selected, now));
+  }
+
+  function act(id: number, event: FlowEvent) {
+    if (event === "archive") {
+      const closing = !threads.find((row) => row.id === id)?.archived;
+
+      if (closing && childCount(id) > 0) {
+        setNotice({ kind: "confirm", id });
+
+        return;
+      }
+
+      setNotice(closing ? { kind: "undo", id } : null);
+    }
+
+    apply(id, event);
+  }
+
+  useEffect(() => {
+    if (notice?.kind !== "undo") return;
+    const t = setTimeout(() => setNotice(null), 6500);
+
+    return () => clearTimeout(t);
+  }, [notice]);
   const editor = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -444,8 +568,7 @@ function Workspace({
   }
 
   function dispatch(event: FlowEvent) {
-    const now = Date.now();
-    setThreads((current) => advance(current, selected, event, selected, now));
+    act(selected, event);
   }
 
   const nextFinish = threads.reduce(
@@ -482,10 +605,35 @@ function Workspace({
       ? app
       : null;
 
-  function visit(id: number) {
+  const commitSelection = useEffectEvent((id: number) => {
     navigate({ selected: id, app: feed ?? "Chats" });
+    setNotice(null);
+  });
 
+  useEffect(() => {
+    if (notice?.kind !== "loading") return;
+    const timer = setTimeout(() => commitSelection(notice.id), 1400);
+
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  function visit(id: number) {
     if (compact) closeMobileSidebar();
+
+    if (
+      inbox &&
+      !loadSimulated &&
+      selected !== id &&
+      (example === "slow" || example === "load-error")
+    ) {
+      setLoadSimulated(true);
+      setNotice({ kind: example === "slow" ? "loading" : "failed", id });
+
+      return;
+    }
+
+    setNotice(null);
+    navigate({ selected: id, app: feed ?? "Chats" });
   }
 
   function filter(project: string) {
@@ -493,10 +641,15 @@ function Workspace({
     search(null);
   }
 
-  if (!active) throw new Error("Missing sample chat");
-  const currentProject = scope === all ? active.project : scope;
+  const currentProject = scope === all ? (active?.project ?? "Omnyo") : scope;
 
   function newChat(source?: Chat) {
+    if (inbox) {
+      launch();
+
+      return;
+    }
+
     const id = inbox ? threads.length + 1 : threads.length;
     setArchiveView(null);
 
@@ -602,7 +755,7 @@ function Workspace({
     </Button>
   );
 
-  const newButton = app === "Chats" && (
+  const newButton = (app === "Chats" || (inbox && app === "Inbox")) && (
     <Button
       size={compact ? "default" : "icon"}
       aria-label="New chat"
@@ -759,7 +912,13 @@ function Workspace({
                   {feed && (
                     <InboxList
                       view={feed}
-                      chats={matching}
+                      chats={threads.filter(
+                        (row) => scope === all || row.project === scope,
+                      )}
+                      query={query}
+                      onAction={act}
+                      onNew={launch}
+                      filtered={scope !== all}
                       selected={selected}
                       visit={visit}
                       archived={archiveView === feed}
@@ -1073,23 +1232,109 @@ function Workspace({
           )}
         </div>
       </Sidebar>
+      {inbox && (
+        <NewChat
+          open={creating}
+          project={currentProject}
+          projects={inboxProjects}
+          scenario={example}
+          onCreate={create}
+          onClose={() => {
+            setCreating(false);
+            requestAnimationFrame(() => {
+              const origin = previousFocus.current;
+
+              if (origin?.isConnected && origin !== document.body)
+                origin.focus();
+              else editor.current?.focus();
+            });
+          }}
+        />
+      )}
       <SidebarInset>
         <div
           data-app-content-shell=""
           data-compact-chat-chromeless={compact ? "" : undefined}
           className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
         >
-          <Conversation
-            key={active.id}
-            dispatch={dispatch}
-            composer={active.id === 0 ? composer : "chat"}
-            compactLayout={compactLayout}
-            chat={active}
-            activity={activity}
-            settings={settings}
-            editor={editor}
-            update={(patch) => update(active, patch)}
-          />
+          {notice && noticeChat && !creating && (
+            <div
+              role="status"
+              data-chat-notice=""
+              className="flex flex-wrap items-center justify-center gap-2 border-b border-border bg-secondary px-3 py-1 text-xs"
+            >
+              {notice.kind === "confirm" ? (
+                <>
+                  Archive this chat and {childCount(notice.id)} related chats?
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      apply(notice.id, "archive");
+                      setNotice({ ...notice, kind: "undo" });
+                    }}
+                  >
+                    Archive group
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setNotice(null)}
+                  >
+                    Cancel
+                  </Button>
+                </>
+              ) : notice.kind === "undo" ? (
+                <>
+                  Archived{" "}
+                  <span className="max-w-[40%] truncate">
+                    {noticeChat.title}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => act(notice.id, "archive")}
+                  >
+                    Undo
+                  </Button>
+                </>
+              ) : notice.kind === "loading" ? (
+                <>Opening {noticeChat.title}…</>
+              ) : (
+                <>
+                  Couldn’t open {noticeChat.title}.
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => visit(notice.id)}
+                  >
+                    Retry
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+          {!active ? (
+            <div className="m-auto flex flex-col items-center gap-4">
+              <h1 className="text-xl font-semibold">
+                Start your first conversation
+              </h1>
+              <Button onClick={launch}>Write a message</Button>
+            </div>
+          ) : (
+            <Conversation
+              positions={positions}
+              example={example}
+              key={active.id}
+              dispatch={dispatch}
+              composer={active.id === 0 ? composer : "chat"}
+              compactLayout={compactLayout}
+              chat={active}
+              activity={activity}
+              settings={settings}
+              editor={editor}
+              update={(patch) => update(active, patch)}
+            />
+          )}
           {compact && (
             <div
               aria-hidden="true"
@@ -1114,10 +1359,12 @@ function Workspace({
 
 function SceneTranscript({
   term,
+  managed,
   sent,
   children,
 }: {
   term: string;
+  managed: boolean;
   sent: number;
   children: ReactNode;
 }) {
@@ -1141,6 +1388,7 @@ function SceneTranscript({
       return;
     }
 
+    if (managed) return;
     const map = list.querySelector<HTMLElement>("[data-atlas-map]");
 
     if (!sent && map) {
@@ -1148,7 +1396,7 @@ function SceneTranscript({
     } else {
       anchor.scrollToBottom();
     }
-  }, [anchor, term, sent]);
+  }, [anchor, term, sent, managed]);
 
   return (
     <div
@@ -1162,6 +1410,8 @@ function SceneTranscript({
 }
 
 function Conversation({
+  example,
+  positions,
   dispatch,
   composer,
   compactLayout,
@@ -1174,6 +1424,8 @@ function Conversation({
   composer: ComposerSample;
   compactLayout: boolean;
   chat: Chat;
+  example: string;
+  positions: ReturnType<typeof createPositionStore>;
   dispatch: (event: FlowEvent) => void;
   activity: boolean;
   settings: Settings;
@@ -1181,6 +1433,8 @@ function Conversation({
   update: (patch: Partial<Chat>) => void;
 }) {
   const compact = useIsSidebarCompactViewport();
+  const [details, setDetails] = useState(false);
+  const [position] = useState(() => positions(chat.id));
   const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
   const scrolled = useToolbarScrollEdge(scrollRoot, String(chat.id));
   const showing = useIsSidebarShowing();
@@ -1298,6 +1552,18 @@ function Conversation({
           data-thread-header-pane-actions=""
           className="flex shrink-0 items-center gap-0.5"
         >
+          {chat.flow && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className={headerButton}
+              aria-label="Chat details"
+              aria-expanded={details}
+              onClick={() => setDetails(!details)}
+            >
+              <Icon name="PanelRight" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon"
@@ -1307,7 +1573,23 @@ function Conversation({
             }
             onClick={toggleArchive}
           >
-            <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} />
+            {chat.flow && !chat.archived ? (
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="size-4"
+              >
+                <rect x="3" y="3" width="18" height="18" rx="5" />
+                <path d="M12 6v9m-3-3 3 3 3-3M8 18h8" />
+              </svg>
+            ) : (
+              <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} />
+            )}
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1364,11 +1646,65 @@ function Conversation({
           </ToolbarScrollEdgeContext.Provider>
         </div>
       )}
+      {compact && chat.flow && (
+        <div className="flex h-10 shrink-0 items-center gap-2 px-2">
+          <SidebarTrigger aria-label="Open sidebar" />
+          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
+            {chat.title}
+          </h1>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label="Chat details"
+            aria-expanded={details}
+            onClick={() => setDetails(!details)}
+          >
+            <Icon name="PanelRight" />
+          </Button>
+        </div>
+      )}
+      {details && (
+        <div
+          data-chat-details=""
+          className="max-h-[28dvh] shrink-0 overflow-y-auto border-y border-border px-4 py-2 text-sm wrap-anywhere"
+        >
+          <div className="flex items-start gap-3">
+            <strong className="flex-1">{chat.title}</strong>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Close details"
+              onClick={() => setDetails(false)}
+            >
+              <Icon name="X" />
+            </Button>
+          </div>
+          <p className="text-muted-foreground">
+            {[
+              chat.project,
+              chat.setup?.machine ?? "Mac Pro",
+              chat.setup?.branch ?? "main",
+              chat.setup?.model ?? "6.3-Astra High",
+              chat.setup?.permissions ?? "Ask for approval",
+              chat.setup?.mode ?? "Chat",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        </div>
+      )}
       <PageShell
         {...THREAD_TIMELINE_SHELL_PROPS}
         scrollBehavior="bottom-anchor"
+        viewState={chat.flow ? position : undefined}
+        scrollOverlay={chat.flow ? <ConversationOutline chat={chat} /> : null}
+        footerClassName={
+          chat.flow
+            ? "op-reply-footer"
+            : THREAD_TIMELINE_SHELL_PROPS.footerClassName
+        }
         topOverlay={
-          compact ? (
+          compact && !chat.flow ? (
             <CompactScrollTitle
               enabled
               resetKey={chat.id}
@@ -1390,7 +1726,17 @@ function Conversation({
         )}
         maxWidthClassName="max-w-[var(--omnyo-chat-max-width,836px)]"
         footer={
-          chat.flow && chat.archived ? null : (
+          chat.flow ? (
+            chat.archived ? null : (
+              <Reply
+                chat={chat}
+                editor={editor}
+                update={update}
+                dispatch={dispatch}
+                scenario={example}
+              />
+            )
+          ) : (
             <SceneComposer
               sample={composer}
               compactLayout={compactLayout}
@@ -1486,6 +1832,7 @@ function Conversation({
         }
       >
         <SceneTranscript
+          managed={!!chat.flow}
           term={term}
           sent={chat.sent.length + (chat.flow?.messages.length ?? 0)}
         >
@@ -1552,6 +1899,15 @@ function Conversation({
                   </div>
                 </>
               )}
+          {chat.attachments?.map((file) => (
+            <div
+              key={file}
+              className="ml-auto inline-flex items-center gap-2 text-xs text-muted-foreground"
+            >
+              <Icon name="Paperclip" />
+              {file}
+            </div>
+          ))}
           {chat.prompt && (
             <div data-timeline-row-id="u-main">{bubble(chat.prompt)}</div>
           )}
@@ -1635,6 +1991,7 @@ function Conversation({
               {bubble(text)}
             </div>
           ))}
+          {chat.flow && <Recording chat={chat} />}
           {chat.flow?.messages.map(({ from, text }, index) => (
             <div key={index} data-timeline-row-id={"run-" + index}>
               {from === "user" ? bubble(text) : highlight(text)}

@@ -1,4 +1,12 @@
-import { useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@omnyo/shared-ui/context-menu";
+import "./inbox-list.css";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
@@ -98,7 +106,7 @@ export function InboxMark({
             : "size-[18px]",
         )}
       >
-        {marks[project]}
+        {marks[project] ?? <Icon name="Folder" className="text-[#48484d]" />}
       </span>
       {bot && (
         <span className="w-[33px] text-center text-[10px] leading-none font-extrabold tracking-[.045em]">
@@ -117,72 +125,208 @@ const tones: Record<Flow["phase"], StatusTone> = {
   Results: "success",
 };
 
+type Action = (id: number, event: FlowEvent) => void;
+
 function Row({
   chat,
   selected,
   open,
   view,
+  onAction,
+  child,
+  expanded,
+  toggle,
 }: {
   chat: Chat;
   selected: boolean;
   open: () => void;
   view: InboxView;
+  onAction: Action;
+  child?: "branch" | "last";
+  expanded?: boolean;
+  toggle?: () => void;
 }) {
   const flow = chat.flow!;
-  const unread = flow.unread && flow.phase !== "Working";
+  const unread = !!flow.unread;
   const state = flow.shelf ? "Shelf" : flow.phase;
 
+  const relation =
+    chat.parent !== undefined
+      ? chat.history
+        ? "Earlier chat"
+        : "Subchat"
+      : undefined;
+
+  const summary = !flow.bot && view === "Inbox";
+
+  const title = [
+    chat.title,
+    chat.project,
+    relation,
+    flow.bot && "Bot",
+    state,
+    unread && "Unread",
+    chat.time,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
-    <button
-      type="button"
-      data-sidebar-thread-id={chat.id}
-      data-status={state}
-      data-unread={!!unread}
-      aria-current={selected ? "page" : undefined}
-      aria-label={[
-        chat.title,
-        chat.project,
-        flow.bot ? "Bot" : null,
-        state,
-        unread ? "Unread" : null,
-        chat.time,
-      ]
-        .filter(Boolean)
-        .join(" · ")}
-      title={chat.project + " · " + chat.title + " · " + state}
-      className={cn("op-feed-row", selected && "bg-sidebar-accent")}
-      onClick={open}
-    >
-      <InboxMark project={chat.project} bot={flow.bot && view !== "Bots"} />
-      <span className="min-w-0 flex-1">
-        <span
-          className={cn(
-            "block truncate text-[13.5px] leading-[18px]",
-            unread ? "font-semibold" : flow.bot ? "font-medium" : "font-normal",
-          )}
+    <ContextMenu nativeMenu={false}>
+      <ContextMenuTrigger asChild>
+        <div
+          className="op-thread"
+          data-child-of={child ? chat.parent : undefined}
+          data-last={child === "last" || undefined}
+          onKeyDown={(event) => {
+            if (!toggle || !["ArrowLeft", "ArrowRight"].includes(event.key))
+              return;
+            event.preventDefault();
+            event.stopPropagation();
+
+            if ((event.key === "ArrowRight") !== expanded) toggle();
+          }}
         >
-          {chat.title}
-        </span>
-        {!flow.bot && view === "Inbox" && (
-          <span className="block truncate text-[12px] leading-4 text-muted-foreground">
-            {flow.summary}
-          </span>
+          <button
+            type="button"
+            data-sidebar-thread-id={chat.id}
+            data-status={state}
+            data-unread={unread}
+            data-history={chat.history}
+            aria-current={selected ? "page" : undefined}
+            aria-label={title}
+            title={title}
+            className="op-feed-row"
+            onClick={open}
+          >
+            {child ? (
+              <span
+                title={relation}
+                className="inline-flex shrink-0 text-muted-foreground"
+              >
+                <Icon
+                  name={chat.history ? "Clock" : "Bot"}
+                  className="size-3.5"
+                />
+              </span>
+            ) : toggle ? (
+              <span className="size-[18px] shrink-0" aria-hidden />
+            ) : (
+              <InboxMark project={chat.project} bot={flow.bot} />
+            )}
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-[7px]">
+                <span
+                  data-thread-title=""
+                  className={cn(
+                    "min-w-0 flex-1 truncate leading-[18px]",
+                    child ? "text-[12.5px]" : "text-[13.5px]",
+                    unread
+                      ? "font-semibold"
+                      : flow.bot
+                        ? "font-medium"
+                        : "font-normal",
+                    chat.history &&
+                      !unread &&
+                      !selected &&
+                      "text-muted-foreground",
+                  )}
+                >
+                  {chat.title}
+                </span>
+                {unread && (
+                  <span
+                    aria-label="Unread"
+                    role="img"
+                    className="size-1.5 shrink-0 rounded-full bg-success-foreground"
+                  />
+                )}
+                {!chat.archived &&
+                  flow.phase !== "Results" &&
+                  !(unread && flow.phase === "Working") &&
+                  !(view === "Inbox" && flow.phase === "Needs you") && (
+                    <StatusDot
+                      tone={tones[flow.phase]}
+                      spin={flow.phase === "Working"}
+                    />
+                  )}
+                <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
+                  {chat.time}
+                </span>
+              </span>
+              {summary && (
+                <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+                  {flow.summary}
+                </span>
+              )}
+            </span>
+          </button>
+          {toggle && (
+            <button
+              type="button"
+              className="op-family-toggle"
+              aria-expanded={expanded}
+              aria-label={
+                (expanded ? "Collapse" : "Expand") +
+                " related chats for " +
+                chat.title
+              }
+              title={
+                expanded ? "Collapse related chats" : "Expand related chats"
+              }
+              data-toggle-thread={chat.id}
+              onClick={toggle}
+            >
+              <InboxMark project={chat.project} />
+              <span className="op-family-cue">
+                <Icon name="ChevronRight" className="size-3.5" aria-hidden />
+              </span>
+            </button>
+          )}
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent aria-label="Chat actions">
+        <ContextMenuItem onSelect={open}>
+          <Icon name="MessageSquare" /> Open chat
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => onAction(chat.id, "read")}>
+          <Icon name={unread ? "MailOpen" : "Mail"} />{" "}
+          {unread ? "Mark read" : "Mark unread"}
+        </ContextMenuItem>
+        {!chat.archived && flow.phase === "Results" && (
+          <ContextMenuItem onSelect={() => onAction(chat.id, "shelf")}>
+            <Icon name={flow.shelf ? "Inbox" : "Folder"} />{" "}
+            {flow.shelf ? "Unshelve" : "Shelve"}
+          </ContextMenuItem>
         )}
-      </span>
-      {unread && (
-        <span
-          aria-label="Unread"
-          className="size-1.5 shrink-0 rounded-full bg-success-foreground"
-        />
-      )}
-      {flow.phase !== "Results" &&
-        !(view === "Inbox" && flow.phase === "Needs you") && (
-          <StatusDot tone={tones[flow.phase]} spin={flow.phase === "Working"} />
-        )}
-      <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
-        {chat.time}
-      </span>
-    </button>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => onAction(chat.id, "archive")}>
+          <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} />{" "}
+          {chat.archived ? "Restore" : "Archive"}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+function chatFamilies(rows: Chat[], matches: (row: Chat) => boolean) {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const families = new Map<number, { head: Chat; children: Chat[] }>();
+
+  for (const row of rows) {
+    const head = row.parent === undefined ? row : (byId.get(row.parent) ?? row);
+
+    const family: { head: Chat; children: Chat[] } = families.get(head.id) ?? {
+      head,
+      children: [],
+    };
+
+    if (row !== head && matches(row)) family.children.push(row);
+    families.set(head.id, family);
+  }
+
+  return [...families.values()].filter(
+    ({ head, children }) => matches(head) || children.length,
   );
 }
 
@@ -194,6 +338,10 @@ export function InboxList({
   archived,
   toggleArchive,
   searching,
+  query,
+  onAction,
+  filtered,
+  onNew,
 }: {
   view: InboxView;
   chats: Chat[];
@@ -202,6 +350,10 @@ export function InboxList({
   archived: boolean;
   toggleArchive: () => void;
   searching: boolean;
+  query: string | null;
+  onAction: Action;
+  filtered?: boolean;
+  onNew?: () => void;
 }) {
   const [folded, setFolded] = useState<Group[]>([
     "Working",
@@ -209,9 +361,36 @@ export function InboxList({
     "Shelf",
   ]);
 
-  const rows = visibleRows(chats, view, archived);
+  const [collapsed, setCollapsed] = useState<number[]>([]);
+  const [hiddenMatches, setHiddenMatches] = useState<number[]>([]);
+  const needle = query?.trim().toLowerCase() ?? "";
+  const matches = (row: Chat) => row.title.toLowerCase().includes(needle);
 
-  function render(chat: Chat) {
+  const candidates = visibleRows(chats, view, archived).filter(
+    (row) =>
+      view !== "Inbox" ||
+      row.parent === undefined ||
+      row.flow?.unread ||
+      row.flow?.phase === "Needs you" ||
+      row.flow?.phase === "Failed",
+  );
+
+  const rows = candidates.filter(matches);
+  const families = view === "Chats" ? chatFamilies(candidates, matches) : [];
+  const selectedParent = chats.find((row) => row.id === selected)?.parent;
+
+  useEffect(() => setHiddenMatches([]), [needle]);
+  useEffect(() => {
+    if (selectedParent !== undefined && view === "Chats" && !searching) {
+      setCollapsed((ids) => ids.filter((id) => id !== selectedParent));
+    }
+  }, [selected, selectedParent, view, searching]);
+
+  function render(chat: Chat, child?: "branch" | "last", hasChildren = false) {
+    const hidden = searching ? hiddenMatches : collapsed;
+    const setHidden = searching ? setHiddenMatches : setCollapsed;
+    const expanded = !hidden.includes(chat.id);
+
     return (
       <Row
         key={chat.id}
@@ -219,81 +398,122 @@ export function InboxList({
         selected={selected === chat.id}
         view={view}
         open={() => visit(chat.id)}
+        child={child}
+        expanded={expanded}
+        toggle={
+          hasChildren
+            ? () =>
+                setHidden(
+                  expanded
+                    ? [...hidden, chat.id]
+                    : hidden.filter((id) => id !== chat.id),
+                )
+            : undefined
+        }
+        onAction={onAction}
       />
     );
   }
 
   return (
-    <div className="pb-2" data-flow-list={view}>
+    <div className="flex min-h-0 flex-col" data-flow-list={view}>
       {view !== "Inbox" && (
-        <button
-          type="button"
-          aria-pressed={archived}
-          onClick={toggleArchive}
-          className="op-feed-heading mb-1"
-        >
-          <Icon
-            name={archived ? "ArrowLeft" : "Archive"}
-            className="size-3.5"
-          />
-          {archived ? "Back to " + view.toLowerCase() : "Archived"}
-          <span className="ml-auto">
-            {visibleRows(chats, view, true).length}
-          </span>
-        </button>
+        <div className="mb-1 shrink-0">
+          <button
+            type="button"
+            aria-pressed={archived}
+            onClick={toggleArchive}
+            className="op-feed-heading"
+          >
+            <Icon
+              name={archived ? "ArrowLeft" : "Archive"}
+              className="size-3.5"
+            />
+            {archived ? "Back to " + view.toLowerCase() : "Archived"}
+            <span className="ml-auto">
+              {visibleRows(chats, view, true).length}
+            </span>
+          </button>
+        </div>
       )}
-      {!rows.length && (
-        <p className="p-3 text-center text-sm text-muted-foreground">
-          {searching
-            ? "No matches"
-            : archived
-              ? "Nothing archived"
-              : "Nothing here yet"}
-        </p>
-      )}
-      {view !== "Inbox"
-        ? rows.map(render)
-        : inboxGroups(rows).map(({ label, rows: items }) => {
-            const open = searching || !folded.includes(label);
-            const unread = items.filter((row) => row.flow?.unread).length;
+      <div className="min-h-0 overflow-y-auto overscroll-contain pb-2">
+        {!rows.length && (
+          <div className="p-3 text-center text-sm text-muted-foreground">
+            {searching
+              ? "No matches"
+              : archived
+                ? "Nothing archived"
+                : view === "Chats"
+                  ? filtered
+                    ? "No chats in this project"
+                    : "No chats yet"
+                  : "Nothing here yet"}
+            {!searching && !archived && view === "Chats" && onNew && (
+              <div className="mt-2">
+                <Button size="sm" onClick={onNew}>
+                  <Icon name="MessageSquarePlus" /> Start a chat
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+        {view === "Chats"
+          ? families.map(({ head, children }) => (
+              <Fragment key={head.id}>
+                {render(head, undefined, children.length > 0)}
+                {!(searching ? hiddenMatches : collapsed).includes(head.id) &&
+                  children.map((child, index) =>
+                    render(
+                      child,
+                      index === children.length - 1 ? "last" : "branch",
+                    ),
+                  )}
+              </Fragment>
+            ))
+          : view === "Bots"
+            ? rows.map((chat) => render(chat))
+            : inboxGroups(rows).map(({ label, rows: items }) => {
+                const open = searching || !folded.includes(label);
+                const unread = items.filter((row) => row.flow?.unread).length;
 
-            return (
-              <section key={label} className="mb-0.5">
-                <button
-                  className="op-feed-heading"
-                  type="button"
-                  aria-expanded={open}
-                  disabled={searching}
-                  onClick={() =>
-                    setFolded(
-                      open
-                        ? [...folded, label]
-                        : folded.filter((item) => item !== label),
-                    )
-                  }
-                >
-                  {label}
-                  <Icon
-                    name="ChevronRight"
-                    className={cn("size-3", open && "rotate-90")}
-                  />
-                  <span className="ml-auto inline-flex items-center gap-1.5">
-                    {label === "Needs you" ? (
-                      <span className="size-1.5 rounded-full bg-status-needs-you" />
-                    ) : (
-                      unread > 0 && (
-                        <span className="text-[11px] font-medium text-success-foreground">
-                          {unread} unread
-                        </span>
-                      )
-                    )}
-                    {items.length}
-                  </span>
-                </button>
-                {open && items.map(render)}
-              </section>
-            );
-          })}
+                return (
+                  <section key={label} className="mb-0.5">
+                    <button
+                      className="op-feed-heading"
+                      type="button"
+                      aria-expanded={open}
+                      disabled={searching}
+                      onClick={() =>
+                        setFolded(
+                          open
+                            ? [...folded, label]
+                            : folded.filter((item) => item !== label),
+                        )
+                      }
+                    >
+                      {label}
+                      <Icon
+                        name="ChevronRight"
+                        className={cn("size-3", open && "rotate-90")}
+                      />
+                      <span className="ml-auto inline-flex items-center gap-1.5">
+                        {label === "Needs you" ? (
+                          <span className="size-1.5 rounded-full bg-status-needs-you" />
+                        ) : (
+                          unread > 0 && (
+                            <span className="text-[11px] font-medium text-success-foreground">
+                              {unread} unread
+                            </span>
+                          )
+                        )}
+                        {items.length}
+                      </span>
+                    </button>
+                    {open && items.map((chat) => render(chat))}
+                  </section>
+                );
+              })}
+      </div>
     </div>
   );
 }
