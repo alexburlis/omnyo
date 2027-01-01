@@ -63,6 +63,10 @@ import {
   useIsSidebarShowing,
   useSidebarActions,
 } from "@/components/ui/sidebar";
+import {
+  ToolbarScrollEdgeContext,
+  useToolbarScrollEdge,
+} from "@/components/layout/useToolbarScrollEdge";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
 import { CompactScrollTitle } from "@/components/thread/CompactScrollTitle";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
@@ -90,16 +94,14 @@ import {
   projectName,
   scenario,
 } from "./scenarios";
-import {
-  ChatSpinner,
-  ProjectOrbit,
-} from "../../../../standalone-plugins/chat-topics/components/chat-spinner";
+import { ChatSpinner } from "../../../../standalone-plugins/chat-topics/components/chat-spinner";
 import { subchatAriaLabel } from "../../../../standalone-plugins/chat-topics/lib/subchat-label";
 import atlasMap from "./atlas-map.svg?inline";
+import type { Chat } from "./inbox";
 import "./scene.css";
 
 type SceneProps = {
-  composer: ComposerSample;
+  composer: Exclude<ComposerSample, "inbox">;
   compactLayout: boolean;
   settings: Settings;
   replay: number;
@@ -120,22 +122,6 @@ function SidebarMark({ tone }: { tone: StatusTone }) {
 }
 
 const defaultProjects = ["Atlas", "Notebook", "Studio"];
-
-type Chat = {
-  id: number;
-  project: string;
-  title: string;
-  time: string;
-  tone: StatusTone;
-  prompt: string;
-  reply: string;
-  parent?: number;
-  pinned?: boolean;
-  archived?: boolean;
-  archiveDismissed?: boolean;
-  sent: string[];
-  draft: string;
-};
 
 function sample(
   project: string,
@@ -394,9 +380,12 @@ function Workspace({
 
   useEffect(() => {
     if (glanceToggle !== 0) {
-      toggleGlance(false);
+      // INVARIANT: The preset reconnects ResizeObserver before it can measure the starting height.
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => toggleGlance(false));
+      });
 
-      return;
+      return () => cancelAnimationFrame(frame);
     }
 
     if (composer !== "review") return;
@@ -692,16 +681,14 @@ function Workspace({
                             defaultOpen={label !== "Archive"}
                           >
                             <h3 className="ctf-heading">
-                              <CollapsibleTrigger className="ctf-shelf-toggle">
-                                <span className="ctf-heading-label">
-                                  {label}
-                                </span>
+                              <CollapsibleTrigger className="op-feed-heading group">
+                                <span className="truncate">{label}</span>
                                 <Icon
                                   name="ChevronRight"
                                   aria-hidden
-                                  className="ctf-shelf-chevron"
+                                  className="size-3 shrink-0 group-aria-expanded:rotate-90"
                                 />
-                                <span className="ctf-heading-count">
+                                <span className="ml-auto tabular-nums">
                                   {rows.length}
                                 </span>
                               </CollapsibleTrigger>
@@ -742,10 +729,6 @@ function Workspace({
                                                 <ProjectBadge
                                                   project={chat.project}
                                                 />
-                                                {activity &&
-                                                  chat.tone === "active" && (
-                                                    <ProjectOrbit />
-                                                  )}
                                               </span>
                                             )}
                                             {activity && scope !== all && (
@@ -756,6 +739,11 @@ function Workspace({
                                             <span className="ctf-title">
                                               {chat.title}
                                             </span>
+                                            {activity &&
+                                              scope === all &&
+                                              chat.tone === "active" && (
+                                                <StatusDot tone="active" spin />
+                                              )}
                                             {chat.pinned && (
                                               <Icon
                                                 name="Pin"
@@ -991,6 +979,8 @@ function Workspace({
       <SidebarInset>
         <div
           data-app-content-shell=""
+          inert={compact && openMobile}
+          aria-hidden={(compact && openMobile) || undefined}
           data-compact-chat-chromeless={compact ? "" : undefined}
           className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
         >
@@ -1093,6 +1083,8 @@ function Conversation({
   update: (patch: Partial<Chat>) => void;
 }) {
   const compact = useIsSidebarCompactViewport();
+  const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
+  const scrolled = useToolbarScrollEdge(scrollRoot, String(chat.id));
   const showing = useIsSidebarShowing();
   const [find, setFind] = useState<string | null>(null);
   const profile = scenario(composer);
@@ -1121,6 +1113,7 @@ function Conversation({
     const message = chat.draft.trim();
 
     if (!message) return;
+
     update({
       draft: "",
       ...(glanceExample(composer) && { tone: "active", archived: false }),
@@ -1162,7 +1155,7 @@ function Conversation({
       </>
     ) : (
       <>
-        {!showing && <SidebarTrigger />}
+        {!showing && <SidebarTrigger aria-label="Show sidebar" />}
         <span className="inline-flex min-w-0 max-w-[36%] items-center gap-1.5 text-xs text-muted-foreground">
           <Icon name="Folder" className="size-4 shrink-0" />
           <span className="truncate">{chat.project}</span>
@@ -1173,6 +1166,10 @@ function Conversation({
         </h1>
       </>
     );
+
+  function toggleArchive() {
+    update({ archived: !chat.archived });
+  }
 
   const headerActions =
     find !== null ? null : (
@@ -1197,7 +1194,7 @@ function Conversation({
             aria-label={
               chat.archived ? "Restore current chat" : "Archive current chat"
             }
-            onClick={() => update({ archived: !chat.archived })}
+            onClick={toggleArchive}
           >
             <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} />
           </Button>
@@ -1224,9 +1221,7 @@ function Conversation({
                 <Icon name={chat.pinned ? "PinOff" : "Pin"} />
                 {chat.pinned ? "Unpin" : "Pin"} chat
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => update({ archived: !chat.archived })}
-              >
+              <DropdownMenuItem onSelect={toggleArchive}>
                 <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} />
                 {chat.archived ? "Restore" : "Archive"} chat
               </DropdownMenuItem>
@@ -1238,19 +1233,22 @@ function Conversation({
 
   return (
     <div
+      ref={setScrollRoot}
       data-chat-scroll-under={compact ? undefined : ""}
       className="flex min-h-0 flex-1 flex-col"
     >
       {!compact && (
         <div data-chat-header="" className="contents">
-          <AppPageHeader
-            surface="chat"
-            dense
-            ownsWindowTopLeft={false}
-            isWindowDragRegion={false}
-            center={headerCenter}
-            actions={headerActions}
-          />
+          <ToolbarScrollEdgeContext.Provider value={scrolled}>
+            <AppPageHeader
+              surface="chat"
+              dense
+              ownsWindowTopLeft={false}
+              isWindowDragRegion={false}
+              center={headerCenter}
+              actions={headerActions}
+            />
+          </ToolbarScrollEdgeContext.Provider>
         </div>
       )}
       <PageShell

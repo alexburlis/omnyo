@@ -1,0 +1,42 @@
+body.omnyo-app-shell > #playground {
+  height: 100%;
+}
+[data-workspace-footer] {
+  background: var(--background);
+  box-shadow: 0 -7px 12px var(--background);
+  width: 100%;
+  min-width: 0;
+  margin-inline: auto;
+  padding-bottom: max(8px, var(--omnyo-effective-safe-bottom, 0px));
+}
+[data-workspace-footer] [data-flow-actions] {
+  min-width: 0;
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+  max-height: 22dvh;
+  overflow: auto;
+}
+[data-workspace-footer] [data-flow-actions] button {
+  font-size: 12px;
+  min-height: 24px;
+  height: auto;
+  padding: 3px 6px;
+}
+@media (max-width: 470px), (max-height: 550px) {
+  [data-workspace-footer] [data-flow-actions] {
+    gap: 2px;
+    flex-wrap: wrap;
+    max-height: 24dvh;
+  }
+  [data-workspace-footer] [data-flow-actions] > div {
+    gap: 4px;
+  }
+  [data-workspace-footer] [data-flow-actions] button {
+    padding-inline: 4px;
+  }
+}

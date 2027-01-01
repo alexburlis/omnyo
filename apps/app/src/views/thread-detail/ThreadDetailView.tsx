@@ -41,8 +41,10 @@ import {
   useMemo,
   useRef,
   useState,
+  useContext,
   type ReactNode,
 } from "react";
+import { ThreadSurfaceOverridesContext } from "@/lib/thread-actions/thread-surface-overrides";
 import { nanoid } from "nanoid";
 import { useSystemProviderInfo } from "@/hooks/queries/system-queries";
 import { useImmediateRouteNavigate } from "@/components/ui/app-route-anchor";
@@ -736,6 +738,7 @@ function ThreadDetailViewContent(
   props: ThreadRoutePathArgs & { timelineEnabled: boolean },
 ) {
   const { projectId, threadId, timelineEnabled } = props;
+  const surface = useContext(ThreadSurfaceOverridesContext);
 
   const { isFocused, navigateInPane, onRequestClose, isBoundedPane } =
     usePaneContext();
@@ -3743,7 +3746,7 @@ function ThreadDetailViewContent(
         <AppNavigationHostProvider capabilities={appNavigationCapabilities}>
           <DecisionTimelineProvider value={decisionTimeline}>
             <ThreadDetailSecondaryContent
-              footer={composerFooter}
+              footer={surface?.footer(thread.id) ?? composerFooter}
               takeover={
                 <ThreadDecisionViewLayer
                   threadId={thread.id}
