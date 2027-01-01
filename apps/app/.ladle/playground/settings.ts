@@ -10,7 +10,38 @@ import {
 import { DEFAULT_TOAST_DURATION } from "@/components/ui/app-toast";
 import type { NotificationDemo } from "./notifications";
 
+import { decisionExamples, requestStates } from "./decision-examples";
+
+export const workspaceExamples = {
+  "": "Inbox · Sentry question",
+  ...decisionExamples,
+  ...requestStates,
+  pilot: "Chats · Recording review",
+  narrow: "280 px sidebar",
+  working: "Working + queue",
+  slow: "Slow chat switch",
+  "load-error": "Failed chat switch",
+  loading: "Destinations loading",
+  offline: "No machines online",
+  "no-projects": "No projects",
+  "send-error": "Failed first message",
+  first: "First conversation",
+  "empty-archive": "Empty archive",
+  "long-title": "Long title",
+  "long-names": "Long destinations",
+  "no-progress": "No progress",
+  two: "Goal and tasks",
+  one: "Tasks only",
+  "long-tasks": "Long checklist",
+  "empty-tasks": "Empty checklist",
+} as const;
+
+export function workspaceExample(value?: string | null) {
+  return value && Object.hasOwn(workspaceExamples, value) ? value : "";
+}
+
 export const STRESS_SAMPLES = {
+  inbox: "Inbox flows",
   question: "Queue + ask",
   sidebar: "Busy sidebar",
   history: "Long chat",
@@ -35,6 +66,8 @@ export const BASIC_SAMPLES = {
 export const COMPOSER_SAMPLES = { ...BASIC_SAMPLES, ...STRESS_SAMPLES };
 
 export const SCENARIO_NOTES: Record<keyof typeof STRESS_SAMPLES, string> = {
+  inbox:
+    "Reply to a bot. Its chat stays open. Open another chat within eight seconds to see an unread result. Use Simulate to ask again, wait or fail.",
   glance: "Open Glance while the route checks are running.",
   archive:
     "Compare the archive actions with Original. Try Not ready or Archive.",

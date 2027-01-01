@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { lazy, Suspense, useLayoutEffect, useSyncExternalStore } from "react";
 import { SheetDurationContext } from "@omnyo/shared-ui/responsive-overlay";
 import { GlassLens } from "@/components/ui/glass-lens";
 import { ComposerTimingContext } from "@/components/promptbox/ComposerBannerStack";
@@ -6,12 +6,15 @@ import { Scene } from "./scene";
 import { Notifications } from "./notifications";
 import {
   composerSample,
+  workspaceExample,
   changedKeys,
   decodeSettings,
   toastSample,
   type SettingKey,
 } from "./settings";
 import styles from "./preview.css?inline";
+
+const WorkspaceApp = lazy(() => import("./workspace-app"));
 
 let remoteDesign = "";
 
@@ -92,9 +95,26 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
     sidebarToggle,
     composer,
     layout,
+    example,
   ] = snapshot.split(":");
 
   const settings = decodeSettings(encoded);
+
+  const sample = composerSample(
+    composer || new URLSearchParams(location.search).get("composer"),
+  );
+
+  const showStudies = standalone && sample !== "inbox" && Boolean(snapshot);
+  useLayoutEffect(() => {
+    if (!showStudies) return;
+    const root = document.documentElement;
+    const dark = root.classList.contains("dark");
+    root.classList.add("dark");
+
+    return () => {
+      root.classList.toggle("dark", dark);
+    };
+  }, [showStudies]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -144,25 +164,45 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
 
   if (!snapshot && standalone && window !== window.parent) return null;
 
+  const scenario = workspaceExample(
+    example ?? new URLSearchParams(location.search).get("case"),
+  );
+
   return (
     <SheetDurationContext.Provider value={settings.sheet}>
       <style>{styles}</style>
       {settings.refraction === 1 && <GlassLens />}
       <ComposerTimingContext.Provider value={settings}>
-        <Scene
-          composer={composerSample(
-            composer || new URLSearchParams(location.search).get("composer"),
-          )}
-          compactLayout={layout === "compact"}
-          settings={settings}
-          replay={Number(replay) || 0}
-          glanceToggle={Number(glanceToggle) || 0}
-          sidebarToggle={Number(sidebarToggle) || 0}
-        />
+        {sample === "inbox" ? (
+          <Suspense
+            fallback={
+              <p role="status" className="p-6 text-muted-foreground">
+                Opening sample chat…
+              </p>
+            }
+          >
+            <WorkspaceApp
+              key={scenario}
+              example={scenario}
+              replay={Number(replay) || 0}
+              glanceToggle={Number(glanceToggle) || 0}
+              sidebarToggle={Number(sidebarToggle) || 0}
+            />
+          </Suspense>
+        ) : (
+          <Scene
+            composer={sample}
+            compactLayout={layout === "compact"}
+            settings={settings}
+            replay={Number(replay) || 0}
+            glanceToggle={Number(glanceToggle) || 0}
+            sidebarToggle={Number(sidebarToggle) || 0}
+          />
+        )}
       </ComposerTimingContext.Provider>
       {snapshot && (
         <Notifications
-          standalone={standalone}
+          standalone={standalone && sample !== "inbox"}
           demo={toastSample(toast)}
           replay={Number(toastReplay) || 0}
           duration={settings.toastDuration}

@@ -19,16 +19,39 @@ detail behind them. When the two disagree, the code is right; fix the page.
 
 Run `pnpm design:play` from the repository root and open
 [the playground](http://127.0.0.1:61019/). This starts a loopback-only Vite
-server that rebuilds after local edits. **Current app** opens a sample
-conversation using local fixtures. The built playground includes the conversation
-in the initial HTML. You can read it while the editor and controls load. When
-the live conversation opens, it uses the same messages from
-`.ladle/playground/sample-messages.ts` in the app workspace.
-Switch to **Prototype** for the design controls. Switching back preserves the
-selected sample conversation. The prototype editor is also in **Start here →
-Playground** in the [component catalog](../../apps/app/.ladle/catalog/README.md).
+server that bundles the UI for local and managed previews. Saving a source
+change queues a rebuild. The editor reloads automatically when it succeeds.
+The selected design and device stay in the URL. Sample conversations reset.
 
-1. **Prototype** opens with the Onyx glass composer over a transit map.
+**Live** means the page matches the latest successful build. **Updating**
+keeps the previous preview available while the build waits or runs.
+**Build failed** leaves that preview open until the next successful edit.
+**Disconnected** means the connection dropped. A **Static build** is a
+snapshot without automatic updates.
+
+- **Current app** starts loading alongside the editor by default. The initial HTML displays the
+  conversation from `.ladle/playground/sample-messages.ts` while the controls load.
+  It mounts the app's route tree, styles,
+  sidebar plugins, timeline and composer against local sample data. Select
+  a chat, change device size or open Settings to inspect the UI. The
+  preview follows this checkout, including uncommitted changes saved to disk.
+  It never updates Git or connects to a coordinator. Actions that need a
+  real server and native desktop integrations are unavailable.
+- **[Prototype](http://127.0.0.1:61019/?composer=inbox&case=pilot)** runs
+  the same app routes and local shell as Current app. The experimental
+  chat list, new conversation menu, progress summaries and compact reply
+  field are enabled here. Choose a **Workspace state** under **Glass**.
+  See the [chat workspace guide](chat-workspace.md) for all 170 interaction cases, including [file approval](http://127.0.0.1:61019/?composer=inbox&case=file) and [unconfirmed delivery](http://127.0.0.1:61019/?composer=inbox&case=uncertain).
+- **Studies** opens isolated examples for tuning glass, motion, typography,
+  queue and notification components. Saved component links keep their original
+  settings. These studies also run in **Start here → Playground** in the
+  [component catalog](../../apps/app/.ladle/catalog/README.md).
+
+For changes to the current app, edit production components. Keep sample
+responses in the shared story fixtures. Use a prototype only for deliberate
+design variations.
+
+1. Studies opens with the Onyx glass composer over a transit map.
    Scroll the chat to see the colours change beneath the composer or select
    **Latest** to reach the last message. Adjust composer blur, opacity and
    reflection, header blur, and the opacity and blur of menus and toasts.
@@ -75,6 +98,28 @@ Playground** in the [component catalog](../../apps/app/.ladle/catalog/README.md)
 The preview changes only the sample. It cannot change a saved theme, send a
 chat, write source or publish a release. It renders browser menus. macOS
 controls native menu layout and timing.
+
+### Inbox flows
+
+Open [Inbox flows](http://127.0.0.1:61019/?composer=inbox) or choose **Prototype** and set
+**Glass → Workspace state** to **Inbox · Sentry question**. The conversation and sidebar share local sample
+data. Reload the page to start over. Nothing is sent to a bot or saved to a
+real chat.
+
+- **Reply in place.** Answer the Sentry question or type a reply. The same
+  conversation stays open while its row moves from Needs you to Bots. For a
+  normal chat, try Retry failed uploads. Its row moves to Working.
+- **Follow a run.** Replies and retries finish after eight seconds. Before
+  then, try **Ask again**, **Wait**, **Fail** or **Finish**. A new question
+  or failure moves the same row back to Needs you. Resume a wait or retry a
+  failure. Bots keeps the full run list across projects.
+- **Read a result.** Open another conversation before a run finishes. Its
+  result gets a green dot. Opening the row clears it. Mark a result unread
+  or move it to Shelf. Working, Waiting and Shelf start collapsed.
+- **Browse Chats.** Ordinary conversations appear newest activity first with
+  their times visible. Reading, shelving and restoring preserve that order.
+  Switch projects or search to narrow the list. Use **Archived** in Chats or
+  Bots to find and restore archived items.
 
 ## Change a shared default
 

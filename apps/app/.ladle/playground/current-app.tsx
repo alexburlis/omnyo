@@ -155,26 +155,38 @@ function SampleThreads({ children }: { children: ReactNode }) {
   return ready ? children : null;
 }
 
-createRoot(document.getElementById("root")!).render(
-  <MemoryRouter initialEntries={[entry]}>
-    <Provider>
-      <SettingsStoryFixtures hosts={SHELL_STORY_HOSTS}>
-        <ShellStoryFixtures scope={INBOX_SIDEBAR_SCOPE} routePath={entry}>
-          <SampleThreads>
-            <QuickCreateProjectProvider>
-              <TooltipProvider>
-                <AppCommandProvider>
-                  <RouteNavigationProvider>
-                    <PreviewCommands />
-                    <AppRoutes />
-                    <AppToaster />
-                  </RouteNavigationProvider>
-                </AppCommandProvider>
-              </TooltipProvider>
-            </QuickCreateProjectProvider>
-          </SampleThreads>
-        </ShellStoryFixtures>
-      </SettingsStoryFixtures>
-    </Provider>
-  </MemoryRouter>,
-);
+export function SampleApp({
+  route = entry,
+  children,
+}: {
+  route?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <MemoryRouter initialEntries={[route]} useTransitions={false}>
+      <Provider>
+        <SettingsStoryFixtures hosts={SHELL_STORY_HOSTS}>
+          <ShellStoryFixtures scope={INBOX_SIDEBAR_SCOPE} routePath={route}>
+            <SampleThreads>
+              <QuickCreateProjectProvider>
+                <TooltipProvider>
+                  <AppCommandProvider>
+                    <RouteNavigationProvider>
+                      <PreviewCommands />
+                      {children ?? <AppRoutes />}
+                      <AppToaster />
+                    </RouteNavigationProvider>
+                  </AppCommandProvider>
+                </TooltipProvider>
+              </QuickCreateProjectProvider>
+            </SampleThreads>
+          </ShellStoryFixtures>
+        </SettingsStoryFixtures>
+      </Provider>
+    </MemoryRouter>
+  );
+}
+
+export function mountCurrentApp() {
+  createRoot(document.getElementById("root")!).render(<SampleApp />);
+}

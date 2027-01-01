@@ -77,9 +77,8 @@ export interface SidebarResizeContextValue {
   setWidth: (width: number) => void;
 }
 
-const SidebarResizeContext = createContext<SidebarResizeContextValue | null>(
-  null,
-);
+export const SidebarResizeContext =
+  createContext<SidebarResizeContextValue | null>(null);
 
 export function SidebarResizeProvider({
   value,

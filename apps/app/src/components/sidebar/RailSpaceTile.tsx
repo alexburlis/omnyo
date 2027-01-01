@@ -54,6 +54,7 @@ export function RailSpaceTile({
   label,
   item,
   agentsActive,
+  currentSpace,
   isShowing = false,
   openInPaneNumbers = [],
   badge,
@@ -72,6 +73,7 @@ export function RailSpaceTile({
   label: string;
   item: SidebarNavigationItem | undefined;
   agentsActive: boolean;
+  currentSpace?: SidebarSpace;
   isShowing?: boolean;
   openInPaneNumbers?: readonly number[];
   badge?: ExperimentalPluginNavPanelBadge;
@@ -140,7 +142,11 @@ export function RailSpaceTile({
   const shortcut = command && shortcuts.get(command);
 
   const active =
-    id === "agents" ? agentsActive : sidebarSpaceForPath(pathname) === id;
+    currentSpace !== undefined
+      ? currentSpace === id
+      : id === "agents"
+        ? agentsActive
+        : sidebarSpaceForPath(pathname) === id;
 
   const badgeCount = railBadgeHasMark(badge) ? railBadgeCount(badge) : 0;
   const unreadDot = badge?.dot === true;

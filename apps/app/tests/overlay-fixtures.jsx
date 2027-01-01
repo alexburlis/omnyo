@@ -134,6 +134,149 @@ export async function ChartHint() {
   }
 }
 
+export async function ShortWorkspace() {
+  return workspaceLayers(true);
+}
+
+export async function WorkspaceOverlays() {
+  return workspaceLayers(false);
+}
+
+async function workspaceLayers(short) {
+  const { Reply, Recording } = await import("../.ladle/playground/reply");
+  const { NewChat } = await import("../.ladle/playground/new-chat");
+
+  const { workspaceChats, inboxProjects } =
+    await import("../.ladle/playground/inbox");
+
+  const { AppCommandProvider } =
+    await import("../src/components/commands/AppCommandProvider");
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, enabled: false } },
+  });
+
+  const chat = workspaceChats("pilot")[1];
+
+  function WorkspaceControls() {
+    const [open, setOpen] = useState(false);
+
+    return (
+      <QueryClientProvider client={client}>
+        <AppCommandProvider>
+          <button aria-label="New chat" onClick={() => setOpen(true)}>
+            New chat
+          </button>
+          <NewChat
+            open={open}
+            project="Omnyo"
+            projects={inboxProjects}
+            scenario="pilot"
+            onCreate={() => {}}
+            onClose={() => setOpen(false)}
+          />
+          <div className="op-reply-footer">
+            <Reply
+              chat={chat}
+              scenario="pilot"
+              dispatch={() => {}}
+              update={() => {}}
+            />
+          </div>
+          <Recording chat={chat} />
+        </AppCommandProvider>
+      </QueryClientProvider>
+    );
+  }
+
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "position:fixed;inset:0";
+  const root = createRoot(host);
+  const samples = [];
+
+  async function panel(selector) {
+    for (let i = 0; i < 100 && !document.querySelector(selector); i++)
+      await nextFrame();
+    await settle();
+    const surface = document.querySelector(selector);
+
+    if (!surface || host.contains(surface))
+      throw new Error("Missing portaled workspace layer " + selector);
+    samples.push(window.inspectGeometry(surface));
+
+    return surface;
+  }
+
+  async function dismiss(surface) {
+    surface.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    for (let i = 0; i < 80 && surface.isConnected; i++) await nextFrame();
+    await settle();
+
+    if (surface.isConnected) throw new Error("Workspace overlay did not close");
+  }
+
+  function open(selector) {
+    const button = document.querySelector(selector);
+    assertReachable(button);
+    button.focus();
+    button.click();
+  }
+
+  try {
+    root.render(
+      <TooltipProvider>
+        <WorkspaceControls />
+      </TooltipProvider>,
+    );
+    await settle();
+
+    if (short) {
+      open('[data-summary="Goal"]');
+      const surface = await panel('[role="dialog"]');
+      assertReachable(surface.querySelector("button"));
+      await dismiss(surface);
+
+      return samples;
+    }
+
+    for (const selector of [
+      '[data-summary="Goal"]',
+      'button[aria-label="Expand preview"]',
+    ]) {
+      const trigger = host.querySelector(selector);
+      trigger.scrollIntoView({ block: "center" });
+      await settle();
+      open(selector);
+      const surface = await panel('[role="dialog"]');
+      assertReachable(surface.querySelector("button"));
+      await dismiss(surface);
+    }
+
+    open('button[aria-label="New chat"]');
+    const dialog = await panel(".nc-dialog");
+    open('.nc-dialog button[aria-label="More chat options"]');
+    const nested = await panel(".nc-menu");
+    assertReachable(nested.querySelector("button"));
+    await dismiss(nested);
+
+    if (!dialog.isConnected) throw new Error("Dismissed both layers");
+    await dismiss(dialog);
+
+    return samples;
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+}
+
 export async function Playground() {
   const { Preview } = await import("../.ladle/playground/preview");
   const host = document.body.appendChild(document.createElement("div"));
