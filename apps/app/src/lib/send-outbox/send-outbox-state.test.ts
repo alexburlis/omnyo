@@ -529,7 +529,7 @@ it("tracks the first connected send and clears its turn-start on failure", async
 it("keeps a busy-thread follow-up continuously in the queue cache across delivery, settle, and stale reads", async () => {
   const outbox = await import("./send-outbox");
   const { stageTimelineFollowUp } = await import("./stage-timeline-follow-up");
-  const { pendingQueueFollowUps } = await import("./timeline-submissions");
+  const { projectThreadDelivery } = await import("./timeline-submissions");
   const { readStagingFollowUps } = await import("./staging-follow-ups");
 
   const { beginPendingQueuedMessagesRead } =
@@ -603,13 +603,13 @@ it("keeps a busy-thread follow-up continuously in the queue cache across deliver
     "qtm_delivered",
   ]);
   expect(
-    pendingQueueFollowUps(
+    projectThreadDelivery(
       activeThread.id,
       "active",
       readStagingFollowUps(),
       outbox.readSendOutboxSnapshot(),
       cachedAfterSettle,
-    ),
+    ).localQueue,
   ).toEqual([]);
   expect(queuedMessageRenderKey(queryClient, "qtm_delivered")).toBe(
     `optimistic-queued-${entry.submissionId}`,

@@ -337,9 +337,11 @@ export function applyCreatedThread({
   queryClient: QueryClient;
   request: AppCreateThreadRequest;
   thread: ThreadResponse;
-}): void {
+}): Promise<void> {
+  applyCreateThreadResult({ queryClient, request, thread });
+
   if (thread.queuedMessageCount > 0) {
-    void prefetchThreadQueuedMessages({
+    return prefetchThreadQueuedMessages({
       queryClient,
       threadId: thread.id,
       load: (signal) =>
@@ -350,7 +352,7 @@ export function applyCreatedThread({
     });
   }
 
-  applyCreateThreadResult({ queryClient, request, thread });
+  return Promise.resolve();
 }
 
 export function useCreateThread(options?: { showErrorToast?: boolean }) {
@@ -392,7 +394,10 @@ export function useCreateThread(options?: { showErrorToast?: boolean }) {
 
         // INVARIANT: A failed detail read cannot undo a durable send receipt.
         if (accepted !== null)
-          return { id: accepted.threadId, pendingDetails: request };
+          return {
+            id: accepted.threadId,
+            pendingDetails: { ...request, input: accepted.input },
+          };
       }
 
       return sdk.threads.spawn(thread);
@@ -408,7 +413,7 @@ export function useCreateThread(options?: { showErrorToast?: boolean }) {
       );
 
       if (!("pendingDetails" in thread))
-        applyCreatedThread({ queryClient, request: variables, thread });
+        void applyCreatedThread({ queryClient, request: variables, thread });
     },
   });
 }

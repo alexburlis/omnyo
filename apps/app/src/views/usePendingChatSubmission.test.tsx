@@ -14,6 +14,7 @@ import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import {
   threadDetailBootstrapQueryKey,
   threadQueryKey,
+  threadQueuedMessagesQueryKey,
   threadTimelineQueryKey,
 } from "@/hooks/queries/query-keys";
 import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
@@ -102,6 +103,106 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("usePendingChatSubmission", () => {
+  it.each([0, 1])(
+    "keeps the accepted bubble until a missing initial prompt is reconciled with %i queued",
+    async (queuedMessageCount) => {
+      const thread = makeThreadResponse({
+        id: "fast-" + queuedMessageCount,
+        projectId: REQUEST.projectId,
+        queuedMessageCount,
+      });
+
+      const submissionId = "sub_0123456789abcdef0123456789abcdef";
+      const held = createDeferredPromise<void>();
+
+      const timeline = vi.fn(async () => {
+        await held.promise;
+
+        return {
+          rows: [
+            {
+              kind: "conversation",
+              role: "user",
+              turnRequest: { submissionId },
+            },
+          ],
+        };
+      });
+
+      mocks.create.mockResolvedValueOnce({
+        id: thread.id,
+        pendingDetails: {
+          ...REQUEST,
+          input: REQUEST.input.map((part) => ({ ...part, submissionId })),
+        },
+      });
+      vi.mocked(prefetchThreadOpen).mockImplementationOnce(
+        async (client, id) => {
+          client.setQueryData(threadDetailBootstrapQueryKey(id), thread);
+          client.setQueryData(threadQueryKey(id), thread);
+          client.setQueryData(threadQueuedMessagesQueryKey(id), []);
+          await client.prefetchQuery({
+            queryKey: threadTimelineQueryKey(id),
+            staleTime: Infinity,
+            queryFn: timeline.mockResolvedValueOnce({ rows: [] }),
+          });
+        },
+      );
+      const { result } = renderSubmission();
+      await act(async () => result.current.handleSubmit(REQUEST));
+      const id = mocks.navigate.mock.calls[0]?.[0].threadId;
+      expect(timeline).toHaveBeenCalledTimes(2);
+      expect(getPendingChatSnapshot(id)).toMatchObject({
+        status: "opening",
+        messages: [{ status: "accepted" }],
+      });
+      await act(async () => held.resolve());
+      expect(getPendingChatSnapshot(id)).toMatchObject({
+        status: "ready",
+        messages: [{ status: "accepted" }],
+      });
+      expect(mocks.create).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("keeps the accepted bubble while the initial queue response is held", async () => {
+    const thread = makeThreadResponse({
+      id: "await-queue",
+      projectId: REQUEST.projectId,
+      queuedMessageCount: 1,
+    });
+
+    const held = createDeferredPromise<void>();
+    mocks.create.mockResolvedValueOnce({
+      id: thread.id,
+      pendingDetails: REQUEST,
+    });
+    vi.mocked(prefetchThreadOpen).mockImplementationOnce(async (client, id) => {
+      client.setQueryData(threadDetailBootstrapQueryKey(id), thread);
+      client.setQueryData(threadQueryKey(id), thread);
+      client.setQueryData(threadTimelineQueryKey(id), { rows: [] });
+      await Promise.resolve();
+    });
+    mocks.applyCreatedThread.mockImplementationOnce(async ({ queryClient }) => {
+      await held.promise;
+      queryClient.setQueryData(threadQueuedMessagesQueryKey(thread.id), [
+        { origin: "app" },
+      ]);
+    });
+    const { result } = renderSubmission();
+    await act(async () => result.current.handleSubmit(REQUEST));
+    const id = mocks.navigate.mock.calls[0]?.[0].threadId;
+    expect(getPendingChatSnapshot(id)).toMatchObject({
+      status: "opening",
+      messages: [{ status: "accepted" }],
+    });
+    await act(async () => held.resolve());
+    expect(getPendingChatSnapshot(id)).toMatchObject({
+      status: "ready",
+      messages: [{ status: "accepted" }],
+    });
+  });
+
   it.each(["ready", "open-failed"])(
     "keeps a durable receipt accepted when the real route is %s",
     async (status) => {

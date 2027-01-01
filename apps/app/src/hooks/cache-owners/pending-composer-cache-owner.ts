@@ -14,6 +14,7 @@ import {
   sidebarNavigationQueryKey,
   threadDetailBootstrapQueryKey,
   threadQueryKey,
+  threadQueuedMessagesQueryKey,
   threadsQueryKey,
 } from "../queries/query-keys";
 import { withoutDispatchedSubmissions } from "./pending-sent-messages";
@@ -485,10 +486,19 @@ export function retainPendingComposerQueuedMessage(
   rows.set(row.id, { row, accepted: options?.accepted === true });
 }
 
+// INVARIANT: Scope revisions to the query lifetime. A cancelled read can still resolve after a later refresh and consume the delivery/removal receipts it needs.
+const queueReads = new WeakMap<object, { issued: number; applied: number }>();
+
 export function beginPendingQueuedMessagesRead(
   queryClient: QueryClient,
   threadId: string,
 ): (fetched: ThreadQueuedMessage[]) => ThreadQueuedMessage[] {
+  const queryKey = threadQueuedMessagesQueryKey(threadId);
+  const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+  const reads = query && (queueReads.get(query) ?? { issued: 0, applied: 0 });
+
+  if (query && reads) queueReads.set(query, reads);
+  const version = reads ? ++reads.issued : 0;
   const pending = pendingQueuedMessagesByClient.get(queryClient)?.get(threadId);
   const acceptedBeforeRead = new Set<string>();
 
@@ -498,8 +508,17 @@ export function beginPendingQueuedMessagesRead(
     }
   }
 
-  return (fetched) =>
-    withoutDispatchedSubmissions(
+  return (fetched) => {
+    if (
+      reads &&
+      (version < reads.applied ||
+        queryClient.getQueryCache().find({ queryKey, exact: true }) !== query)
+    )
+      return queryClient.getQueryData<ThreadQueuedMessage[]>(queryKey) ?? [];
+
+    if (reads) reads.applied = version;
+
+    return withoutDispatchedSubmissions(
       queryClient,
       threadId,
       mergePendingComposerQueuedMessages(
@@ -509,6 +528,7 @@ export function beginPendingQueuedMessagesRead(
         acceptedBeforeRead,
       ),
     );
+  };
 }
 
 export function releasePendingComposerQueuedMessage(

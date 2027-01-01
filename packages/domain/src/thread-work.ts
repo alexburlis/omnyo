@@ -499,7 +499,9 @@ export function queuedMessageWork(
       label:
         waiting?.kind === "plugin"
           ? waiting.reason
-          : "A message is queued to continue the work.",
+          : waiting?.kind === "thread-busy" && waiting.starting
+            ? "Starting your message."
+            : "A message is queued to continue the work.",
       phase: "queued",
       actor: { kind: "agent", id: context.threadId, label: "Agent queue" },
       ...(waiting?.kind === "plugin" && { heldBy: waiting.pluginId }),

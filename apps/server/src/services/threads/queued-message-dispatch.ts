@@ -46,7 +46,7 @@ export interface QueueWaitPluginDirectory {
 }
 
 export type QueuedMessageDispatchWake =
-  | { kind: "thread-ready"; threadId: string; newChat?: boolean }
+  | { kind: "thread-ready"; threadId: string }
   | { kind: "turn-started"; threadId: string }
   | { kind: "workspace-ready"; threadId: string }
   | { kind: "provisioning-ended"; threadId: string }
@@ -319,7 +319,7 @@ async function executePreparedQueuedMessageDispatch(
 
       return;
     case "thread-ready":
-      await runThreadReadyDispatch(deps, wake.threadId, wake.newChat);
+      await runThreadReadyDispatch(deps, wake.threadId);
 
       return;
     case "turn-started":
@@ -376,13 +376,12 @@ async function executePreparedQueuedMessageDispatch(
 async function runThreadReadyDispatch(
   deps: QueueDispatchDeps,
   threadId: string,
-  newChat = false,
 ): Promise<void> {
   try {
     await deps.lifecycleDedupers.queuedMessageDispatch.run(
       threadId,
       async () => {
-        await sendNextQueuedMessageIfPresent(deps, { threadId, newChat });
+        await sendNextQueuedMessageIfPresent(deps, { threadId });
         await dispatchExplicitResume(deps, threadId);
       },
     );

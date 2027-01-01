@@ -557,7 +557,19 @@ export async function acceptSubmission(
     const acceptance = await prepareQueuedMessageAcceptance(deps, {
       actor: args.actor,
       protectedResume: !!args.protection,
-      payload: request.action.message,
+      // INVARIANT: Keep the signed/replay payload intact. Only the persisted input is stamped, so retries from older clients still match the original digest.
+      payload:
+        args.actor.kind === "owner" &&
+        !args.protection &&
+        !request.action.diffReview
+          ? {
+              ...request.action.message,
+              input: request.action.message.input.map((part) => ({
+                ...part,
+                submissionId: request.submissionId,
+              })),
+            }
+          : request.action.message,
       thread: privateId ? { ...thread, environmentId: privateId } : thread,
     });
 
@@ -623,6 +635,16 @@ export async function acceptSubmission(
     deps,
     {
       ...threadRequest,
+      ...(args.actor.kind === "owner" &&
+      threadRequest.origin === "app" &&
+      !args.protection
+        ? {
+            input: threadRequest.input.map((part) => ({
+              ...part,
+              submissionId: request.submissionId,
+            })),
+          }
+        : {}),
       actor: args.actor,
       ownerUserId,
       ...(args.actor.kind === "plugin"
