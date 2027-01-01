@@ -3169,7 +3169,7 @@ try {
 
       assert.equal(rest.moving, !rest.reduce, label + " respects motion preference");
       assert.equal(rest.running, !rest.reduce, label + " only runs with motion");
-      assert.equal(rest.opacity, "1", label + " working opacity");
+      assert.equal(rest.opacity, "0.5", label + " working opacity");
       assert.equal(await current.locator(".ct-age").count(), 0, label + " spinner replaces age");
       assert.ok(rest.left < rest.title, label + " spinner leads the title");
       await current.hover({ position: { x: 30, y: 10 } });
@@ -3366,6 +3366,7 @@ try {
           arc: Boolean(rim.querySelector(".ctf-orbit-svg path")),
           timing: getComputedStyle(rim).animationTimingFunction,
           thickness: rim.querySelector(".ctf-orbit-svg path").getAttribute("stroke-width"),
+          surface: getComputedStyle(rim.closest(".ctf-row-surface")).opacity,
           opacity: getComputedStyle(rim).opacity,
           icon: getComputedStyle(icon).opacity,
           title: getComputedStyle(title).opacity,
@@ -3383,7 +3384,8 @@ try {
       arc: true,
       timing: "linear",
       thickness: "1.25",
-      opacity: "0.85",
+      surface: "0.5",
+      opacity: "1",
       icon: "1",
       title: "1",
       moving: true,
@@ -3472,6 +3474,13 @@ try {
     );
     const completed = page.locator('[data-feed-row="active"] .ctf-orbit-done');
     await completed.waitFor();
+    assert.equal(
+      await completed.evaluate(
+        (mark) => getComputedStyle(mark.closest(".ctf-row-surface")).opacity,
+      ),
+      "1",
+      "The whole row returns to full opacity on completion",
+    );
     assert.equal(await orbit.count(), 0, "The spinner stops on completion");
     await completed.waitFor({ state: "detached" });
     assert.equal(
