@@ -20,11 +20,14 @@ import {
   type ThreadExecutionSource,
   type Thread,
 } from "@omnyo/domain";
+import type { InboxActor } from "../inbox/actor.js";
+import { isLiveParentThread } from "./thread-parent.js";
 import { ApiError } from "../../errors.js";
 import type { AppDeps } from "../../types.js";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
 import {
   clampPermissionModeToHost,
+  getHostPermissionCeiling,
   isHostPermissionCeilingConflictError,
   resolveEnvironmentHostId,
 } from "../hosts/permission-ceiling.js";
@@ -98,6 +101,55 @@ function getStoredThreadExecutionOptions(
     serviceTier: queued.serviceTier,
     source: "client/turn/requested",
   };
+}
+
+export function shouldKeepChildAutoReview(
+  deps: Pick<AppDeps, "db" | "providerRegistry">,
+  actor: InboxActor | undefined,
+  child: {
+    parentThreadId?: string | null;
+    originKind?: Thread["originKind"];
+    providerId: string;
+  },
+): boolean {
+  if (
+    actor?.kind !== "thread" ||
+    actor.threadId !== child.parentThreadId ||
+    child.originKind != null ||
+    !deps.providerRegistry
+      .getSupportedPermissionModes(child.providerId)
+      ?.includes("auto")
+  )
+    return false;
+
+  const parent = getThread(deps.db, actor.threadId);
+
+  return (
+    parent !== null &&
+    isLiveParentThread({ parentThread: parent }) &&
+    getLastExecutionOptions(deps, parent.id)?.permissionMode === "auto" &&
+    getHostPermissionCeiling(
+      deps,
+      resolveEnvironmentHostId(deps, parent.environmentId),
+    ) !== "accept-edits"
+  );
+}
+
+export function childMessageExecutionInput<
+  T extends { permissionMode?: PermissionMode },
+>(
+  deps: Pick<AppDeps, "db" | "providerRegistry">,
+  args: { actor?: InboxActor; thread: Thread; payload: T },
+): T {
+  if (
+    args.payload.permissionMode === "accept-edits" &&
+    shouldKeepChildAutoReview(deps, args.actor, args.thread) &&
+    getStoredThreadExecutionOptions(deps, args.thread)?.permissionMode ===
+      "auto"
+  )
+    return { ...args.payload, permissionMode: "auto" };
+
+  return args.payload;
 }
 
 export function resolveExistingThreadPermissionMode(

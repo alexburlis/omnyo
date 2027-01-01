@@ -22,8 +22,9 @@
   reads stdin) instead of quoting it inline; `omnyo thread fork` takes it too.
   Pass the intended project explicitly; the CLI does not infer it from
   context variables, and when `--project` is missing the error prints the
-  current thread's project ID to add. Omitted execution flags use remembered project defaults;
-  without a remembered model, Omnyo resolves the selected provider and its reported
+  current thread's project ID to add. Omit `--permission-mode` for child chats
+  so they inherit the parent's reviewer. Without a remembered model, Omnyo
+  resolves the selected provider and its reported
   default model on the target machine.
 - Make a scripted `omnyo thread spawn` safe to retry with `--submission-id <id>`
   (`sub_` plus 32 lowercase hex digits, such as `sub_$(openssl rand -hex 16)`).
@@ -51,7 +52,7 @@
 - Omit `--base-branch` for Omnyo's default. A named branch uses
   `origin/<name>` unless the local branch has commits it lacks; use
   `refs/heads/<name>` to force the local branch. It applies to `--new-environment
-worktree` only; a provider takes its branch through `--environment-inputs`.
+  worktree` only; a provider takes its branch through `--environment-inputs`.
 - Spawn also accepts `--title`, `--origin-kind`, `--source-thread`,
   `--source-seq-end`, `--agent-context-seed`, and `--json`.
 - Add repeatable `--file <path>` / `--image <path>` flags for structured prompt
@@ -75,8 +76,8 @@ worktree` only; a provider takes its branch through `--environment-inputs`.
   thread links back to its source (`originKind: "handoff"`, `sourceThreadId`); its composer
   shows Continued from, the source shows Continued in, and `omnyo thread show`
   prints `Continued from: THREAD_ID`. Use `omnyo thread spawn --provider PROVIDER
---model MODEL --environment ENV_ID --origin-kind handoff --source-thread
-THREAD_ID --prompt 'Continue from @thread:THREAD_ID ...'` for the same thread
+  --model MODEL --environment ENV_ID --origin-kind handoff --source-thread
+  THREAD_ID --prompt 'Continue from @thread:THREAD_ID ...'` for the same thread
   creation through the CLI, or `threads.spawn` through the SDK.
 - Use `omnyo thread fork <source-thread-id>` to clone a provider session. The
   fork inherits the source conversation in its timeline. It creates an idle
@@ -196,37 +197,40 @@ THREAD_ID --prompt 'Continue from @thread:THREAD_ID ...'` for the same thread
   capped at 35MB, empty files are rejected with `attachment_empty`, and
   image/heic or image/heif uploads
   are rejected (convert them to JPEG or PNG first). `omnyo project attachment
-download <project-id> <attachment-path> --client-file <path>` writes existing
+  download <project-id> <attachment-path> --client-file <path>` writes existing
   attachment bytes on the CLI machine. There is no project-attachment list or
   per-file remove API.
 - Use `omnyo project attachment retain <source-project-id> <owner-thread-id>
-<paths...>` to retain up to 24 existing attachments without sending a prompt.
+  <paths...>` to retain up to 24 existing attachments without sending a prompt.
   The owning thread may belong to another project; attachment bytes stay in
   the source project. Repeated claims are safe. Same-project thread forks
   preserve ownership, and deleting the last owning thread releases it.
   Missing, pending or expired paths reject the whole request.
 - `omnyo project history|reorder` exposes project prompt recall and sidebar order.
 - Use `omnyo project show|update|delete` for one project. Use `omnyo project source
-update|delete` for one source. Use `omnyo project branches` for branch data.
+  update|delete` for one source. Use `omnyo project branches` for branch data.
 - Direct environment inspection accepts any environment ID: use `omnyo environment
-status|branches|paths|diff|diff-files|diff-file|diff-patch <id>` and `omnyo
-environment pull-request show <id>`. Diff commands require an explicit target
+  status|branches|paths|diff|diff-files|diff-file|diff-patch <id>` and `omnyo
+  environment pull-request show <id>`. Diff commands require an explicit target
   and the matching merge-base or commit flags; all support `--json`.
 - `omnyo environment pull-request ready|draft|merge` manages pull-request state;
   `omnyo environment archive-threads` bulk-archives an environment's threads.
 - Use `omnyo environment show|update|commit` for environment metadata
   and Git changes. Check live help before a commit or merge.
-- Spawned child threads inherit permission from explicit flags, then the
-  parent thread's last execution, then project defaults. The parent's mode is
-  a hard ceiling: an explicit flag can lower it but never exceed it.
+- Ordinary child chats inherit the live parent's last permission mode before
+  project defaults. When the parent runs in **Approve for me** (`auto`), its
+  agent cannot switch a child to manual review by passing
+  `--permission-mode accept-edits` on spawn. The same applies to a parent
+  follow-up while the child still uses `auto`. Direct user choices take
+  precedence. The provider must support `auto` and machine limits still apply.
 - Public permission modes are `accept-edits`, `auto`, and `full`.
   `accept-edits` keeps workspace sandboxing and asks the user to review
   escalations. `auto` keeps the same workspace sandbox while using the
   provider's automatic reviewer. `full` explicitly bypasses sandbox and
   approval protections. Plan mode remains separate. The product default is
   `auto` when no inherited or project default applies.
-- Subagents inherit the parent's permission mode by default;
-  `--permission-mode full` only takes effect when the parent itself runs full.
+- Never request `--permission-mode full` to avoid a prompt. It removes the
+  workspace sandbox and requires separate authority.
 - Use `--parent-self` to require chat context. `--parent-thread <thread-id>`
   must match the calling chat when one is present.
 - A child's questions go to its parent chat as messages, not to the owner. The
@@ -235,9 +239,7 @@ environment pull-request show <id>`. Diff commands require an explicit target
   thread-operation.md.
 - A parent can live in a different project. Pass `--project <other-id>` with
   `--parent-self` to delegate work in another repository; the child still
-  reports back to its parent and inherits its permission mode by default, adapted
-  to the child provider's supported modes. Explicit requests and recorded modes
-  take precedence over inheritance; the host permission ceiling still applies.
+  reports back to its parent and follows the same permission rules.
 - If provider or model choice matters, inspect options with `omnyo provider list`
   and `omnyo provider models <provider-id>`. Both accept `--machine <id-or-name>`
   (alias `--host`) or `--environment <id>` to inspect the machine where work

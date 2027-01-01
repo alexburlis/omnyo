@@ -25,6 +25,7 @@ import {
 } from "@omnyo/db";
 import {
   type ExplicitHandle,
+  threadSchema,
   MACHINE_ACCESS_REQUEST_HEADER,
   INBOX_CALLER_AUTOMATION_HEADER,
   INBOX_CALLER_THREAD_HEADER,
@@ -44,12 +45,18 @@ import {
   registerHostRpcResponder,
   type HostRpcHandlerResult,
 } from "../helpers/host-rpc.js";
+import {
+  registerTestHostRpcCapture,
+  waitForQueuedCommand,
+} from "../helpers/commands.js";
 import { readJson } from "../helpers/json.js";
 import {
   seedEnvironment,
   seedPrimaryHost,
   seedThread,
   seedThreadFixture,
+  seedThreadRuntimeState,
+  seedTurnStarted,
 } from "../helpers/seed.js";
 import {
   acknowledgeTerminalOpen,
@@ -1288,6 +1295,74 @@ describe("one-time child launch from a worker chat", () => {
       owner: ownerAccess(harness),
     };
   }
+
+  it.each(["full", "auto", "accept-edits"] as const)(
+    "preserves the cross-machine access check before inheriting review on a %s machine",
+    async (ceiling) => {
+      await withTestHarness(async (harness) => {
+        const { thread, headers, hostA, hostB, owner } = fixture(harness);
+        registerTestHostRpcCapture(harness, {
+          hostId: hostB.host.id,
+          sessionId: hostB.session.id,
+        });
+        seedThreadRuntimeState(harness.deps, {
+          threadId: hostA.thread.id,
+          environmentId: hostA.environment.id,
+          providerThreadId: "provider-parent",
+          permissionMode: "auto",
+        });
+        seedTurnStarted(harness.deps, {
+          threadId: hostA.thread.id,
+          environmentId: hostA.environment.id,
+          providerThreadId: "provider-parent",
+          turnId: "turn-parent",
+        });
+        harness.db
+          .update(hosts)
+          .set({ maxPermissionMode: ceiling })
+          .where(eq(hosts.id, hostB.host.id))
+          .run();
+
+        const launch = harness.rawApp.request(
+          ...jsonPost(
+            "/api/v1/threads",
+            { ...thread, permissionMode: "accept-edits" },
+            headers,
+          ),
+        );
+
+        if (ceiling !== "full") {
+          expect((await launch).status).toBe(403);
+          expect((await owner.state()).requests).toEqual([]);
+
+          return;
+        }
+
+        const id = await owner.requestId();
+        expect((await owner.state()).requests[0]?.detail).toContain(
+          "Approve for me",
+        );
+        expect(
+          (await owner.submit("decide", { id, decision: "once" })).status,
+        ).toBe(200);
+        const child = threadSchema.parse(await readJson(await launch));
+
+        const start = await waitForQueuedCommand(
+          harness,
+          ({ command }) =>
+            command.type === "thread.start" && command.threadId === child.id,
+        );
+
+        expect(start.command).toMatchObject({
+          options: {
+            permissionMode: "auto",
+            permissionScope: "workspace",
+            approvalReviewer: "automatic",
+          },
+        });
+      });
+    },
+  );
 
   it("holds the original request, allows only an owner decision and grants no further access", async () => {
     await withTestHarness(async (harness) => {

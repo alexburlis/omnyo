@@ -104,6 +104,7 @@ import {
   type ThreadCreateServiceRequestInput,
   type ThreadCreateServiceRequest,
 } from "./thread-create-request.js";
+import { shouldKeepChildAutoReview } from "./thread-execution-plan.js";
 import { resolveDispatchAuthor } from "./dispatch-author.js";
 import {
   deriveForkTitle,
@@ -1583,6 +1584,15 @@ export async function createThreadFromRequest(
       "Cannot fork: source has no active session to clone",
     );
   }
+
+  if (
+    request.permissionMode === "accept-edits" &&
+    request.launchedByThreadId &&
+    request.origin !== "plugin" &&
+    !options.privateId &&
+    shouldKeepChildAutoReview(deps, request.actor, request)
+  )
+    request.permissionMode = "auto";
 
   const createArgs = {
     environmentId,

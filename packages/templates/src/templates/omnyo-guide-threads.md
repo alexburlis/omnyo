@@ -298,7 +298,11 @@ Spawning:
   accept-edits uses workspace sandboxing with user-reviewed escalation. auto uses
   the same workspace sandbox with provider-native automatic review. full is the
   explicit sandbox and approval bypass. Plan mode is separate from permissions.
-  Subagents inherit the parent's permission mode by default, adapted to the child provider's supported modes. Explicit requests and a thread's recorded mode take precedence; nesting a thread does not cap its permissions. The host permission ceiling still applies.
+  Omit --permission-mode when spawning a child to inherit the parent's reviewer.
+  When the parent runs in Approve for me (auto), an agent's accept-edits flag
+  keeps automatic review for ordinary child launches and follow-ups to children
+  still using auto. Direct user choices, provider support and machine limits apply.
+  Never request full to avoid a prompt.
   Inside a chat, a regular spawn automatically creates a child of the calling chat.
   A fork keeps its history source and attaches to the chat that launched it.
   For a handoff, specify the calling chat as the source. Its successor shows

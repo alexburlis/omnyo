@@ -8,9 +8,14 @@ import {
   getProjectExecutionDefaults,
   listThreadsWithPendingInteractionState,
   setExperiments,
+  updateHost,
   upsertProjectExecutionDefaults,
 } from "@omnyo/db";
-import { defaultExperiments, threadSchema } from "@omnyo/domain";
+import {
+  defaultExperiments,
+  INBOX_CALLER_THREAD_HEADER,
+  threadSchema,
+} from "@omnyo/domain";
 import { sidebarBootstrapResponseSchema } from "@omnyo/server-contract";
 import { waitForQueuedCommand } from "../helpers/commands.js";
 import { availableModelFixture } from "../helpers/available-models.js";
@@ -21,6 +26,7 @@ import {
   seedHostSession,
   seedPrimaryHost,
   seedProjectWithSource,
+  seedThreadFixture,
   seedThreadRuntimeState,
   seedThread,
 } from "../helpers/seed.js";
@@ -33,6 +39,150 @@ describe("public thread default routes", () => {
     provisionHostMock.mockReset();
     resumeHostMock.mockReset();
   });
+
+  it.each([
+    { caller: "agent", parent: "auto", expected: "auto" },
+    { caller: "user", parent: "auto", expected: "accept-edits" },
+    { caller: "agent", parent: "accept-edits", expected: "accept-edits" },
+    { caller: "agent", parent: "full", expected: "accept-edits" },
+    {
+      caller: "agent",
+      parent: "auto",
+      limit: "machine",
+      expected: "accept-edits",
+    },
+    {
+      caller: "agent",
+      parent: "auto",
+      limit: "provider",
+      expected: "accept-edits",
+    },
+  ] as const)(
+    "resolves an explicit Accept Edits child launch %o",
+    async (scenario) => {
+      const { caller, parent, expected } = scenario;
+      const limit = "limit" in scenario ? scenario.limit : null;
+      await withTestHarness(async (harness) => {
+        const { environment, project, thread, host } =
+          seedThreadFixture(harness);
+
+        if (limit === "machine")
+          updateHost(harness.db, harness.hub, host.id, {
+            maxPermissionMode: "accept-edits",
+          });
+        seedThreadRuntimeState(harness.deps, {
+          threadId: thread.id,
+          environmentId: environment.id,
+          providerThreadId: "provider-parent",
+          permissionMode: parent,
+        });
+
+        const response = await harness.app.request("/api/v1/threads", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(caller === "agent"
+              ? { [INBOX_CALLER_THREAD_HEADER]: thread.id }
+              : {}),
+          },
+          body: JSON.stringify({
+            origin: "cli",
+            parentThreadId: thread.id,
+            projectId: project.id,
+            providerId: limit === "provider" ? "acp-cursor" : "codex",
+            model: "gpt-5",
+            permissionMode: "accept-edits",
+            input: [{ type: "text", text: "Check project metadata" }],
+            environment: { type: "reuse", environmentId: environment.id },
+          }),
+        });
+
+        expect(response.status).toBe(201);
+        const child = threadSchema.parse(await readJson(response));
+
+        const start = await waitForQueuedCommand(
+          harness,
+          ({ command }) =>
+            command.type === "thread.start" && command.threadId === child.id,
+        );
+
+        expect(start.command).toMatchObject({
+          options: {
+            permissionMode: expected,
+            permissionScope: "workspace",
+            approvalReviewer: expected === "auto" ? "automatic" : "user",
+          },
+        });
+      });
+    },
+  );
+
+  it.each([
+    { caller: "agent", current: "auto", expected: "auto" },
+    { caller: "user", current: "auto", expected: "accept-edits" },
+    { caller: "agent", current: "accept-edits", expected: "accept-edits" },
+  ] as const)(
+    "resolves an Accept Edits follow-up from $caller on a child running $current to $expected",
+    async ({ caller, current, expected }) => {
+      await withTestHarness(async (harness) => {
+        const {
+          environment,
+          project,
+          thread: parent,
+        } = seedThreadFixture(harness);
+
+        const child = seedThread(harness.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+          parentThreadId: parent.id,
+          launchedByThreadId: parent.id,
+        });
+
+        for (const thread of [parent, child]) {
+          seedThreadRuntimeState(harness.deps, {
+            threadId: thread.id,
+            environmentId: environment.id,
+            providerThreadId: "provider-" + thread.id,
+            permissionMode: thread === parent ? "auto" : current,
+          });
+        }
+
+        const response = await harness.app.request(
+          `/api/v1/threads/${child.id}/send`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              ...(caller === "agent"
+                ? { [INBOX_CALLER_THREAD_HEADER]: parent.id }
+                : {}),
+            },
+            body: JSON.stringify({
+              mode: "auto",
+              permissionMode: "accept-edits",
+              input: [{ type: "text", text: "Check again" }],
+            }),
+          },
+        );
+
+        expect(response.status).toBe(200);
+
+        const turn = await waitForQueuedCommand(
+          harness,
+          ({ command }) =>
+            command.type === "turn.submit" && command.threadId === child.id,
+        );
+
+        expect(turn.command).toMatchObject({
+          options: {
+            permissionMode: expected,
+            permissionScope: "workspace",
+            approvalReviewer: expected === "auto" ? "automatic" : "user",
+          },
+        });
+      });
+    },
+  );
 
   it("remembers resolved execution options after thread creation", async () => {
     await withTestHarness(async (harness) => {
