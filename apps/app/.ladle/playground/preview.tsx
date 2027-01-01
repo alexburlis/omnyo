@@ -11,21 +11,42 @@ import {
   toastSample,
   type SettingKey,
 } from "./settings";
-import "./preview.css";
+import styles from "./preview.css?inline";
+
+let remoteDesign = "";
 
 function readFrame() {
-  return window.frameElement?.getAttribute("data-design") ?? "";
+  return window.frameElement?.getAttribute("data-design") ?? remoteDesign;
 }
 
 function subscribe(update: () => void) {
   const frame = window.frameElement;
+
+  if (!frame) {
+    function receive(event: MessageEvent) {
+      if (
+        event.source !== window.parent ||
+        event.data?.type !== "playground-design" ||
+        typeof event.data.design !== "string" ||
+        event.data.design.length > 2048
+      )
+        return;
+      remoteDesign = event.data.design;
+      update();
+    }
+
+    window.addEventListener("message", receive);
+    window.parent.postMessage("playground-ready", "*");
+
+    return () => window.removeEventListener("message", receive);
+  }
+
   const observer = new MutationObserver(update);
 
-  if (frame)
-    observer.observe(frame, {
-      attributes: true,
-      attributeFilter: ["data-design"],
-    });
+  observer.observe(frame, {
+    attributes: true,
+    attributeFilter: ["data-design"],
+  });
 
   return () => observer.disconnect();
 }
@@ -121,12 +142,17 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
     };
   }, [encoded]);
 
+  if (!snapshot && standalone && window !== window.parent) return null;
+
   return (
     <SheetDurationContext.Provider value={settings.sheet}>
+      <style>{styles}</style>
       {settings.refraction === 1 && <GlassLens />}
       <ComposerTimingContext.Provider value={settings}>
         <Scene
-          composer={composerSample(composer)}
+          composer={composerSample(
+            composer || new URLSearchParams(location.search).get("composer"),
+          )}
           compactLayout={layout === "compact"}
           settings={settings}
           replay={Number(replay) || 0}

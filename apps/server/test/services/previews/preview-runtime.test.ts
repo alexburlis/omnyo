@@ -369,7 +369,21 @@ describe("preview shell activation", () => {
 
     if (!script) throw new Error("Missing preview shell script");
     const layer = { hidden: false, classList: { toggle() {} } };
-    const frame = { src: "", onload: () => {}, focus() {} };
+    let focuses = 0;
+
+    const frame = {
+      src: "",
+      contentWindow: {},
+      onload: () => {},
+      focus() {
+        focuses++;
+      },
+    };
+
+    let receive = (_event: unknown) => {};
+
+    const ready = (source = frame.contentWindow, origin = "null") =>
+      receive({ source, origin, data: { type: "omnyo-preview:ready" } });
 
     const element = {
       addEventListener() {},
@@ -398,7 +412,11 @@ describe("preview shell activation", () => {
         location: new URL("http://localhost/preview/test/"),
         clearTimeout() {},
         setTimeout() {},
-        window: element,
+        window: {
+          addEventListener(name: string, handler: (event: unknown) => void) {
+            if (name === "message") receive = handler;
+          },
+        },
         document: {
           getElementById: (id: string) =>
             id === "preview" ? frame : id === "state" ? layer : element,
@@ -434,12 +452,20 @@ describe("preview shell activation", () => {
     activate();
     await settle();
     expect(grants).toBe(1);
+    ready();
+    expect(layer.hidden).toBe(false);
     release();
     await settle();
     activate();
     await settle();
     expect(frame.src).toBe("/1/");
+    ready({});
+    ready(frame.contentWindow, "http://localhost");
+    expect(layer.hidden).toBe(false);
+    ready();
+    expect(layer.hidden).toBe(true);
     frame.onload();
+    expect(focuses).toBe(1);
     activate();
     await settle();
     expect(layer.hidden).toBe(true);
@@ -452,6 +478,7 @@ describe("preview shell activation", () => {
     frame.onload();
     now = 1001;
     activate();
+    ready();
     expect(layer.hidden).toBe(false);
     await settle();
     expect(frame.src).toBe("/3/");

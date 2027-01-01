@@ -77,7 +77,7 @@ export function createPreviewShell(id: string): Response {
     }
   }
   function reveal(){
-    if(state!=="opening"||opening||Date.now()>=expiresAt)return;
+    if(layer.hidden||state!=="opening"||opening||Date.now()>=expiresAt)return;
     clearTimeout(revealTimer);
     layer.hidden=true;
     document.title=endpoint();
@@ -107,7 +107,7 @@ export function createPreviewShell(id: string): Response {
     opening=false;
   }
   action.addEventListener("click",async()=>{if(busy)return;busy=true;focusAfter=true;if(action.dataset.action==="restart"){render("starting");heading.focus();try{const requestId=Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,"0")).join("");const result=await read(await fetch(api+"/restart",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({requestId}),credentials:"same-origin"}));if(result.state==="online")await open();else render(result.state,result.detail);}catch{await checkStatus();}}else{action.textContent="Checking…";action.setAttribute("aria-disabled","true");action.setAttribute("aria-busy","true");await checkStatus();}busy=false;});
-  window.addEventListener("message",event=>{if(event.source!==frame.contentWindow||event.origin!=="null"||!event.data||event.data.type!=="omnyo-preview:navigate"||typeof event.data.path!=="string"||!event.data.path.startsWith("/")||event.data.path.startsWith("//")||/[\\\u0000-\u001f]/.test(event.data.path))return;history.replaceState(null,"",prefix+event.data.path);});
+  window.addEventListener("message",event=>{if(event.source!==frame.contentWindow||event.origin!=="null"||!event.data)return;if(event.data.type==="omnyo-preview:ready")return reveal();if(event.data.type!=="omnyo-preview:navigate"||typeof event.data.path!=="string"||!event.data.path.startsWith("/")||event.data.path.startsWith("//")||/[\\\u0000-\u001f]/.test(event.data.path))return;history.replaceState(null,"",prefix+event.data.path);});
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){if(layer.hidden&&Date.now()>=expiresAt)render("opening");void checkStatus();}else clearTimeout(poll);});window.addEventListener("online",()=>void checkStatus());void open();
 }`})(${scriptJson({ id, spinner: SPINNER, restart: RESTART })});`;
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Inspector } from "./inspector";
@@ -33,10 +33,13 @@ function designURL(
   device: Device,
   demo: NotificationDemo,
   composer: ComposerSample,
+  current: boolean,
 ) {
   const url = new URL(location.href);
   const design = encodeSettings(settings);
 
+  if (current) url.searchParams.set("view", "current");
+  else url.searchParams.delete("view");
   url.searchParams.set("design", design || "v1");
 
   if (composer === "chat") url.searchParams.delete("composer");
@@ -78,7 +81,48 @@ function previewSize(
   }
 }
 
+function CurrentFrame({
+  current,
+  width,
+  height,
+  scale,
+}: {
+  current: boolean;
+  width: number;
+  height: number;
+  scale: number;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const slot = container.current;
+
+    if (!slot) return;
+
+    // INVARIANT: Moving the live frame with appendChild would reload its document and discard the conversation.
+    let frame = document.getElementById("playground-sample");
+
+    if (!(frame instanceof HTMLIFrameElement)) {
+      frame = document.createElement("iframe");
+      frame.id = "playground-sample";
+      frame.setAttribute("src", "./current.html");
+      slot.append(frame);
+    } else if (frame.parentElement !== slot) {
+      slot.moveBefore(frame, null);
+    }
+
+    frame.title = current ? "Omnyo preview" : "Current app";
+    frame.style.width = width + "px";
+    frame.style.height = height + "px";
+    frame.style.transform = "scale(" + scale + ")";
+  }, [current, width, height, scale]);
+
+  return <div ref={container} hidden={!current} />;
+}
+
 function Viewport({
+  switched,
+  current,
   standalone,
   device,
   composer,
@@ -89,6 +133,8 @@ function Viewport({
   glanceToggle,
   sidebarToggle,
 }: {
+  current: boolean;
+  switched: boolean;
   standalone: boolean;
   device: Device;
   composer: ComposerSample;
@@ -100,6 +146,42 @@ function Viewport({
   sidebarToggle: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+
+  const scene = useRef<HTMLIFrameElement>(null);
+
+  const design = [
+    encodeSettings(settings),
+    replay,
+    toast.demo,
+    toast.replay,
+    glanceToggle,
+    sidebarToggle,
+    composer,
+    compactLayout ? "compact" : "original",
+  ].join(":");
+
+  useEffect(() => {
+    function publishDesign() {
+      scene.current?.contentWindow?.postMessage(
+        { type: "playground-design", design },
+        "*",
+      );
+    }
+
+    function ready(event: MessageEvent) {
+      if (
+        event.source === scene.current?.contentWindow &&
+        event.data === "playground-ready"
+      )
+        publishDesign();
+    }
+
+    window.addEventListener("message", ready);
+    publishDesign();
+
+    return () => window.removeEventListener("message", ready);
+  }, [design]);
+
   const [bounds, resize] = useState({ width: 0, height: 0 });
   useEffect(() => {
     const box = ref.current;
@@ -107,7 +189,11 @@ function Viewport({
     if (!box) return;
 
     const observer = new ResizeObserver(([entry]) => {
-      if (entry)
+      if (
+        entry &&
+        entry.contentRect.width >= 1 &&
+        entry.contentRect.height >= 1
+      )
         resize({
           width: Math.floor(entry.contentRect.width),
           height: Math.floor(entry.contentRect.height),
@@ -129,25 +215,28 @@ function Viewport({
           data-device={device}
           style={{ width: width * scale, height: height * scale }}
         >
-          <iframe
-            title="Omnyo preview"
-            src={
-              standalone
-                ? "?scene=1"
-                : "?story=start-here--sandbox&theme=dark&mode=preview&frame=playground"
-            }
-            data-design={[
-              encodeSettings(settings),
-              replay,
-              toast.demo,
-              toast.replay,
-              glanceToggle,
-              sidebarToggle,
-              composer,
-              compactLayout ? "compact" : "original",
-            ].join(":")}
-            style={{ width, height, transform: "scale(" + scale + ")" }}
-          />
+          {(current || switched) && (
+            <CurrentFrame
+              current={current}
+              width={width}
+              height={height}
+              scale={scale}
+            />
+          )}
+          {(!current || switched) && (
+            <iframe
+              hidden={current}
+              title={current ? "Prototype" : "Omnyo preview"}
+              src={
+                standalone
+                  ? "?scene=1"
+                  : "?story=start-here--sandbox&theme=dark&mode=preview&frame=playground"
+              }
+              ref={scene}
+              data-design={design}
+              style={{ width, height, transform: "scale(" + scale + ")" }}
+            />
+          )}
         </div>
       )}
     </div>
@@ -159,7 +248,102 @@ type CopyStatus =
   | { kind: "copied"; action: CopyAction }
   | { kind: "manual"; text: string };
 
+const revision = import.meta.env["VITE_PLAYGROUND_REVISION"];
+
+function ConnectionStatus() {
+  const [status, setStatus] = useState(
+    revision || import.meta.hot ? "Connecting" : "Static build",
+  );
+
+  useEffect(() => {
+    if (!revision) return;
+    let timer: number;
+    const controller = new AbortController();
+
+    async function check() {
+      try {
+        const response = await fetch("./playground-revision", {
+          cache: "no-store",
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(10000),
+          ]),
+        });
+
+        if (!response.ok) throw new Error("Preview unavailable");
+        const state = await response.json();
+
+        if (state.revision !== revision && state.status === "Live") {
+          location.reload();
+
+          return;
+        }
+
+        setStatus(state.status);
+      } catch {
+        setStatus("Disconnected");
+      }
+
+      if (!controller.signal.aborted) timer = window.setTimeout(check, 4000);
+    }
+
+    void check();
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const hot = import.meta.hot;
+
+    if (!hot) return;
+    const offline = () => setStatus("Disconnected");
+    const timeout = window.setTimeout(offline, 5000);
+
+    const ready = () => {
+      window.clearTimeout(timeout);
+      setStatus("Live");
+    };
+
+    hot.on("playground:ready", ready);
+    hot.on("vite:ws:disconnect", offline);
+    hot.send("playground:check");
+
+    return () => {
+      window.clearTimeout(timeout);
+      hot.off("playground:ready", ready);
+      hot.off("vite:ws:disconnect", offline);
+    };
+  }, []);
+
+  return (
+    <span
+      className="lab-connection"
+      role="status"
+      data-state={status}
+      title={
+        status === "Live"
+          ? "Automatically reloads after local edits"
+          : status === "Updating"
+            ? "Rebuilding the local preview"
+            : "Live updates are unavailable"
+      }
+    >
+      {status}
+    </span>
+  );
+}
+
 export function Playground({ standalone = false }: { standalone?: boolean }) {
+  const [switched, setSwitched] = useState(false);
+
+  const [current, setCurrent] = useState(
+    () =>
+      standalone && document.documentElement.hasAttribute("data-start-current"),
+  );
+
   const [settings, setSettings] = useState(() =>
     decodeSettings(new URLSearchParams(location.search).get("design")),
   );
@@ -194,9 +378,9 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
       history.replaceState(
         history.state,
         "",
-        designURL(settings, device, toast.demo, composer),
+        designURL(settings, device, toast.demo, composer, current),
       );
-  }, [standalone, settings, device, toast.demo, composer]);
+  }, [standalone, settings, device, toast.demo, composer, current]);
 
   useEffect(() => {
     if (status.kind !== "copied") return;
@@ -215,7 +399,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
     const text =
       action === "agent"
         ? handoff(settings)
-        : designURL(settings, device, toast.demo, composer);
+        : designURL(settings, device, toast.demo, composer, current);
 
     try {
       await navigator.clipboard.writeText(text);
@@ -228,14 +412,34 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
   const copied = status.kind === "copied" ? status.action : null;
 
   return (
-    <main className="lab">
+    <main className="lab" data-current={current || undefined}>
       <header className="lab-top">
         <h1>
           <span className="lab-logo">
             <Icon name="SlidersHorizontal" aria-hidden />
           </span>
           Design playground
+          {standalone && <ConnectionStatus />}
         </h1>
+        {standalone && (
+          <div className="lab-devices lab-views" role="group" aria-label="View">
+            {[true, false].map((live) => (
+              <Button
+                key={String(live)}
+                variant="ghost"
+                size="sm"
+                aria-pressed={current === live}
+                onClick={() => {
+                  if (live !== current) setSwitched(true);
+                  setCurrent(live);
+                  notify({ kind: "idle" });
+                }}
+              >
+                {live ? "Current app" : "Prototype"}
+              </Button>
+            ))}
+          </div>
+        )}
         <div className="lab-actions" aria-live="polite">
           <Button
             variant="ghost"
@@ -247,14 +451,16 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
               {copied === "link" ? "Copied" : "Copy link"}
             </span>
           </Button>
-          <Button
-            onClick={() => void copy("agent")}
-            aria-label="Copy for agent"
-            disabled={!edited}
-          >
-            <Icon name={copied === "agent" ? "Check" : "Copy"} aria-hidden />
-            {copied === "agent" ? "Copied" : "Copy for agent"}
-          </Button>
+          {!current && (
+            <Button
+              onClick={() => void copy("agent")}
+              aria-label="Copy for agent"
+              disabled={!edited}
+            >
+              <Icon name={copied === "agent" ? "Check" : "Copy"} aria-hidden />
+              {copied === "agent" ? "Copied" : "Copy for agent"}
+            </Button>
+          )}
         </div>
       </header>
       {status.kind === "manual" && (
@@ -304,50 +510,76 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
                 </Button>
               ))}
             </div>
-            <div className="lab-actions">
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="Original"
-                aria-pressed={original}
-                disabled={!edited && composer === "chat"}
-                onClick={() => compare(!original)}
-              >
-                {original ? "Showing original" : "Original"}
-              </Button>
-              {device === "phone" && (
+            {current ? (
+              <div className="lab-actions">
+                <span className="lab-source-note">
+                  Local checkout · Sample data
+                </span>
+                {device === "phone" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label="Sidebar"
+                    onClick={() =>
+                      document
+                        .querySelector<HTMLIFrameElement>(
+                          'iframe[title="Omnyo preview"]',
+                        )
+                        ?.contentWindow?.postMessage("playground-sidebar", "*")
+                    }
+                  >
+                    <Icon name="PanelLeft" aria-hidden />
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="lab-actions">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Original"
+                  aria-pressed={original}
+                  disabled={!edited && composer === "chat"}
+                  onClick={() => compare(!original)}
+                >
+                  {original ? "Showing original" : "Original"}
+                </Button>
+                {device === "phone" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label="Sidebar"
+                    onClick={() => setSidebarToggle((v) => v + 1)}
+                  >
+                    <Icon name="PanelLeft" aria-hidden />
+                    <span>Sidebar</span>
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="outline"
-                  aria-label="Sidebar"
-                  onClick={() => setSidebarToggle((v) => v + 1)}
+                  aria-label="Toggle Glance"
+                  disabled={composer === "empty"}
+                  onClick={() => setGlanceToggle((v) => v + 1)}
                 >
-                  <Icon name="PanelLeft" aria-hidden />
-                  <span>Sidebar</span>
+                  <Icon name="ListTodo" aria-hidden />
+                  <span>Toggle Glance</span>
                 </Button>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label="Toggle Glance"
-                disabled={composer === "empty"}
-                onClick={() => setGlanceToggle((v) => v + 1)}
-              >
-                <Icon name="ListTodo" aria-hidden />
-                <span>Toggle Glance</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label="Replay menu"
-                onClick={() => play((v) => v + 1)}
-              >
-                <Icon name="Play" aria-hidden />
-                <span>Replay menu</span>
-              </Button>
-            </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label="Replay menu"
+                  onClick={() => play((v) => v + 1)}
+                >
+                  <Icon name="Play" aria-hidden />
+                  <span>Replay menu</span>
+                </Button>
+              </div>
+            )}
           </div>
           <Viewport
+            switched={switched}
+            current={current}
             standalone={standalone}
             device={device}
             composer={composer}
@@ -359,25 +591,27 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
             sidebarToggle={sidebarToggle}
           />
         </div>
-        <Inspector
-          settings={settings}
-          update={update}
-          composer={composer}
-          onComposer={(next) => {
-            play(0);
-            setGlanceToggle(0);
-            setSidebarToggle(0);
-            setComposer(next);
-            compare(false);
-            notify({ kind: "idle" });
-          }}
-          sample={toast.demo}
-          onToggleGlance={() => setGlanceToggle((v) => v + 1)}
-          onToast={(demo) => {
-            showToast((previous) => ({ demo, replay: previous.replay + 1 }));
-            notify({ kind: "idle" });
-          }}
-        />
+        {!current && (
+          <Inspector
+            settings={settings}
+            update={update}
+            composer={composer}
+            onComposer={(next) => {
+              play(0);
+              setGlanceToggle(0);
+              setSidebarToggle(0);
+              setComposer(next);
+              compare(false);
+              notify({ kind: "idle" });
+            }}
+            sample={toast.demo}
+            onToggleGlance={() => setGlanceToggle((v) => v + 1)}
+            onToast={(demo) => {
+              showToast((previous) => ({ demo, replay: previous.replay + 1 }));
+              notify({ kind: "idle" });
+            }}
+          />
+        )}
       </div>
     </main>
   );

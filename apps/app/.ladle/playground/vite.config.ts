@@ -2,59 +2,10 @@ import { preloadSampleChat } from "./preload-sample-chat.js";
 import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig } from "vite";
 import { sharedUiEnvSeam } from "../../vite-shared-ui-seam.js";
 
 const app = resolve(import.meta.dirname, "../..");
-
-const WINDOW_TOP_ROW_STUB_ID = "\0omnyo-playground-window-top-row";
-
-const PAGE_UPDATING_STUB_ID = "\0omnyo-playground-page-updating";
-
-const SEAM_MODULES: Record<string, string> = {
-  [WINDOW_TOP_ROW_STUB_ID]:
-    "export function WindowTopRowControls() { return null; }\n",
-  [PAGE_UPDATING_STUB_ID]:
-    "export function PageUpdatingBadge() { return null; }\nexport function PageUpdatingBar() { return null; }\n",
-};
-
-function playgroundAppSeams(): Plugin {
-  return {
-    name: "omnyo-playground-app-seams",
-    enforce: "pre",
-    resolveId(source, importer) {
-      const normalized = importer?.replace(/\\/g, "/");
-      const normalizedSource = source.replace(/\\/g, "/");
-
-      if (normalized?.endsWith("/components/layout/AppPageHeader.tsx")) {
-        if (
-          normalizedSource === "./WindowTopRowControls" ||
-          normalizedSource.endsWith(
-            "/components/layout/WindowTopRowControls",
-          ) ||
-          normalizedSource.endsWith(
-            "/components/layout/WindowTopRowControls.tsx",
-          )
-        )
-          return WINDOW_TOP_ROW_STUB_ID;
-
-        if (
-          normalizedSource === "@/components/ui/page-updating-indicator" ||
-          normalizedSource.endsWith("/components/ui/page-updating-indicator") ||
-          normalizedSource.endsWith(
-            "/components/ui/page-updating-indicator.tsx",
-          )
-        )
-          return PAGE_UPDATING_STUB_ID;
-      }
-
-      return null;
-    },
-    load(id) {
-      return SEAM_MODULES[id] ?? null;
-    },
-  };
-}
 
 export default defineConfig({
   root: import.meta.dirname,
@@ -64,15 +15,64 @@ export default defineConfig({
   plugins: [
     preloadSampleChat(),
     sharedUiEnvSeam(),
-    playgroundAppSeams(),
     react(),
     tailwindcss(),
+    {
+      name: "omnyo-playground-connection",
+      configureServer(server) {
+        server.ws.on("playground:check", (_data, client) =>
+          client.send("playground:ready"),
+        );
+      },
+    },
   ],
   resolve: {
     conditions: ["source", "module", "browser", "development|production"],
     dedupe: ["react", "react-dom"],
-    alias: { "@": resolve(app, "src") },
+    alias: {
+      "@omnyo/plugin-sdk/app": resolve(app, ".ladle/plugin-sdk-app.ts"),
+      "@": resolve(app, "src"),
+    },
   },
+  optimizeDeps: {
+    exclude: ["@embedpdf/pdfium"],
+    include: ["@xterm/addon-fit", "@xterm/addon-web-links", "@xterm/xterm"],
+  },
+  worker: { format: "es" },
   server: { host: "127.0.0.1", port: 61019, strictPort: true },
-  build: { target: "esnext", outDir: resolve(app, "dist/playground") },
+  build: {
+    // INVARIANT: Managed preview resolves dynamic imports relative to the document.
+    assetsDir: "",
+    rolldownOptions: {
+      output: {
+        strictExecutionOrder: true,
+        codeSplitting: {
+          groups: [
+            { name: "editor", test: /playground\/main\.tsx$/, priority: 4 },
+            {
+              name: "prototype",
+              test: /playground\/preview\.tsx$/,
+              priority: 3,
+            },
+            {
+              name: "current",
+              test: /playground\/current-app\.tsx$/,
+              priority: 2,
+            },
+            {
+              name: "conversation",
+              test: /\/(ThreadDetailView|ThreadDetailPromptArea)\.tsx$/,
+              priority: 1,
+            },
+          ],
+        },
+      },
+      input: {
+        index: resolve(import.meta.dirname, "index.html"),
+        current: resolve(import.meta.dirname, "current.html"),
+      },
+    },
+    target: "esnext",
+    outDir: resolve(app, "dist/playground"),
+  },
 });
