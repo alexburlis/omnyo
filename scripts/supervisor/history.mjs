@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { toolName } from "../fleet-eval/history.mjs";
 
-import { commitments, nonempty } from "./commitments.mjs";
+import { commitments, nonempty, scopeKey } from "./commitments.mjs";
 
 export function roots(db) {
   return db.prepare(`SELECT id FROM threads
@@ -292,7 +292,15 @@ function reviewThread(q, thread, { since, before }, summary, onFeedback) {
   function score(label) {
     if (!previous) return;
     bump((summary.feedback[previous.reason] ??= {}), label);
-    onFeedback?.(thread, previous.key, label);
+    onFeedback?.(
+      thread,
+      previous.key,
+      label,
+      previous.reason,
+      previous.reason === "propose"
+        ? scopeKey(previous.goal, previous.open)
+        : null,
+    );
     previous = null;
   }
 

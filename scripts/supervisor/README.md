@@ -94,6 +94,12 @@ when replay would classify the handoff differently.
   distinct chats with a proposal among those matches. `unpaired` includes
   observations outside that population, such as a wait delivery. Check
   `unpairedProposals` for proposals that lost their link to an owner turn.
+- `proposalChecks` compares each paired proposal with its original report.
+  `matched` requires the same goal and the same set of open tasks, including
+  their request numbers. A mismatch gives `differentScope`. If replay would
+  hold, the count uses that reason instead. Only matched proposals can
+  receive credit for a later command result. The counts never include the
+  goal, task text or comparison keys.
 - `missed` counts replayed owner handoffs with no prediction. Fast replies
   between samples can be missed. Check `largestGapMs` when assessing coverage.
 

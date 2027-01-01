@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { scopeKey } from "./supervisor/commitments.mjs";
 import { replay } from "./supervisor/history.mjs";
 import { measure } from "./supervisor/sample.mjs";
 
@@ -146,6 +147,22 @@ function clock(start, tick = () => {}) {
   };
 }
 
+const proposal = () => ({
+  reason: "propose",
+  scope: scopeKey("compare", [JSON.stringify([1, "check stored number"])]),
+});
+
+function followUpClock(db, next) {
+  return clock(0, (time) => {
+    if (time === 50000) {
+      next();
+      db.exec(
+        "UPDATE events SET created_at=created_at+40000 WHERE sequence>=9",
+      );
+    }
+  });
+}
+
 test("the first live forecast stays frozen when the next answer contradicts it", async (t) => {
   const { db, next } = source(t);
   const calls = [];
@@ -155,17 +172,10 @@ test("the first live forecast stays frozen when the next answer contradicts it",
     async (id, seq) => {
       calls.push([id, seq]);
 
-      return seq === 7 ? "owned" : "reportedDone";
+      return { reason: seq === 7 ? "owned" : "reportedDone" };
     },
     80,
-    clock(0, (time) => {
-      if (time === 50000) {
-        next();
-        db.exec(
-          "UPDATE events SET created_at=created_at+40000 WHERE sequence>=9",
-        );
-      }
-    }),
+    followUpClock(db, next),
   );
 
   assert.deepEqual(calls, [
@@ -183,6 +193,63 @@ test("the first live forecast stays frozen when the next answer contradicts it",
 
   for (const text of ['"one"', "never-emit", "stored number", "compare"])
     assert.ok(!JSON.stringify(result).includes(text));
+});
+
+test("continuation credit requires the same goal and every open task from the live observation", async (t) => {
+  const task = JSON.stringify([1, "check stored number"]);
+  const extra = JSON.stringify([1, "another check"]);
+
+  for (const [goal, tasks, check] of [
+    ["compare", [task], "matched"],
+    ["another goal", [task], "differentScope"],
+    ["compare", [task, extra], "differentScope"],
+    ["compare", [JSON.stringify([2, "check stored number"])], "differentScope"],
+  ]) {
+    const { db, next } = source(t);
+    const scope = scopeKey(goal, tasks);
+
+    const report = await measure(
+      db,
+      async (_, seq) =>
+        seq === 7 ? { reason: "propose", scope } : { reason: "reportedDone" },
+      80,
+      followUpClock(db, next),
+    );
+
+    assert.deepEqual(report.proposalChecks, { [check]: 1 });
+    assert.deepEqual(
+      report.feedback.propose,
+      check === "matched" ? { nudgeWithReceipt: 1 } : { nudge: 1 },
+    );
+    assert.ok(!JSON.stringify(report).includes(scope));
+  }
+
+  assert.equal(
+    scopeKey("compare", [task, extra]),
+    scopeKey("compare", [extra, task]),
+  );
+});
+
+test("a later correction cannot give a different proposal credit for a matching draft", async (t) => {
+  const { db, next } = source(t);
+  db.exec(
+    "UPDATE events SET data=json_set(data,'$.item.arguments.suggestedReply','verify this') WHERE sequence=5",
+  );
+  const current = { reason: "propose", scope: scopeKey("other", []) };
+
+  const report = await measure(
+    db,
+    async (_, seq) => (seq === 7 ? current : { reason: "reportedDone" }),
+    80,
+    followUpClock(db, () => {
+      current.scope = proposal().scope;
+      next({ text: "verify this" });
+    }),
+  );
+
+  assert.deepEqual(run(db, 80000).feedback.propose, { draftWithReceipt: 1 });
+  assert.deepEqual(report.proposalChecks, { differentScope: 1 });
+  assert.deepEqual(report.feedback.propose, { draft: 1 });
 });
 
 test("a child completion missing its parent marker cannot replace the owner's answer", async (t) => {
@@ -203,7 +270,7 @@ test("a child completion missing its parent marker cannot replace the owner's an
       async (_, seq) => {
         reads.push(seq);
 
-        return "propose";
+        return proposal();
       },
       30,
       clock(0),
@@ -242,10 +309,10 @@ test("an owner arriving during inspection prevents a live prediction", async (t)
   const result = await measure(
     db,
     async (id, seq) => {
-      if (seq !== 7) return "reportedDone";
+      if (seq !== 7) return { reason: "reportedDone" };
       next();
 
-      return "propose";
+      return proposal();
     },
     30,
     clock(0),
@@ -268,7 +335,7 @@ test("ignore old completions and keep unpaired observations out of the scored co
     async (id, seq) => {
       calls.push(seq);
 
-      return "propose";
+      return proposal();
     },
     30,
     clock(850),
@@ -279,6 +346,7 @@ test("ignore old completions and keep unpaired observations out of the scored co
   assert.equal(r.unpaired, 1);
   assert.deepEqual(r.predictions, { propose: 1 });
   assert.equal(r.unpairedProposals, 1);
+  assert.deepEqual(r.proposalChecks, {});
   assert.equal(r.proposedChats, 0);
   assert.equal(r.paired, 0);
   assert.deepEqual(r.feedback, {});
@@ -300,7 +368,7 @@ test("never retroactively score an earlier answer after a stop or a changed sour
         if (action === "replace")
           db.exec("UPDATE events SET turn_id='different' WHERE sequence=7");
 
-        return action === "unavailable" ? null : "propose";
+        return action === "unavailable" ? null : proposal();
       },
       30,
       clock(0),
@@ -325,8 +393,8 @@ test("a failed observation is surfaced, and an empty interval cannot be replayed
     ),
     /offline/,
   );
-  await assert.rejects(measure(db, async () => "owned", 0, clock(0)));
-  const r = await measure(db, async () => "propose", 2, clock(800));
+  await assert.rejects(measure(db, proposal, 0, clock(0)));
+  const r = await measure(db, proposal, 2, clock(800));
   assert.equal(r.observed, 0);
   assert.equal(r.paired, 0);
   assert.equal(r.missed, 0);
@@ -341,7 +409,7 @@ test("a forecast made after the observation deadline gets no credit", async (t) 
     async () => {
       await simulated.wait(30000);
 
-      return "propose";
+      return proposal();
     },
     30,
     simulated,

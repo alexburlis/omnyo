@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { scopeKey } from "./supervisor/commitments.mjs";
 import { decide, observe, predict } from "./supervisor/live.mjs";
 
 const sensitive = "never print these task details";
@@ -133,12 +134,15 @@ test("prospective inspection binds to a specific completed turn and rechecks eve
   };
 
   assert.equal(await predict(reader, row.id, 18), null);
-  assert.equal(await predict(reader, row.id, 19), "propose");
+  assert.deepEqual(await predict(reader, row.id, 19), {
+    reason: "propose",
+    scope: scopeKey(sensitive, [JSON.stringify([5, sensitive])]),
+  });
   assert.equal(
     await predict({ ...reader, list: async () => [] }, row.id, 19),
     null,
   );
-  assert.equal(
+  assert.deepEqual(
     await predict(
       {
         ...reader,
@@ -147,7 +151,7 @@ test("prospective inspection binds to a specific completed turn and rechecks eve
       row.id,
       19,
     ),
-    "conflict",
+    { reason: "conflict" },
   );
 
   const racing = {

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { commitments, nonempty, positive } from "./commitments.mjs";
+import { commitments, nonempty, positive, scopeKey } from "./commitments.mjs";
 
 const buffered = promisify(execFile);
 
@@ -225,8 +225,11 @@ export function decide(row) {
     ),
   ];
 
-  if (open && !archive.commitments.some((t) => t.status === "open"))
-    return hold("disagreement");
+  const pending = [...tasks]
+    .filter(([, task]) => task.status === "open")
+    .map(([id]) => id);
+
+  if (open && !pending.length) return hold("disagreement");
 
   if (!open && !refs.length) return hold("reportedDone");
 
@@ -255,6 +258,7 @@ export function decide(row) {
   return {
     kind: "shadow",
     reason: open ? "propose" : "reportedDone",
+    scope: open ? scopeKey(archive.pendingObjective, pending) : null,
     key,
     refs,
   };
@@ -331,14 +335,16 @@ export async function predict(reader, id, seq) {
   const [row] = rows;
 
   if (row?.work?.assessment?.sourceSeq !== seq) return null;
-  let result = decide(row);
+  const decision = decide(row);
 
-  if (result.kind === "shadow" && result.reason === "propose")
-    result = await inspect(reader, id, result);
+  const { reason } =
+    decision.kind === "shadow" && decision.reason === "propose"
+      ? await inspect(reader, id, decision)
+      : decision;
 
-  return ["changed", "excluded", "busy", "unknown"].includes(result.reason)
-    ? null
-    : result.reason;
+  if (["changed", "excluded", "busy", "unknown"].includes(reason)) return null;
+
+  return reason === "propose" ? { reason, scope: decision.scope } : { reason };
 }
 
 export async function observe(

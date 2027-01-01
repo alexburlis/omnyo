@@ -1,6 +1,14 @@
+import { createHash } from "node:crypto";
+
 export const positive = (n) => Number.isSafeInteger(n) && n > 0;
 
 export const nonempty = (s) => typeof s === "string" && s.trim().length > 0;
+
+export function scopeKey(goal, open) {
+  return createHash("sha256")
+    .update(JSON.stringify([goal, [...open].sort()]))
+    .digest("hex");
+}
 
 export function commitments(entries, source, latest) {
   if (!Array.isArray(entries) || !entries.length || entries.length > 64)

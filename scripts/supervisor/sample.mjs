@@ -32,37 +32,59 @@ function latestSource(db, since) {
 
 function compare(db, window, predictions) {
   const counts = {},
+    proposalChecks = {},
     feedback = {},
     chats = new Set(),
     proposed = new Set();
 
-  for (const reason of predictions.values())
+  for (const { reason } of predictions.values())
     counts[reason] = (counts[reason] ?? 0) + 1;
 
   let paired = 0,
     unpairedProposals = counts.propose ?? 0;
 
-  const history = snapshot(db, window, (thread, key, label) => {
-    const reason = predictions.get(key);
+  const history = snapshot(
+    db,
+    window,
+    (thread, key, label, replayReason, scope) => {
+      const prediction = predictions.get(key);
 
-    if (!reason) return;
-    chats.add(thread);
-    paired++;
+      if (!prediction) return;
+      const { reason } = prediction;
+      chats.add(thread);
+      paired++;
 
-    if (reason === "propose") {
-      proposed.add(thread);
-      unpairedProposals--;
-    }
+      if (reason === "propose") {
+        proposed.add(thread);
+        unpairedProposals--;
 
-    const outcomes = (feedback[reason] ??= {});
-    outcomes[label] = (outcomes[label] ?? 0) + 1;
-  });
+        const check =
+          replayReason !== "propose"
+            ? replayReason
+            : prediction.scope === scope
+              ? "matched"
+              : "differentScope";
+
+        proposalChecks[check] = (proposalChecks[check] ?? 0) + 1;
+
+        if (check !== "matched") {
+          if (label === "nudgeWithReceipt" || label === "nudgeWithStep")
+            label = "nudge";
+          else if (label === "draftWithReceipt") label = "draft";
+        }
+      }
+
+      const outcomes = (feedback[reason] ??= {});
+      outcomes[label] = (outcomes[label] ?? 0) + 1;
+    },
+  );
 
   return {
     predictions: counts,
     paired,
     chats: chats.size,
     proposedChats: proposed.size,
+    proposalChecks,
     unpairedProposals,
     feedback,
     unpaired: predictions.size - paired,
@@ -107,13 +129,16 @@ export async function measure(db, read, seconds, { now, wait } = clock) {
 
       if (now() >= before) break;
       seen.add(position);
-      const reason = await read(id, source.seq);
+      const prediction = await read(id, source.seq);
       const at = now();
 
       if (at < tick) throw new Error("Clock moved backwards");
 
-      if (reason && at < before && current(id, at)?.key === source.key)
-        predictions.set(source.key, reason);
+      if (prediction && at < before && current(id, at)?.key === source.key)
+        predictions.set(source.key, {
+          reason: prediction.reason,
+          scope: prediction.scope,
+        });
     }
 
     const remaining = before - now();

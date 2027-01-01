@@ -154,6 +154,7 @@ it("observes an open goal on the public thread list and yields to newer owner in
     expect(report).toMatchObject({
       paired: 1,
       proposedChats: 1,
+      proposalChecks: { missing: 1 },
       feedback: { propose: { noNext: 1 } },
     });
     expect(pendingSubmitCount(world, id)).toBe(0);
