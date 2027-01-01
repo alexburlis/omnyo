@@ -100,7 +100,9 @@ created through the CLI from inside a chat reports to that launching chat while
 it is live, even without --parent-thread. Only chats the owner created ask the
 owner directly. Opening a question there, through AskUserQuestion or
 omnyo question command --self, stores no question and shows no Needs you; Omnyo
-sends the questions to the parent chat as a message. The result's
+sends active questions to the parent chat as a message. Questions already
+obsolete at submission are omitted. If all are obsolete, no message is sent
+and routedToThreadId is null. No permission is granted. The result's
 routedToThreadId names that parent (null for a root chat). The parent answers
 with omnyo thread tell <child-id> --mode auto '<answer>', which the child
 receives as an ordinary message. When only the owner can decide, the parent asks
@@ -302,7 +304,9 @@ Spawning:
   When the parent runs in Approve for me (auto), an agent's accept-edits flag
   keeps automatic review for ordinary child launches and follow-ups to children
   still using auto. Direct user choices, provider support and machine limits apply.
-  Never request full to avoid a prompt.
+  An agent cannot raise its ordinary child above the parent's workspace access.
+  When automatic review is unavailable Omnyo uses Accept Edits or rejects a
+  provider that requires broader access. Never request full to avoid a prompt.
   Inside a chat, a regular spawn automatically creates a child of the calling chat.
   A fork keeps its history source and attaches to the chat that launched it.
   For a handoff, specify the calling chat as the source. Its successor shows

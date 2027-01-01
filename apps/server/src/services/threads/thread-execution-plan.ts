@@ -103,36 +103,74 @@ function getStoredThreadExecutionOptions(
   };
 }
 
-export function shouldKeepChildAutoReview(
-  deps: Pick<AppDeps, "db" | "providerRegistry">,
+interface ChildPermissionTarget {
+  parentThreadId?: string | null;
+  originKind?: Thread["originKind"];
+  providerId: string;
+}
+
+function parentAgentMode(
+  deps: Pick<AppDeps, "db">,
   actor: InboxActor | undefined,
-  child: {
-    parentThreadId?: string | null;
-    originKind?: Thread["originKind"];
-    providerId: string;
-  },
-): boolean {
+  child: ChildPermissionTarget,
+): PermissionMode | null {
   if (
     actor?.kind !== "thread" ||
     actor.threadId !== child.parentThreadId ||
-    child.originKind != null ||
-    !deps.providerRegistry
-      .getSupportedPermissionModes(child.providerId)
-      ?.includes("auto")
+    child.originKind != null
   )
-    return false;
+    return null;
 
   const parent = getThread(deps.db, actor.threadId);
 
-  return (
-    parent !== null &&
-    isLiveParentThread({ parentThread: parent }) &&
-    getLastExecutionOptions(deps, parent.id)?.permissionMode === "auto" &&
-    getHostPermissionCeiling(
-      deps,
-      resolveEnvironmentHostId(deps, parent.environmentId),
-    ) !== "accept-edits"
+  if (!parent || !isLiveParentThread({ parentThread: parent })) return null;
+  const mode = getLastExecutionOptions(deps, parent.id)?.permissionMode;
+
+  if (mode === undefined) return null;
+
+  const ceiling = getHostPermissionCeiling(
+    deps,
+    resolveEnvironmentHostId(deps, parent.environmentId),
   );
+
+  if (ceiling === "accept-edits" || (mode !== "auto" && mode !== "full"))
+    return "accept-edits";
+
+  return mode === "auto" ? mode : ceiling;
+}
+
+function workspaceMode(
+  deps: Pick<AppDeps, "providerRegistry">,
+  providerId: string,
+  mode: "auto" | "accept-edits",
+): PermissionMode {
+  const supported =
+    deps.providerRegistry.getSupportedPermissionModes(providerId);
+
+  if (mode === "auto" && supported?.includes("auto")) return "auto";
+
+  if (!supported || supported.includes("accept-edits")) return "accept-edits";
+
+  throw new ApiError(
+    400,
+    "invalid_request",
+    `Provider ${providerId} cannot run within the parent chat's permissions. Choose a provider that supports ${mode === "auto" ? "workspace access" : "Accept Edits"}.`,
+  );
+}
+
+export function childLaunchPermissionMode(
+  deps: Pick<AppDeps, "db" | "providerRegistry">,
+  child: ChildPermissionTarget & {
+    actor?: InboxActor;
+    permissionMode?: PermissionMode;
+  },
+): PermissionMode | undefined {
+  const parent = parentAgentMode(deps, child.actor, child);
+
+  if (parent === null || parent === "full") return child.permissionMode;
+
+  // SAFETY: An unsupported inherited mode must never fall back to Full Access.
+  return workspaceMode(deps, child.providerId, parent);
 }
 
 export function childMessageExecutionInput<
@@ -141,15 +179,40 @@ export function childMessageExecutionInput<
   deps: Pick<AppDeps, "db" | "providerRegistry">,
   args: { actor?: InboxActor; thread: Thread; payload: T },
 ): T {
-  if (
-    args.payload.permissionMode === "accept-edits" &&
-    shouldKeepChildAutoReview(deps, args.actor, args.thread) &&
-    getStoredThreadExecutionOptions(deps, args.thread)?.permissionMode ===
-      "auto"
-  )
-    return { ...args.payload, permissionMode: "auto" };
+  const requested = args.payload.permissionMode;
 
-  return args.payload;
+  if (requested === undefined) return args.payload;
+  const parent = parentAgentMode(deps, args.actor, args.thread);
+
+  if (parent === null) return args.payload;
+
+  const current = getStoredThreadExecutionOptions(
+    deps,
+    args.thread,
+  )?.permissionMode;
+
+  // INVARIANT: Preserve the child's reviewer when the parent agent repeats a workspace flag.
+  if (
+    requested === "accept-edits" &&
+    !(parent === "auto" && current === "auto")
+  )
+    return args.payload;
+
+  if (parent === "full" && (current === undefined || current === "full"))
+    return args.payload;
+
+  const manual =
+    parent === "accept-edits" ||
+    (current !== undefined && current !== "auto" && current !== "full");
+
+  return {
+    ...args.payload,
+    permissionMode: workspaceMode(
+      deps,
+      args.thread.providerId,
+      manual ? "accept-edits" : "auto",
+    ),
+  };
 }
 
 export function resolveExistingThreadPermissionMode(

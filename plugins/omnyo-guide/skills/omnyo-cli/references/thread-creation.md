@@ -222,7 +222,9 @@
   agent cannot switch a child to manual review by passing
   `--permission-mode accept-edits` on spawn. The same applies to a parent
   follow-up while the child still uses `auto`. Direct user choices take
-  precedence. The provider must support `auto` and machine limits still apply.
+  precedence. Machine limits still apply. An agent's ordinary child launch
+  cannot raise workspace access to Full Access. If the provider lacks `auto`,
+  Omnyo falls back to Accept Edits or refuses a provider requiring more access.
 - Public permission modes are `accept-edits`, `auto`, and `full`.
   `accept-edits` keeps workspace sandboxing and asks the user to review
   escalations. `auto` keeps the same workspace sandbox while using the

@@ -40,14 +40,14 @@ Cancel only the current suspension with
 Use the following chat and event registrations only in legacy chats.
 Timed checks and manual reports keep their existing commands.
 
-| Situation                                                     | Use                                                     | On wake                              |
-| ------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------ |
+| Situation                                                    | Use                                                     | On wake                              |
+| ------------------------------------------------------------ | ------------------------------------------------------- | ------------------------------------ |
 | Own producer (sub-chat, workflow, Resources job, saved plan) | Nothing; its completion route wakes the chat            | Agent                                |
-| Another Omnyo chat will deliver                               | `--chat <id>`, delivered through the server             | Agent, with the result               |
-| Omnyo can observe the event                                   | `--event <key>` with a registered key                   | Agent                                |
-| The agent can check it itself                                 | `--check "<what>" --at <when>`                          | Agent: one evaluation turn at a time |
-| Only the owner can notice it                                  | `--report "<event>"`, a proposal the owner accepts once | Agent, with the owner's report       |
-| The owner's judgment or authority is needed now               | Ask                                                     | n/a                                  |
+| Another Omnyo chat will deliver                              | `--chat <id>`, delivered through the server             | Agent, with the result               |
+| Omnyo can observe the event                                  | `--event <key>` with a registered key                   | Agent                                |
+| The agent can check it itself                                | `--check "<what>" --at <when>`                          | Agent: one evaluation turn at a time |
+| Only the owner can notice it                                 | `--report "<event>"`, a proposal the owner accepts once | Agent, with the owner's report       |
+| The owner's judgment or authority is needed now              | Ask                                                     | n/a                                  |
 
 ```sh
 omnyo wait --self --key <stable-key> --for "<60 characters or fewer>" \
@@ -184,8 +184,9 @@ A child chat (spawned with a parent, not a fork or handoff) never asks the owner
 while its parent is live. Opening a question there, through AskUserQuestion or
 `omnyo question command --self`, stores no question and shows no Needs you;
 Omnyo sends the questions to the parent chat as a message. The result's
-`routedToThreadId` names that parent and is `null` for a root chat. The parent
-answers with `omnyo thread tell <child-id> --mode auto '<answer>'`, which the
+`routedToThreadId` names that parent. It is `null` for a root chat or a batch
+where every question was already obsolete. Only live questions are forwarded.
+The parent answers with `omnyo thread tell <child-id> --mode auto '<answer>'`, which the
 child receives as an ordinary message. When only the owner can decide, the
 parent asks its own question and relays the answer; a parent that is itself a
 child reaches its own parent. A provider's own blocking question from a child
@@ -217,7 +218,7 @@ The original rows remain fenced and cannot overwrite later native resolutions.
 - Use `omnyo thread wait <thread-id>` when you explicitly need to block until a
   thread finishes. It defaults to waiting for `idle` for up to 20 minutes;
   pass `--status` or `--event` for a different target, and `--timeout
-<duration>` (seconds, or a duration with a unit such as `90s`, `20m`, `4h`)
+  <duration>` (seconds, or a duration with a unit such as `90s`, `20m`, `4h`)
   when you need a shorter or longer budget.
 - Use `omnyo thread tell <thread-id> "..."` when requirements change, a blocker
   needs clarification, or follow-up work is needed. For multi-line or Markdown
@@ -276,8 +277,8 @@ The original rows remain fenced and cannot overwrite later native resolutions.
   so a repeated tell during a long wait never stacks duplicates. Failed rows do
   not count.
 - Inspect and act on queued dispatches with `omnyo thread queue list [<thread-id>]
-[--wait-holder plugin:<plugin-id>]`, `omnyo thread queue send <thread-id>
-<message-id>` (send it now, bypassing every plugin wait and its schedule), and
+  [--wait-holder plugin:<plugin-id>]`, `omnyo thread queue send <thread-id>
+  <message-id>` (send it now, bypassing every plugin wait and its schedule), and
   `omnyo thread queue delete <thread-id> <message-id>` (discard it;
   `omnyo thread queue restore <thread-id> <message-id>` puts it back in place
   within one hour, until the server restarts). Omitting the
@@ -302,13 +303,13 @@ The original rows remain fenced and cannot overwrite later native resolutions.
 - Use `omnyo thread count` when you need how many threads there are, never a list
   plus a row count: the count is a database aggregate, while `omnyo thread list`
   pages a bounded window and would miscount. Narrow with `--status
-<pending|idle|starting|active|stopping|error>`, `--host`, `--provider`,
+  <pending|idle|starting|active|stopping|error>`, `--host`, `--provider`,
   `--project`, and `--parent <id|none>` (`none` counts only threads that have no
   parent at all; pass an id to count one thread's children). Archived, deleted,
   and hidden threads are excluded. Plain output is one number; `--by
-host|provider|project` prints a count per group (a thread with none groups
+  host|provider|project` prints a count per group (a thread with none groups
   under `-`) and the total. The SDK equivalent is `threads.count({ status,
-hostId, providerId, projectId, parentThreadId, groupBy })`.
+  hostId, providerId, projectId, parentThreadId, groupBy })`.
 - `omnyo thread tell` steers by default, delivering the message immediately into
   the active turn. Use `--mode queue` when the message is non-urgent and the
   agent can finish its current work first. Steer is especially important for a
@@ -322,7 +323,7 @@ hostId, providerId, projectId, parentThreadId, groupBy })`.
   thread's queue with `waitingOn.kind: "interaction"` and dispatches once the
   interaction settles; the CLI prints that it is queued and why. That outcome is
   not a failure, so do not resend. For a hard stop use `omnyo thread stop
-<thread-id>`. `--json` reports `delivery` as `sent` or `queued`. If the thread
+  <thread-id>`. `--json` reports `delivery` as `sent` or `queued`. If the thread
   fails while the message is queued (its provider exited), the message waits
   until somebody retries the thread.
 - `omnyo thread archive` is not a hard stop. For 30 seconds after archiving, a
@@ -409,7 +410,7 @@ For review or fix pipelines, get the environment ID from
 - Absolute paths under `OMNYO_THREAD_STORAGE` open as thread-storage files for the
   current thread.
 - Use `omnyo thread pane maximize|restore|toggle|spotlight|clear-spotlight
-[thread-id]` to change a matching open pane in every connected Omnyo app window.
+  [thread-id]` to change a matching open pane in every connected Omnyo app window.
   Inside an Omnyo thread, omit the ID to use `OMNYO_THREAD_ID`. The command reports
   how many connected clients received the ephemeral action. The SDK equivalent is
   `sdk.threads.paneAction({ threadId, action })`.

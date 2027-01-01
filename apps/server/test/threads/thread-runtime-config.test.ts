@@ -1631,7 +1631,7 @@ describe("thread runtime config", () => {
         `This chat reports to ${parent.id}, the chat that started or parents it. That chat answers its questions; the owner never sees them.`,
       );
       expect(start.instructions).toContain(
-        "Logins, credentials, manual edits and approvals also go to that chat",
+        "Keep secrets and approvals in their dedicated controls.",
       );
       expect(start.instructions).toContain(
         "A wait does not start work or schedule a reply",

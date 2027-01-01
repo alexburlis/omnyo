@@ -104,7 +104,7 @@ import {
   type ThreadCreateServiceRequestInput,
   type ThreadCreateServiceRequest,
 } from "./thread-create-request.js";
-import { shouldKeepChildAutoReview } from "./thread-execution-plan.js";
+import { childLaunchPermissionMode } from "./thread-execution-plan.js";
 import { resolveDispatchAuthor } from "./dispatch-author.js";
 import {
   deriveForkTitle,
@@ -1586,13 +1586,14 @@ export async function createThreadFromRequest(
   }
 
   if (
-    request.permissionMode === "accept-edits" &&
     request.launchedByThreadId &&
     request.origin !== "plugin" &&
-    !options.privateId &&
-    shouldKeepChildAutoReview(deps, request.actor, request)
-  )
-    request.permissionMode = "auto";
+    !options.privateId
+  ) {
+    const mode = childLaunchPermissionMode(deps, request);
+
+    if (mode !== undefined) request.permissionMode = mode;
+  }
 
   const createArgs = {
     environmentId,

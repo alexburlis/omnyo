@@ -71,7 +71,7 @@ describe("@omnyo/templates", () => {
         "Blocked on command approval:",
         "Command: git push",
         "",
-        "Review the blocker. If you can resolve it from existing context, reply to the thread with guidance. Otherwise, ask for the missing decision with your own question tool; it reaches the owner, or your parent chat when this chat is a child.",
+        "Check whether the original request is still pending. Leave the decision in that request. Never duplicate it, grant permission, relay secrets or retry a denial. If the owner cannot see the request, direct them to it once. Continue independent work.",
       ].join("\n"),
     );
   });
@@ -93,7 +93,9 @@ describe("@omnyo/templates", () => {
         "- Compact (recommended)",
         "- Detailed",
         "",
-        "Reply with `omnyo thread tell thr_child --mode auto` and your answer when your context and authority cover it. When only the owner can decide, approve or supply something, ask with your own question tool, then relay the answer to the child the same way. The owner does not see this question.",
+        "Use existing instructions and evidence first. Resolve routine, reversible choices within your authority. Let safe optional defaults stand. Recommendations, silence and skipped questions grant no permission.",
+        "",
+        "Reply with `omnyo thread tell thr_child --mode auto` and your answer. If you still need the owner's authority, judgment or participation, reuse any pending request or ask once for the missing decisions together. Relay only the answer. Keep approvals and secrets in their dedicated controls.",
       ].join("\n"),
     );
   });

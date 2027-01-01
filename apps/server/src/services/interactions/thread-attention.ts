@@ -211,6 +211,28 @@ export async function executeChatRequest(
   return { kind: "requested", handle };
 }
 
+async function prepareQuestions(
+  deps: AppDeps,
+  threadId: string,
+  questions: Extract<AttentionCommand, { action: "open" }>["questions"],
+) {
+  const inputs = questions.map((question) =>
+    threadQuestionInputSchema.parse(question),
+  );
+
+  for (const input of inputs) {
+    assertValidObsoleteWhenKeys(deps.db, input.obsoleteWhen);
+  }
+
+  const preRetired = await Promise.all(
+    inputs.map((input) =>
+      hasMetObsoleteWhenKey(deps, { threadId, keys: input.obsoleteWhen }),
+    ),
+  );
+
+  return { inputs, preRetired };
+}
+
 export async function executeAttentionCommand(
   deps: AppDeps,
   threadId: string,
@@ -285,15 +307,22 @@ export async function executeAttentionCommand(
         : resolveQuestionOwnerThread(deps, thread);
 
     if (ownerThread !== null) {
-      const delivered = await queueChildThreadQuestion(deps, {
-        childThread: thread,
-        parentThreadId: ownerThread.id,
-        questions: command.questions.map((question) =>
-          threadQuestionInputSchema.parse(question),
-        ),
-      });
+      const { inputs, preRetired } = await prepareQuestions(
+        deps,
+        threadId,
+        command.questions,
+      );
 
-      if (!delivered)
+      const questions = inputs.filter((_, index) => !preRetired[index]);
+
+      if (
+        questions.length > 0 &&
+        !(await queueChildThreadQuestion(deps, {
+          childThread: thread,
+          parentThreadId: ownerThread.id,
+          questions,
+        }))
+      )
         conflict(
           "The chat this one reports to is no longer available; ask the question again",
         );
@@ -303,7 +332,7 @@ export async function executeAttentionCommand(
         callbacks: listThreadCallbacks(deps.db, threadId),
         cleared: false,
         callbackMarker: null,
-        routedToThreadId: ownerThread.id,
+        routedToThreadId: questions.length > 0 ? ownerThread.id : null,
       };
     }
 
@@ -322,18 +351,10 @@ export async function executeAttentionCommand(
   let delivery: ThreadQuestion | null = null;
 
   if (command.action === "open") {
-    const inputs = command.questions.map((question) =>
-      threadQuestionInputSchema.parse(question),
-    );
-
-    for (const input of inputs) {
-      assertValidObsoleteWhenKeys(deps.db, input.obsoleteWhen);
-    }
-
-    const preRetired = await Promise.all(
-      inputs.map((input) =>
-        hasMetObsoleteWhenKey(deps, { threadId, keys: input.obsoleteWhen }),
-      ),
+    const { inputs, preRetired } = await prepareQuestions(
+      deps,
+      threadId,
+      command.questions,
     );
 
     changedQuestions = deps.db.transaction(

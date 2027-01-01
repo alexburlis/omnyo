@@ -904,62 +904,65 @@ describe("submission receipts", () => {
       });
     }));
 
-  it("keeps automatic review for a queued follow-up from the parent", () =>
-    withTestHarness(async (harness) => {
-      const {
-        project,
-        environment,
-        thread: parent,
-      } = seedThreadFixture(harness);
+  it.each(["accept-edits", "full"] as const)(
+    "keeps automatic review for a queued %s follow-up from the parent",
+    (permissionMode) =>
+      withTestHarness(async (harness) => {
+        const {
+          project,
+          environment,
+          thread: parent,
+        } = seedThreadFixture(harness);
 
-      const child = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        parentThreadId: parent.id,
-        launchedByThreadId: parent.id,
-        status: "active",
-      });
-
-      for (const thread of [parent, child]) {
-        seedThreadRuntimeState(harness.deps, {
-          threadId: thread.id,
+        const child = seedThread(harness.deps, {
+          projectId: project.id,
           environmentId: environment.id,
-          providerThreadId: "provider-" + thread.id,
-          permissionMode: "auto",
+          parentThreadId: parent.id,
+          launchedByThreadId: parent.id,
+          status: "active",
         });
-      }
 
-      seedTurnStarted(harness.deps, {
-        threadId: child.id,
-        environmentId: environment.id,
-        providerThreadId: "provider-" + child.id,
-        turnId: "current",
-      });
+        for (const thread of [parent, child]) {
+          seedThreadRuntimeState(harness.deps, {
+            threadId: thread.id,
+            environmentId: environment.id,
+            providerThreadId: "provider-" + thread.id,
+            permissionMode: "auto",
+          });
+        }
 
-      const { status } = await submit(
-        harness,
-        {
-          version: 1,
-          storeId: await readStoreId(harness),
-          submissionId: SUBMISSION_A,
-          action: {
-            kind: "thread-message",
-            threadId: child.id,
-            message: {
-              input: text("Check again"),
-              permissionMode: "accept-edits",
+        seedTurnStarted(harness.deps, {
+          threadId: child.id,
+          environmentId: environment.id,
+          providerThreadId: "provider-" + child.id,
+          turnId: "current",
+        });
+
+        const { status } = await submit(
+          harness,
+          {
+            version: 1,
+            storeId: await readStoreId(harness),
+            submissionId: SUBMISSION_A,
+            action: {
+              kind: "thread-message",
+              threadId: child.id,
+              message: {
+                input: text("Check again"),
+                permissionMode,
+              },
             },
+            attachments: [],
           },
-          attachments: [],
-        },
-        { [INBOX_CALLER_THREAD_HEADER]: parent.id },
-      );
+          { [INBOX_CALLER_THREAD_HEADER]: parent.id },
+        );
 
-      expect(status).toBe(200);
-      expect(listQueuedThreadMessages(harness.db, child.id)).toMatchObject([
-        { permissionMode: "auto" },
-      ]);
-    }));
+        expect(status).toBe(200);
+        expect(listQueuedThreadMessages(harness.db, child.id)).toMatchObject([
+          { permissionMode: "auto" },
+        ]);
+      }),
+  );
 
   it("creates one chat for overlapping first prompts that share a submission ID and starts it through the queue", () =>
     withTestHarness(async (harness) => {

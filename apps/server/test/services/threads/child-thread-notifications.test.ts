@@ -377,7 +377,7 @@ describe("child thread notifications", () => {
       },
     ]);
     expect(textInput.text).toContain(
-      "Review the blocker. If you can resolve it from existing context, reply to the thread with guidance.",
+      "Leave the decision in that request. Never duplicate it, grant permission, relay secrets or retry a denial.",
     );
   });
 

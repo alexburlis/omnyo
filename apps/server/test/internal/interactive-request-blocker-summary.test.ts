@@ -44,7 +44,7 @@ function interaction(
 }
 
 describe("child-thread blocker summary", () => {
-  it("names a provider's plugin-defined request by its plugin, with the title as the detail", () => {
+  it("names the plugin without disclosing its form title or fields", () => {
     expect(
       buildChildThreadBlockerSummary(
         interaction({
@@ -53,7 +53,7 @@ describe("child-thread blocker summary", () => {
           data: { fields: ["TOKEN"] },
         }),
       ),
-    ).toBe("Blocked on secrets request:\nAdd a token");
+    ).toBe("Waiting for secrets request.");
   });
 
   it("names a plugin's own request the same way", () => {
@@ -64,10 +64,10 @@ describe("child-thread blocker summary", () => {
           { kind: "plugin", pluginId: "secrets", rendererId: "secret-request" },
         ),
       ),
-    ).toBe("Blocked on plugin request:\nAdd secrets");
+    ).toBe("Waiting for plugin request.");
   });
 
-  it("keeps the approval detail lines as the summary body", () => {
+  it("leaves the action and working directory on the original card", () => {
     expect(
       buildChildThreadBlockerSummary(
         interaction({
@@ -84,8 +84,6 @@ describe("child-thread blocker summary", () => {
           },
         }),
       ),
-    ).toBe(
-      "Blocked on command approval:\nCommand: git push\nCwd: /tmp/project",
-    );
+    ).toBe("Waiting for command approval.");
   });
 });

@@ -112,7 +112,7 @@ export function threadCreatorForCaller(
         permissions:
           request.permissionMode === "accept-edits"
             ? "Workspace. Inherit Approve for me if active in the parent and allowed here. Otherwise use Accept Edits."
-            : (request.permissionMode ?? "Inherited or default at launch"),
+            : `Requested: ${request.permissionMode ?? "inherited or default"}. The parent chat and machine limits still apply.`,
         title: request.title,
         prompt: request.input[0].text,
         profile: request.claudeProfile,

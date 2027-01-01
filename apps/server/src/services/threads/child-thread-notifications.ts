@@ -115,6 +115,7 @@ interface QueueChildThreadTurnNotificationArgs extends Omit<
 }
 
 interface QueueChildThreadNeedsAttentionNotificationArgs {
+  interactionId?: string;
   blockerSummary: string | null;
   childThread: ChildThreadNotificationSource;
   parentThreadId: string;
@@ -642,9 +643,10 @@ export async function queueChildThreadQuestion(
   args: QueueChildThreadQuestionArgs,
 ): Promise<boolean> {
   return queueParentSystemMessage(deps, {
-    ...(args.questions.some((question) => question.mode === "required")
-      ? { waitingChildId: args.childThread.id }
-      : {}),
+    childQuestion: {
+      threadId: args.childThread.id,
+      required: args.questions.some((question) => question.mode === "required"),
+    },
     input: buildChildThreadQuestionInput({
       childThread: args.childThread,
       questions: args.questions,
@@ -937,6 +939,14 @@ export async function queueChildThreadNeedsAttentionNotificationBestEffort(
     if (owner === null || owner.quiet) return;
 
     await queueParentSystemMessage(deps, {
+      ...(args.interactionId
+        ? {
+            pendingChildInteraction: {
+              id: args.interactionId,
+              threadId: args.childThread.id,
+            },
+          }
+        : {}),
       input: buildChildThreadNeedsAttentionInput({
         blockerSummary: args.blockerSummary,
         childThread: args.childThread,
