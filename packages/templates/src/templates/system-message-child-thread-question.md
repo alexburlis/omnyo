@@ -15,4 +15,6 @@ variables:
 
 {{questions}}
 
-Reply with `omnyo thread tell {{childThreadId}} --mode auto` and your answer when your context and authority cover it. When only the owner can decide, approve or supply something, ask with your own question tool, then relay the answer to the child the same way. The owner does not see this question.
+Use existing instructions and evidence first. Resolve routine, reversible choices within your authority. Let safe optional defaults stand. Recommendations, silence and skipped questions grant no permission.
+
+Reply with `omnyo thread tell {{childThreadId}} --mode auto` and your answer. If you still need the owner's authority, judgment or participation, reuse any pending request or ask once for the missing decisions together. Relay only the answer. Keep approvals and secrets in their dedicated controls.

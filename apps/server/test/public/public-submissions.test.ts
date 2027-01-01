@@ -853,6 +853,117 @@ describe("submission receipts", () => {
       expect(harness.db.select().from(threads).all()).toHaveLength(3);
     }));
 
+  it("keeps automatic review for an agent's submitted child launch", () =>
+    withTestHarness(async (harness) => {
+      const { project, environment, thread } = seedThreadFixture(harness);
+      seedThreadRuntimeState(harness.deps, {
+        threadId: thread.id,
+        environmentId: environment.id,
+        providerThreadId: "provider-parent",
+        permissionMode: "auto",
+      });
+
+      const { receipt, status } = await submit(
+        harness,
+        {
+          version: 1,
+          storeId: await readStoreId(harness),
+          submissionId: SUBMISSION_A,
+          action: {
+            kind: "new-thread",
+            thread: {
+              origin: "cli",
+              projectId: project.id,
+              providerId: "codex",
+              model: "gpt-5",
+              permissionMode: "accept-edits",
+              input: text("Check project metadata"),
+              environment: { type: "reuse", environmentId: environment.id },
+            },
+          },
+          attachments: [],
+        },
+        { [INBOX_CALLER_THREAD_HEADER]: thread.id },
+      );
+
+      expect(status).toBe(200);
+
+      const start = await waitForQueuedCommand(
+        harness,
+        ({ command }) =>
+          command.type === "thread.start" &&
+          command.threadId === receipt?.threadId,
+      );
+
+      expect(start.command).toMatchObject({
+        options: {
+          permissionMode: "auto",
+          permissionScope: "workspace",
+          approvalReviewer: "automatic",
+        },
+      });
+    }));
+
+  it.each(["accept-edits", "full"] as const)(
+    "keeps automatic review for a queued %s follow-up from the parent",
+    (permissionMode) =>
+      withTestHarness(async (harness) => {
+        const {
+          project,
+          environment,
+          thread: parent,
+        } = seedThreadFixture(harness);
+
+        const child = seedThread(harness.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+          parentThreadId: parent.id,
+          launchedByThreadId: parent.id,
+          status: "active",
+        });
+
+        for (const thread of [parent, child]) {
+          seedThreadRuntimeState(harness.deps, {
+            threadId: thread.id,
+            environmentId: environment.id,
+            providerThreadId: "provider-" + thread.id,
+            permissionMode: "auto",
+          });
+        }
+
+        seedTurnStarted(harness.deps, {
+          threadId: child.id,
+          environmentId: environment.id,
+          providerThreadId: "provider-" + child.id,
+          turnId: "current",
+        });
+
+        const { status } = await submit(
+          harness,
+          {
+            version: 1,
+            storeId: await readStoreId(harness),
+            submissionId: SUBMISSION_A,
+            action: {
+              kind: "thread-message",
+              threadId: child.id,
+              message: {
+                input: text("Check again"),
+                permissionMode,
+              },
+            },
+            attachments: [],
+          },
+          { [INBOX_CALLER_THREAD_HEADER]: parent.id },
+        );
+
+        expect(status).toBe(200);
+        expect(listQueuedThreadMessages(harness.db, child.id)).toMatchObject([
+          { permissionMode: "auto" },
+        ]);
+      }),
+  );
+
   it("creates one chat for overlapping first prompts that share a submission ID and starts it through the queue", () =>
     withTestHarness(async (harness) => {
       const { host } = seedHostSession(harness.deps);

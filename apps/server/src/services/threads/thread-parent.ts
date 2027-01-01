@@ -1,4 +1,8 @@
-import { getThread, listNonDeletedChildThreads } from "@omnyo/db";
+import {
+  getThread,
+  listNonDeletedChildThreads,
+  type DbQueryConnection,
+} from "@omnyo/db";
 import type { Thread } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
 import { throwParentThreadInvalid } from "../lib/lifecycle-api-errors.js";
@@ -50,7 +54,7 @@ export function isLiveParentThread(args: IsLiveParentThreadArgs): boolean {
 }
 
 export function resolveQuestionOwnerThread(
-  deps: Pick<AppDeps, "db">,
+  deps: { db: DbQueryConnection },
   thread: Pick<Thread, "id" | "parentThreadId" | "originKind">,
 ): Thread | null {
   const ownerThreadId = isParentNotifiableChildThread(thread)

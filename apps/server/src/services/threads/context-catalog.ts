@@ -839,7 +839,7 @@ function buildCompactOpening(args: {
     COMPACT_OPENING_CORE[0],
     args.questionOwnerThreadId === null
       ? toolNames.has("AskUserQuestion")
-        ? "Use tools directly; omnyo_lookup features/skills before use. Availability != permission. Protect secrets. Use AskUserQuestion for gaps; keep working independently."
+        ? "Use tools directly; omnyo_lookup features/skills before use. Availability != permission. Protect secrets. Use AskUserQuestion only for missing authority, judgment or personal input. Never duplicate approvals. Keep working independently."
         : COMPACT_OPENING_CORE[1]
       : `Use tools directly; omnyo_lookup features/skills before use. Availability != permission. Protect secrets. Route questions to ${args.questionOwnerThreadId}${toolNames.has("AskUserQuestion") ? " with AskUserQuestion" : ""}; owner never sees them. Keep working independently.`,
     args.interactiveOnly

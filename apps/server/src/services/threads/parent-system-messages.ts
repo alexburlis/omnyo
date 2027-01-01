@@ -1,5 +1,6 @@
 import {
   createUniqueQueuedThreadMessageInTransaction,
+  getPendingInteraction,
   getThread,
 } from "@omnyo/db";
 import type {
@@ -16,6 +17,7 @@ import { buildExecutionOptions } from "./thread-commands.js";
 import { attemptQueuedMessageNow } from "./queued-message-dispatch.js";
 import { emitPluginMessageQueued } from "../plugins/plugin-thread-events.js";
 import { recordParentQuestion } from "./parent-question.js";
+import { resolveQuestionOwnerThread } from "./thread-parent.js";
 import { toThreadQueuedMessage } from "./thread-queued-messages.js";
 
 export interface ParentSystemMessageTaxonomy {
@@ -24,7 +26,8 @@ export interface ParentSystemMessageTaxonomy {
 }
 
 interface QueueParentSystemMessageArgs extends ParentSystemMessageTaxonomy {
-  waitingChildId?: string;
+  childQuestion?: { threadId: string; required: boolean };
+  pendingChildInteraction?: { id: string; threadId: string };
   input: PromptInput[];
   parentThreadId: string;
 }
@@ -161,10 +164,14 @@ export async function queueParentSystemMessage(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: QueueParentSystemMessageArgs,
 ): Promise<boolean> {
+  const waitingChildId = args.childQuestion?.required
+    ? args.childQuestion.threadId
+    : undefined;
+
   const initialParent = getThread(deps.db, args.parentThreadId);
 
   if (
-    !isWritableParent(initialParent) ||
+    !isWritableThread(initialParent) ||
     deps.providerRegistry.isInteractiveOnly(initialParent.providerId)
   ) {
     return false;
@@ -181,10 +188,36 @@ export async function queueParentSystemMessage(
       const parentThread = getThread(tx, args.parentThreadId);
 
       if (
-        !isWritableParent(parentThread) ||
+        !isWritableThread(parentThread) ||
         deps.providerRegistry.isInteractiveOnly(parentThread.providerId)
       ) {
         return null;
+      }
+
+      if (args.childQuestion) {
+        const child = getThread(tx, args.childQuestion.threadId);
+
+        if (
+          !isWritableThread(child) ||
+          resolveQuestionOwnerThread({ db: tx }, child)?.id !== parentThread.id
+        )
+          return null;
+      }
+
+      if (args.pendingChildInteraction) {
+        const interaction = getPendingInteraction(
+          tx,
+          args.pendingChildInteraction.id,
+        );
+
+        if (
+          !interaction ||
+          interaction.threadId !== args.pendingChildInteraction.threadId ||
+          interaction.status !== "pending" ||
+          (interaction.expiresAt !== null &&
+            interaction.expiresAt <= Date.now())
+        )
+          return null;
       }
 
       const message = createUniqueQueuedThreadMessageInTransaction(tx, {
@@ -207,8 +240,8 @@ export async function queueParentSystemMessage(
         deliveryMode: "steer",
       });
 
-      if (args.waitingChildId !== undefined && message.created)
-        recordParentQuestion(tx, args.waitingChildId, args.parentThreadId);
+      if (waitingChildId !== undefined && message.created)
+        recordParentQuestion(tx, waitingChildId, args.parentThreadId);
 
       return message;
     },
@@ -219,11 +252,11 @@ export async function queueParentSystemMessage(
   const { row, created } = queued;
 
   if (created) {
-    if (args.waitingChildId !== undefined)
+    if (waitingChildId !== undefined)
       deps.hub.notifyThread(
-        args.waitingChildId,
+        waitingChildId,
         ["interactions-changed"],
-        audienceForThread(deps.db, args.waitingChildId),
+        audienceForThread(deps.db, waitingChildId),
       );
     emitPluginMessageQueued(toThreadQueuedMessage(row));
     deps.hub.notifyThread(
@@ -238,7 +271,7 @@ export async function queueParentSystemMessage(
   return true;
 }
 
-function isWritableParent(thread: Thread | null): thread is Thread {
+function isWritableThread(thread: Thread | null): thread is Thread {
   return (
     thread !== null && thread.archivedAt === null && thread.deletedAt === null
   );
