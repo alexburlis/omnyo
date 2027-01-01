@@ -649,7 +649,8 @@ function getDrawerFocusableElements(panel: HTMLElement): HTMLElement[] {
       element.closest('[aria-hidden="true"], [inert]') === null &&
       !element.hasAttribute("hidden") &&
       element.closest("[hidden]") === null &&
-      !element.matches(":disabled"),
+      !element.matches(":disabled") &&
+      element.checkVisibility?.({ visibilityProperty: true }) !== false,
   );
 }
 

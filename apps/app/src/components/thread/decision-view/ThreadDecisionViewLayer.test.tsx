@@ -310,7 +310,8 @@ function MinimizedBarFooter({
 
   const presentation = useDecisionViewPresentation(THREAD_ID, summary);
 
-  if (summary === null || !presentation.hosted) return null;
+  if (summary === null || !presentation.hosted || presentation.expanded)
+    return null;
 
   return (
     <DecisionMinimizedBar
@@ -358,22 +359,22 @@ function Harness({
                       Chat header chrome
                     </header>
                   }
-                  mainTakeover={
-                    <ThreadDecisionViewLayer
-                      threadId={THREAD_ID}
-                      threadTitle="Settings redesign"
-                      providerName="Codex"
-                      pendingInteractions={pendingInteractions}
-                      proseAsk={proseAsk}
-                    />
-                  }
                   main={
                     <BottomAnchoredScrollBody
                       maxWidthClassName="max-w-3xl"
                       footer={
-                        <MinimizedBarFooter
-                          pendingInteractions={pendingInteractions}
-                        />
+                        <>
+                          <ThreadDecisionViewLayer
+                            threadId={THREAD_ID}
+                            providerName="Codex"
+                            pendingInteractions={pendingInteractions}
+                            proseAsk={proseAsk}
+                          />
+                          <MinimizedBarFooter
+                            pendingInteractions={pendingInteractions}
+                          />
+                          <textarea aria-label="Draft" />
+                        </>
                       }
                     >
                       <div data-timeline-row-id="msg_before">
@@ -454,13 +455,13 @@ afterEach(() => {
 });
 
 describe("ThreadDecisionViewLayer", () => {
-  it("replaces the full pane including header with one question form and no empty context when the agent gave none", () => {
+  it("keeps the transcript and header interactive above a single decision in the footer", () => {
     renderLayer([nativeQuestion()]);
 
     const view = decisionView();
 
     expect(view).not.toBeNull();
-    expect(view?.closest("[data-pane-takeover]")).not.toBeNull();
+    expect(view?.closest("[data-scroll-footer]")).not.toBeNull();
     expect(view?.dataset.decisionLayout).toBe("single");
     expect(document.querySelectorAll("[data-question-form]")).toHaveLength(1);
     expect(document.activeElement).toBe(
@@ -469,8 +470,8 @@ describe("ThreadDecisionViewLayer", () => {
     expect(
       screen.queryByRole("region", { name: "What this question refers to" }),
     ).toBeNull();
-    expect(isInert(screen.getByTestId("pane-header"))).toBe(true);
-    expect(isInert(screen.getByText("Transcript row"))).toBe(true);
+    expect(isInert(screen.getByTestId("pane-header"))).toBe(false);
+    expect(isInert(screen.getByText("Transcript row"))).toBe(false);
     expect(view?.querySelectorAll("[data-thread-waiting-status]")).toHaveLength(
       1,
     );
@@ -512,6 +513,25 @@ describe("ThreadDecisionViewLayer", () => {
     ).toBe("true");
   });
 
+  it("does not steal focus or submit an existing draft when a decision arrives", () => {
+    renderLayer([]);
+
+    const draft = screen.getByRole("textbox", {
+      name: "Draft",
+    }) as HTMLTextAreaElement;
+
+    draft.focus();
+    fireEvent.change(draft, { target: { value: "Keep typing" } });
+    setQuestions([nativeQuestion()]);
+    expect(decisionView()).not.toBeNull();
+    expect(document.activeElement).toBe(draft);
+    expect(draft.value).toBe("Keep typing");
+    expect(minimizedBar()).toBeNull();
+    setQuestions([]);
+    expect(document.activeElement).toBe(draft);
+    expect(draft.value).toBe("Keep typing");
+  });
+
   it("expands again for a new question set after the previous one was minimized", () => {
     renderLayer([nativeQuestion()]);
 
@@ -537,7 +557,7 @@ describe("ThreadDecisionViewLayer", () => {
     ["Approve", "accept-proposal"],
     ["Deny", "deny-proposal"],
   ] as const)(
-    "shows a fullscreen proposal and sends %s without a text reply",
+    "shows an inline proposal and sends %s without a text reply",
     async (label, action) => {
       const shown = {
         threadId: THREAD_ID,
@@ -568,11 +588,14 @@ describe("ThreadDecisionViewLayer", () => {
         },
       });
       expect(decisionView()?.dataset.decisionKind).toBe("proposal");
-      expect(isInert(screen.getByTestId("pane-header"))).toBe(true);
+      expect(isInert(screen.getByTestId("pane-header"))).toBe(false);
 
       for (const check of proposal.checks)
         expect(screen.getByText(check)).toBeTruthy();
-      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(
+        decisionView()?.querySelector("textarea, [contenteditable=true]"),
+      ).toBeNull();
+      expect(screen.getByRole("textbox", { name: "Draft" })).toBeTruthy();
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: label }));
       });
@@ -593,7 +616,7 @@ describe("ThreadDecisionViewLayer", () => {
     expect(view?.dataset.decisionLayout).toBe("single");
     expect(view?.textContent).toContain("git push");
     expect(view?.textContent).toContain("/repo");
-    expect(isInert(screen.getByTestId("pane-header"))).toBe(true);
+    expect(isInert(screen.getByTestId("pane-header"))).toBe(false);
   });
 
   it("auto-opens a blocking plan review in the Decision Screen and resolves with approval", async () => {
@@ -657,13 +680,13 @@ describe("ThreadDecisionViewLayer", () => {
     expect(view?.textContent).toContain("src/header.tsx");
   });
 
-  it("uses the fullscreen Decision Screen on compact viewports too", () => {
+  it("docks decisions in the compact viewport footer", () => {
     renderLayer([nativeQuestion()], { compact: true });
 
     const view = decisionView();
 
     expect(view).not.toBeNull();
-    expect(view?.closest("[data-pane-takeover]")).not.toBeNull();
+    expect(view?.closest("[data-scroll-footer]")).not.toBeNull();
   });
 
   it("opens a collapsed prose ask and sends the saved chat link and image instead of the quick action", () => {
@@ -916,6 +939,7 @@ describe("ThreadDecisionViewLayer", () => {
     });
 
     expect(decisionView()?.dataset.decisionLayout).toBe("single");
+    fireEvent.click(screen.getByText("Show context"));
     expect(screen.getByText("What Codex said before asking")).toBeTruthy();
     expect(screen.getByTestId("background-message").textContent).toContain(
       "a sidebar scales further",

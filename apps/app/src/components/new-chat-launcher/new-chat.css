@@ -1,62 +1,148 @@
-/* Eight square project targets (including More), or two centered rows in a split pane. */
-.new-chat-tile {
-  width: min(4.5rem, calc((100% - 1.75rem) / 8));
+/* Home, a split pane and the launcher share the same destination controls.
+   A split pane can be narrower than the window that contains it. */
+[data-new-chat-dock] {
+  --new-chat-row: 34px;
+  --new-chat-heading: 31px;
+  --new-chat-list-limit: min(18rem, 42dvh);
 }
-
-@container dock (width < 32rem) {
-  .new-chat-tile {
-    width: min(4.25rem, calc((100% - 0.75rem) / 4));
-  }
+.new-chat-switch {
+  display: none;
 }
-
-.omnyo-compact-new-chat-dock [aria-label="Projects"] .new-chat-tile {
-  width: min(5.25rem, calc((100% - 0.75rem) / 4));
+.new-chat-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
 }
-
-[data-new-chat-dock] [aria-label="Machines"] .new-chat-tile {
-  max-width: 3.75rem;
-}
-
-.new-chat-glass:not(.omnyo-compact-new-chat-dock) [data-new-chat-dock] {
-  gap: 0.625rem;
-  padding-top: 0.625rem;
-}
-
-/* Give longer machine names the spare width in shorter rows. */
-.new-chat-glass:not(.omnyo-compact-new-chat-dock)
-  [aria-label="Machines"]
-  .new-chat-tile {
-  flex-grow: 1;
-  max-width: 5.75rem;
-  height: 3.25rem;
-}
-
-/* Leave the dialog unclipped for anchored composer suggestions. */
-.omnyo-new-chat-launcher [data-new-chat-dock] {
-  max-height: max(6rem, calc(40dvh + 0.5rem));
-  overflow-x: hidden;
+.new-chat-results,
+.new-chat-lane {
+  max-height: var(--new-chat-list-limit);
+  min-width: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
-
-.new-chat-glass
-  :is(.new-chat-tile, .new-chat-machine-chip):is(
-    [aria-pressed="true"],
-    [aria-expanded="true"]
-  ) {
-  background-color: color-mix(
-    in oklab,
-    var(--state-active) 88%,
-    var(--timeline-accent) 12%
+/* Let each scrollable lane end on a whole row, including when a phone
+   keyboard changes the available height. */
+.new-chat-lane {
+  max-height: calc(
+    var(--new-chat-heading) +
+      round(
+        down,
+        max(
+          var(--new-chat-row),
+          var(--new-chat-list-limit) - var(--new-chat-heading)
+        ),
+        var(--new-chat-row)
+      )
   );
-  color: var(--foreground);
-  outline: 1.5px solid
-    color-mix(in oklab, var(--ink) 34%, var(--timeline-accent) 22%);
-  outline-offset: -1.5px;
-  box-shadow:
-    inset 0 1px var(--material-glint-strong),
-    var(--shadow-control);
-  font-weight: 600;
+}
+.new-chat-lane:first-child {
+  padding-inline-end: 10px;
+}
+.new-chat-lane + .new-chat-lane {
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 10px;
+}
+.new-chat-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--new-chat-heading);
+  padding-inline: 10px 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+.new-chat-choice {
+  min-height: var(--new-chat-row);
+}
+.new-chat-choice[aria-pressed="true"] {
+  background: var(--state-active);
+  box-shadow: inset 0 0 0 1px var(--material-line);
+}
+.new-chat-workspace {
+  margin-block: 4px 8px;
+}
+.new-chat-workspace > button {
+  max-width: 100%;
+  box-shadow: inset 0 0 0 1px var(--material-line);
+}
+.new-chat-workspace > button[aria-label] {
+  flex: 1 1 8rem;
+  min-width: min(8rem, 100%);
+}
+.new-chat-workspace > button svg {
+  flex: none;
+}
+.new-chat-workspace > button .truncate {
+  flex: 1;
+  text-align: start;
+}
+@container dock (width < 32rem) {
+  .new-chat-switch {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    align-items: stretch;
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  .new-chat-switch > button {
+    height: auto;
+    min-height: var(--new-chat-row);
+  }
+  .new-chat-columns {
+    display: block;
+  }
+  .new-chat-columns .new-chat-lane {
+    border: 0;
+    padding-inline: 0;
+  }
+  .new-chat-lane + .new-chat-lane {
+    --new-chat-heading: 0px;
+  }
+  .new-chat-columns[data-lane="project"] > :last-child,
+  .new-chat-columns[data-lane="machine"] > :first-child,
+  .new-chat-lane + .new-chat-lane > .new-chat-heading {
+    display: none;
+  }
+}
+.omnyo-new-chat-launcher[role="dialog"] {
+  --launch-offset: clamp(0.75rem, calc((100dvh - 29rem) * 0.4), 24dvh);
+  top: var(--launch-offset);
+  max-height: calc(100dvh - var(--launch-offset) - 0.75rem);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+/* Suggestions and menus portal outside the scrolling content. */
+.omnyo-new-chat-launcher [data-new-chat-launcher] {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.omnyo-new-chat-sheet [data-new-chat-dock] {
+  --new-chat-list-limit: clamp(
+    5rem,
+    calc(90dvh - var(--omnyo-drawer-keyboard-inset, 0px) - 17rem),
+    22rem
+  );
+}
+@media (pointer: coarse) {
+  [data-new-chat-dock] {
+    --new-chat-row: 44px;
+    --new-chat-heading: 40px;
+  }
+  .new-chat-heading > button,
+  .new-chat-workspace > button {
+    min-height: 40px;
+  }
+}
+@media (height < 35rem) {
+  .omnyo-new-chat-launcher > header {
+    padding-block: 2px;
+  }
+  .omnyo-new-chat-launcher [data-new-chat-dock] {
+    --new-chat-list-limit: clamp(5rem, calc(100dvh - 16rem), 14rem);
+  }
 }
 
 @media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
@@ -110,49 +196,6 @@
   .dark .omnyo-new-chat-launcher {
     --pane-opacity: 58%;
   }
-
-  .new-chat-glass
-    :is(.new-chat-tile, .new-chat-machine-chip):is(
-      [aria-pressed="true"],
-      [aria-expanded="true"]
-    ) {
-    background-color: color-mix(
-      in oklab,
-      var(--state-active) 90%,
-      var(--timeline-accent) 14%
-    );
-    background-image: linear-gradient(
-      180deg,
-      var(--material-glint-strong),
-      transparent 68%
-    );
-    outline: 1.5px solid
-      color-mix(in oklab, var(--ink) 36%, var(--timeline-accent) 24%);
-    outline-offset: -1.5px;
-    box-shadow:
-      inset 0 1px var(--material-glint-strong),
-      0 2px 10px -2px
-        color-mix(in oklab, var(--shadow-color, black) 35%, transparent);
-    font-weight: 600;
-  }
-
-  .dark
-    .new-chat-glass
-    :is(.new-chat-tile, .new-chat-machine-chip):is(
-      [aria-pressed="true"],
-      [aria-expanded="true"]
-    ) {
-    background-color: color-mix(
-      in oklab,
-      var(--state-active) 94%,
-      var(--timeline-accent) 16%
-    );
-    outline-color: color-mix(
-      in oklab,
-      var(--ink) 42%,
-      var(--timeline-accent) 26%
-    );
-  }
 }
 
 .omnyo-new-chat-launcher[data-state="closed"] {
@@ -191,8 +234,7 @@
 }
 
 @media (forced-colors: active) {
-  .new-chat-tile[aria-pressed="true"],
-  .new-chat-machine-chip[aria-pressed="true"] {
+  .new-chat-choice[aria-pressed="true"] {
     outline: 2px solid Highlight;
   }
 }

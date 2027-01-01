@@ -1,3 +1,4 @@
+import type { PendingInteraction, ThreadQuestion } from "@omnyo/domain";
 import { createRoot } from "react-dom/client";
 import { sampleMessages } from "./sample-messages";
 import { Provider } from "jotai";
@@ -22,6 +23,7 @@ import { QuickCreateProjectProvider } from "@/hooks/useQuickCreateProject";
 import { getThreadRoutePath } from "@/lib/route-paths";
 
 import {
+  threadPendingInteractionsQueryKey,
   threadDetailBootstrapQueryKey,
   threadQueryKey,
   threadTimelineQueryKey,
@@ -46,22 +48,22 @@ import "@/platform-behavior.css";
 
 initializePreferredTheme();
 
-const root = document.getElementById("root")!;
+function afterFirstMessage(root: HTMLElement) {
+  return new Promise<void>((resolve) => {
+    // INVARIANT: Reveal live messages or split errors before requesting sidebar plugins.
+    const observer = new MutationObserver(() => {
+      if (
+        !root.querySelector('[data-message-column], [role="alert"]:not(:empty)')
+      )
+        return;
+      observer.disconnect();
+      document.getElementById("sample-transcript")?.remove();
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
 
-const afterMessage = new Promise<void>((resolve) => {
-  // INVARIANT: Reveal live messages or split errors before requesting sidebar plugins.
-  const observer = new MutationObserver(() => {
-    if (
-      !root.querySelector('[data-message-column], [role="alert"]:not(:empty)')
-    )
-      return;
-    observer.disconnect();
-    document.getElementById("sample-transcript")?.remove();
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    observer.observe(root, { subtree: true, childList: true });
   });
-
-  observer.observe(root, { subtree: true, childList: true });
-});
+}
 
 // INVARIANT: The sample uses a memory router, so the browser URL cannot trigger App's initial thread route preload.
 // INVARIANT: Both routes are in the startup preload list. Mount the sample once they settle so it can render the conversation in its first commit.
@@ -97,8 +99,48 @@ function SampleThreads({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     const now = Date.now();
     const responses: Record<string, unknown> = {};
+    const decision = new URLSearchParams(location.search).get("decision");
+
+    const questions: ThreadQuestion[] =
+      decision === "question" || decision === "long"
+        ? [
+            {
+              id: "sample-layout",
+              threadId: SHELL_STORY_OPEN_THREAD_ID,
+              revision: 1,
+              state: "open",
+              answer: null,
+              queuedMessageId: null,
+              answeredBy: null,
+              createdAt: now,
+              updatedAt: now,
+              question: {
+                key: null,
+                prompt: "Which layout should the settings page use?",
+                context:
+                  decision === "long"
+                    ? "Keep the most recent section visible. ".repeat(18)
+                    : null,
+                shortLabel: "Layout",
+                mode: "required",
+                multiSelect: false,
+                allowFreeText: true,
+                additiveNotes: true,
+                delegable: false,
+                options: ["Tabs", "Sidebar"].map((label) => ({
+                  label,
+                  value: label.toLowerCase(),
+                  preview: null,
+                  description: null,
+                  recommended: false,
+                })),
+              },
+            },
+          ]
+        : [];
+
     client.setQueryData(threadAttentionQueryKey, {
-      questions: [],
+      questions,
       callbacks: [],
     });
 
@@ -132,6 +174,41 @@ function SampleThreads({ children }: { children: ReactNode }) {
           "prompt-history",
         ])
           responses[base + "/" + field] = [];
+
+        if (id === SHELL_STORY_OPEN_THREAD_ID && decision === "permission") {
+          const pending: PendingInteraction[] = [
+            {
+              id: "sample-approval",
+              threadId: id,
+              turnId: "sample-turn",
+              providerId: "codex",
+              providerThreadId: "sample-thread",
+              providerRequestId: "sample-permission",
+              status: "pending",
+              statusReason: null,
+              createdAt: now,
+              resolvedAt: null,
+              resolution: null,
+              payload: {
+                kind: "approval",
+                subject: {
+                  kind: "command",
+                  itemId: "sample-tests",
+                  command: "pnpm test captions.test.ts",
+                  cwd: "/project",
+                  actions: [],
+                  sessionGrant: null,
+                },
+                reason: "Verify the caption export before continuing.",
+                availableDecisions: ["allow_once", "deny"],
+              },
+            },
+          ];
+
+          responses[base + "/interactions"] = pending;
+          client.setQueryData(threadPendingInteractionsQueryKey(id), pending);
+        }
+
         client.setQueryData(threadQueryKey(id), thread);
         client.setQueryData(threadDetailBootstrapQueryKey(id), thread);
 
@@ -174,30 +251,45 @@ function SampleThreads({ children }: { children: ReactNode }) {
   return ready ? children : null;
 }
 
-createRoot(root).render(
-  <MemoryRouter initialEntries={[entry]}>
-    <Provider>
-      <SettingsStoryFixtures hosts={SHELL_STORY_HOSTS}>
-        <ShellStoryFixtures
-          loadPluginsAfter={afterMessage}
-          scope={INBOX_SIDEBAR_SCOPE}
-          routePath={entry}
-        >
-          <SampleThreads>
-            <QuickCreateProjectProvider>
-              <TooltipProvider>
-                <AppCommandProvider>
-                  <RouteNavigationProvider>
-                    <PreviewCommands />
-                    <AppRoutes />
-                    <AppToaster />
-                  </RouteNavigationProvider>
-                </AppCommandProvider>
-              </TooltipProvider>
-            </QuickCreateProjectProvider>
-          </SampleThreads>
-        </ShellStoryFixtures>
-      </SettingsStoryFixtures>
-    </Provider>
-  </MemoryRouter>,
-);
+export function SampleApp({
+  route = entry,
+  afterMessage,
+  children,
+}: {
+  route?: string;
+  afterMessage?: Promise<void>;
+  children?: ReactNode;
+}) {
+  return (
+    <MemoryRouter initialEntries={[route]} useTransitions={false}>
+      <Provider>
+        <SettingsStoryFixtures hosts={SHELL_STORY_HOSTS}>
+          <ShellStoryFixtures
+            loadPluginsAfter={afterMessage}
+            scope={INBOX_SIDEBAR_SCOPE}
+            routePath={route}
+          >
+            <SampleThreads>
+              <QuickCreateProjectProvider>
+                <TooltipProvider>
+                  <AppCommandProvider>
+                    <RouteNavigationProvider>
+                      <PreviewCommands />
+                      {children ?? <AppRoutes />}
+                      <AppToaster />
+                    </RouteNavigationProvider>
+                  </AppCommandProvider>
+                </TooltipProvider>
+              </QuickCreateProjectProvider>
+            </SampleThreads>
+          </ShellStoryFixtures>
+        </SettingsStoryFixtures>
+      </Provider>
+    </MemoryRouter>
+  );
+}
+
+export function mountCurrentApp() {
+  const root = document.getElementById("root")!;
+  createRoot(root).render(<SampleApp afterMessage={afterFirstMessage(root)} />);
+}

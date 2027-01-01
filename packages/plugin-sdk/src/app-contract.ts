@@ -292,17 +292,15 @@ export interface PluginThreadListProps {
    * user opens elsewhere. Hosts without a project rail omit it.
    */
   experimental_scope?: PluginSidebarScope;
+  /** Selected conversation list. Independent of project scope and the open chat. */
+  experimental_conversationSpace?: "agents" | "inbox" | "bots";
   /** The viewing device's local daemon host ID, or null when unknown. */
   experimental_localHostId?: string | null;
   /**
    * Call after the user opens a thread. It closes the mobile sidebar drawer.
    */
   onNavigate: () => void;
-  /**
-   * @internal Retired: the sidebar search field was removed and the quick
-   * palette owns thread search. The host still passes "" so lists built
-   * against older SDKs keep rendering.
-   */
+  /** Inline filter for the host conversation list. Empty for other providers. */
   searchQuery: string;
 }
 

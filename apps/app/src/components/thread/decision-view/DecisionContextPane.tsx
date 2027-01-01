@@ -477,10 +477,10 @@ export function ApprovalContextPane({
       <div className="flex flex-col gap-4">
         {mainContent}
         {latestBackground !== null ? (
-          <div className="border-t border-border-hairline pt-3">
-            <p className="mb-2 text-xs font-medium text-muted-foreground">
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer py-1 hover:text-foreground">
               Why {providerName} asked
-            </p>
+            </summary>
             <BackgroundMessages
               key={latestBackground.id}
               messages={[latestBackground]}
@@ -488,7 +488,7 @@ export function ApprovalContextPane({
               threadId={threadId}
               timeline={source.timeline}
             />
-          </div>
+          </details>
         ) : null}
       </div>
     </BriefFrame>

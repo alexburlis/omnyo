@@ -111,7 +111,6 @@ interface SecondaryPanelLayoutProps {
   mainPanelId: string;
   mainHeader?: ReactNode;
   main: ReactNode;
-  mainTakeover?: ReactNode;
   reportToPane?: boolean;
   collapse?: {
     active: boolean;
@@ -133,7 +132,6 @@ export function SecondaryPanelLayout({
   mainPanelId,
   mainHeader,
   main,
-  mainTakeover,
   reportToPane = true,
   collapse,
   renderPanel: renderWorkspacePanel,
@@ -550,14 +548,6 @@ export function SecondaryPanelLayout({
             </SecondaryPanelMinimumContext.Provider>
           </SecondaryPanelMinimumRefContext.Provider>
         </Group>
-        {mainTakeover ? (
-          <div
-            data-pane-takeover=""
-            className="pointer-events-auto absolute inset-0 z-40 min-h-0 min-w-0 empty:hidden"
-          >
-            {mainTakeover}
-          </div>
-        ) : null}
       </div>
       {renderAsDrawer ? (
         <CompactSecondaryPanelShelf

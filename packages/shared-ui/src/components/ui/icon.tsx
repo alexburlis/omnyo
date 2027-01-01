@@ -9,7 +9,6 @@ import {
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
-import Archive03Icon from "@hugeicons/core-free-icons/Archive03Icon";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
@@ -183,10 +182,38 @@ const CircleDashedIcon: IconSvgElement = [
   ],
 ];
 
+// INVARIANT: Keep the archive action distinct from the storage cabinet glyph.
+const ArchiveIcon: IconSvgElement = [
+  [
+    "rect",
+    {
+      x: "3",
+      y: "3",
+      width: "18",
+      height: "18",
+      rx: "5",
+      stroke: "currentColor",
+      strokeWidth: "1.7",
+      key: "box",
+    },
+  ],
+  [
+    "path",
+    {
+      d: "M12 6v9m-3-3 3 3 3-3M8 18h8",
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      stroke: "currentColor",
+      strokeWidth: "1.7",
+      key: "arrow",
+    },
+  ],
+];
+
 const CORE_ICON_MAP = {
   AlertCircle: AlertCircleIcon,
   AlertTriangle: Alert02Icon,
-  Archive: Archive03Icon,
+  Archive: ArchiveIcon,
   Bot: BotIcon,
   Bug: Bug01Icon,
   Check: Tick02Icon,

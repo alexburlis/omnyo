@@ -220,10 +220,10 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
     {
       file: "apps/app/src/components/new-chat-launcher/new-chat-launcher.ts",
       mustContain: [
-        'NEW_CHAT_LAUNCHER_WIDTH_CLASS = "max-w-[620px]"',
+        'NEW_CHAT_LAUNCHER_WIDTH_CLASS = "max-w-[748px]"',
         '"new-chat-glass rounded-[1.375rem] border-0 bg-(--material-raised) shadow-(--material-shadow-raised)"',
       ],
-      because: "Home and ⌘N share the same raised 620px composer surface.",
+      because: "Home and ⌘N share the same raised 748px composer surface.",
     },
     {
       file: "apps/app/src/components/new-chat-launcher/LauncherComposer.tsx",
@@ -236,13 +236,13 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       mustContain: [
         "<ProjectDock",
         "<MachineMenu",
-        "aspect-square",
+        "new-chat-columns",
         "<WhereLine",
         "aria-pressed:bg-state-active",
         'data-new-chat-dock=""',
       ],
       because:
-        "Home and ⌘N share the project and machine selectors. Only the launcher widens machine tiles to fit longer names.",
+        "Home and ⌘N share responsive project and machine lists with a separate workspace picker.",
     },
     {
       file: "apps/app/src/views/RootComposeSecondaryContent.tsx",

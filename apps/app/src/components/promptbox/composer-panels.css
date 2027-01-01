@@ -1,3 +1,33 @@
+[data-follow-up-composer-anchor][data-composer-prompt-visible]:has(
+    [data-composer-strip]
+  ) {
+  & > [data-composer-banner-band] {
+    background: transparent;
+    box-shadow: none;
+  }
+
+  &
+    [data-promptbox]:not(
+      [data-promptbox-compact],
+      [data-queued-message-inline-editor] *
+    ) {
+    border-radius: var(--composer-radius);
+    background-color: color-mix(in oklab, var(--ink) 3%, transparent);
+    box-shadow: inset 0 0 0 var(--hairline) var(--material-line);
+    transition: box-shadow var(--motion-duration-fast)
+      var(--motion-ease-standard);
+  }
+
+  &
+    [data-promptbox]:focus-within:not(
+      [data-promptbox-compact],
+      [data-queued-message-inline-editor] *
+    ) {
+    box-shadow: inset 0 0 0 var(--hairline)
+      color-mix(in oklab, var(--ink) 22%, transparent);
+  }
+}
+
 [data-composer-panels] {
   display: flex;
   flex: 1 1 auto;
@@ -11,25 +41,6 @@
 
   &:empty:not([data-composer-panels-reserved]) {
     display: none;
-  }
-
-  &[data-composer-panels-compact] {
-    display: contents;
-
-    & > [data-panel-toggle] {
-      flex: 0 0 auto;
-      padding-inline: 0.75rem;
-      gap: 0.375rem;
-      font-size: var(--text-xs);
-
-      & > [data-panel-summary] {
-        display: none;
-      }
-
-      & > :is(svg, [data-icon-root]):last-child {
-        margin-left: 0;
-      }
-    }
   }
 }
 [data-composer-strip] > [data-composer-panels]:not(:empty) {
@@ -48,22 +59,16 @@
   > [data-composer-panels]:empty {
   display: none;
 }
-[data-composer-panels]:has(
-    > [data-panel-toggle="Glance"],
-    > [data-panel-toggle="temporary"]
-  )
+[data-composer-panels]:has(> [data-panel-toggle="Glance"])
   > [data-panel-toggle="goal"],
 [data-composer-panels]:has(
-    > [data-panel-toggle="Glance"],
-    > [data-panel-toggle="temporary"],
-    > [data-panel-toggle="goal"]
+    > :is([data-panel-toggle="Glance"], [data-panel-toggle="goal"])
   )
-  > [data-panel-toggle]:not(
-    [data-panel-toggle="Glance"],
-    [data-panel-toggle="temporary"],
-    [data-panel-toggle="goal"]
-  ) {
-  border-left: var(--hairline) solid var(--border-hairline);
+  > [data-panel-toggle="todos"] {
+  background-image: linear-gradient(var(--border), var(--border));
+  background-size: var(--hairline) 0.875rem;
+  background-position: left center;
+  background-repeat: no-repeat;
 }
 [data-composer-strip]:has([data-panel-toggle]) > [data-composer-strip-main] {
   border-left: var(--hairline) solid var(--border-hairline);
@@ -80,7 +85,12 @@
   border-bottom: var(--hairline) solid var(--border-hairline);
 }
 [data-panel-toggle] {
+  container: composer-summary / inline-size;
   display: flex;
+  justify-content: center;
+  overflow: hidden;
+  transition: background-color var(--motion-duration-fast)
+    var(--motion-ease-standard);
   align-items: center;
   gap: 0.375rem;
   min-width: 0;
@@ -107,6 +117,7 @@
     order: 2;
   }
   &[aria-expanded="true"] {
+    background-color: var(--state-hover);
     color: var(--foreground);
   }
   &:hover {
@@ -126,74 +137,101 @@
     display: inline;
   }
 }
-@container composer-strip (width < 28rem) {
-  [data-composer-strip-idle][data-has-trailing]:not(
-      [data-composer-strip-panel-count="1"]
-    )
-    [data-panel-toggle] {
-    padding-inline: 0.5rem;
+/* A pane, the activity drawer, and Archive can each reduce the space
+   available to a summary independently of the window and density setting. */
+[data-panel-toggle][data-has-summary] {
+  & > [data-panel-title],
+  & > :is(svg, [data-icon-root]):last-child {
+    display: none;
+  }
+
+  & > [data-panel-status] {
+    min-width: 0;
+    max-width: 44%;
     gap: 0.25rem;
+    overflow: hidden;
+  }
+  &:is([data-panel-toggle="goal"], [data-panel-toggle="todos"])
+    > [data-panel-status] {
+    order: 1;
+  }
+}
 
-    & [data-panel-title] {
-      flex-shrink: 1;
-    }
+@container composer-summary (width < 12rem) {
+  [data-panel-toggle="goal"] > [data-panel-status] {
+    display: none;
+  }
+  [data-panel-toggle="Glance"] [data-glance-loop] > span {
+    display: none;
+  }
+}
 
-    & [data-panel-status-text] {
+@container composer-summary (width < 9rem) {
+  [data-panel-toggle][data-has-summary] {
+    & > [data-panel-summary] {
       display: none;
     }
+    &:not([data-panel-toggle="todos"]) > [data-panel-title] {
+      display: block;
+      min-width: 0;
+      flex-shrink: 1;
+    }
+    &[data-panel-toggle="Glance"] > [data-panel-status] {
+      display: none;
+    }
+    &[data-panel-toggle="todos"] > [data-panel-status] {
+      max-width: calc(100% - 1.25rem);
+    }
   }
-  [data-composer-strip]:not([data-composer-strip-panel-count="1"])
-    [data-composer-panels-compact]
-    > [data-panel-toggle]
-    :is([data-panel-title], [data-panel-status-text]) {
+}
+
+@container composer-summary (width < 5rem) {
+  [data-panel-toggle="todos"] > [data-panel-status] > svg {
+    display: none;
+  }
+}
+@container composer-summary (width < 4rem) {
+  [data-panel-toggle][data-has-summary]:not([data-panel-toggle="todos"])
+    > [data-panel-title],
+  [data-panel-toggle] > :is(svg, [data-icon-root]):last-child,
+  [data-panel-toggle="todos"] > [data-panel-status] {
+    display: none;
+  }
+}
+
+@container composer-strip (width < 28rem) {
+  [data-composer-panels] > [data-panel-toggle] {
+    gap: 0.25rem;
+    padding-inline: 0.25rem;
+  }
+
+  [data-composer-strip-overflow-wrap] {
+    padding-inline: 0.125rem;
+  }
+  [data-composer-strip-overflow] {
+    height: 2rem;
+    min-width: 2rem;
+    justify-content: center;
+  }
+  [data-composer-strip-overflow] > :is(svg, [data-icon-root]):last-child {
     display: none;
   }
 }
 @container composer-strip (width < 22rem) {
-  [data-composer-strip-panel-count="1"]
-    [data-composer-panels-compact]
-    > [data-panel-toggle]
-    :is([data-panel-title], [data-panel-status-text]) {
+  [data-panel-toggle]:not([data-has-summary])
+    > :is([data-panel-title], [data-panel-status]) {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  [data-composer-strip-overflow] > span {
     display: none;
   }
-}
-
-/* Allow the active strip cell to reclaim space from panel metadata before
-   reducing its actions. Archive grows wider during the confirmation step. */
-@container composer-strip (width < 32rem) {
-  [data-composer-strip] [data-composer-panels-compact] > [data-panel-toggle] {
-    padding-inline: 0.5rem;
-    gap: 0.25rem;
-    max-width: 33cqi;
-
-    & [data-panel-title] {
-      flex-shrink: 1;
-    }
-
-    & [data-panel-status-text],
-    & [data-glance-loop] > span {
-      display: none;
-    }
+  [data-composer-strip-overflow] > :is(svg, [data-icon-root]):last-child {
+    display: block;
   }
 }
-
-@container composer-strip (width < 28rem) {
-  [data-composer-strip]:not([data-composer-strip-panel-count="1"])
-    [data-composer-panels-compact]
-    > [data-panel-toggle] {
-    width: 2.5rem;
-    padding-inline: 0;
-    justify-content: center;
-
-    & [data-panel-status],
-    &
-      > :is(svg, [data-icon-root]):first-child
-      ~ :is(svg, [data-icon-root]):last-child {
-      display: none;
-    }
-  }
-}
-
 @container composer-main (width < 16rem) {
   [data-composer-strip-main] > :not([data-composer-suggestion-card]) {
     padding-inline: 0.5rem;
@@ -211,14 +249,8 @@
 }
 
 @media (width < 48rem) {
-  [data-composer-panels][data-composer-panels-compact] > [data-panel-toggle] {
-    height: 2.5rem;
-  }
   [data-panel-toggle] {
     height: 2.5rem;
-    padding-inline: 0.75rem;
-    font-size: var(--text-xs);
-    gap: 0.375rem;
   }
   [data-app-content-shell][data-compact-chat-chromeless],
   [data-app-content-shell]:not([data-compact-chat-chromeless]):has(
@@ -665,5 +697,22 @@
   }
   [data-follow-up-composer] [data-composer-rail-extras] {
     min-width: 34px;
+  }
+}
+
+/* A horizontal split may be much shorter than the window. Keep the
+   active prompt reachable even with a long queue or an expanded panel. */
+@container thread-pane (0 < height < 34rem) {
+  [data-composer-banner-band-content] {
+    max-height: max(2.5rem, 32cqh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  [data-panel-body] {
+    max-height: max(2.5rem, 32cqh - 2.5rem);
+    scroll-padding-block: 0.25rem;
+  }
+  [data-follow-up-composer] [data-promptbox-editor-scroll] {
+    --composer-editor-available-height: max(3rem, 26cqh);
   }
 }

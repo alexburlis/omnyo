@@ -13,11 +13,14 @@ import type {
 import { describePendingInteractionToolUse } from "@omnyo/domain/core-ui";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
-import { StatusDot } from "@omnyo/shared-ui/status-dot";
+
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
+import {
+  CONTROL_HOVER_TRANSITION,
+  REVEALED_CONTENT_MOTION,
+} from "@omnyo/shared-ui/motion";
 import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
-import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+
 import {
   QuestionFormActions,
   QuestionFormFrame,
@@ -40,20 +43,8 @@ import {
   QuestionPreview,
   useAppQuestionFormController,
 } from "@/components/ui/question-form";
-import { WindowTopRowControls } from "@/components/layout/WindowTopRowControls";
-import { useOptionalIsSidebarShowing } from "@/components/ui/sidebar.js";
-import { useDesktopIsFullScreen } from "@/hooks/useDesktopIsFullScreen";
+import "./decision-dock.css";
 import { useElementWidth } from "@/hooks/useElementWidth";
-import {
-  BROWSER_COLLAPSED_HEADER_RESERVE_CLASS,
-  getOmnyoDesktopInfo,
-  MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS,
-  MACOS_WINDOW_DRAG_CLASS,
-  MACOS_WINDOW_NO_DRAG_CLASS,
-  shouldReserveMacosTrafficLights,
-  shouldUseMacosDesktopChrome,
-} from "@/lib/omnyo-desktop";
-import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { AnswerNotSentAlert } from "@/components/thread/user-questions/UserQuestionInteractionContent";
 import {
   ApprovalContextPane,
@@ -87,9 +78,6 @@ const NO_CONTEXT_SOURCE: DecisionContextSource = {
   background: [],
   timeline: null,
 };
-
-export const DECISION_ARRIVAL_CLASS =
-  "animate-in fade-in-0 slide-in-from-bottom-1.5 duration-(--motion-duration-base) ease-out";
 
 const APPROVAL_OPTION_ORDER: Record<
   PendingInteractionApprovalDecision,
@@ -225,7 +213,6 @@ function approvalPromptTitle(request: ApprovalDecisionRequest): string {
 export function DecisionView({
   request,
   threadId,
-  threadTitle,
   providerName,
   context = NO_CONTEXT_SOURCE,
   triage = null,
@@ -235,7 +222,6 @@ export function DecisionView({
 }: {
   request: DecisionRequest;
   threadId: string;
-  threadTitle?: string;
   providerName: string;
   context?: DecisionContextSource;
   triage?: NeedsYouTriageController | null;
@@ -249,7 +235,6 @@ export function DecisionView({
         <QuestionDecisionScreen
           request={request}
           threadId={threadId}
-          threadTitle={threadTitle}
           providerName={providerName}
           context={context}
           triage={triage}
@@ -263,7 +248,6 @@ export function DecisionView({
         <ApprovalOrPlanDecisionScreen
           request={request}
           threadId={threadId}
-          threadTitle={threadTitle}
           providerName={providerName}
           context={context}
           triage={triage}
@@ -277,7 +261,6 @@ export function DecisionView({
         <ApprovalOrPlanDecisionScreen
           request={request}
           threadId={threadId}
-          threadTitle={threadTitle}
           providerName={providerName}
           context={context}
           triage={triage}
@@ -290,7 +273,7 @@ export function DecisionView({
       return (
         <ProposalScreen
           request={request}
-          threadTitle={threadTitle}
+
           providerName={providerName}
           triage={triage}
           onMinimize={onMinimize}
@@ -302,7 +285,6 @@ export function DecisionView({
         <ProseAskDecisionScreen
           request={request}
           threadId={threadId}
-          threadTitle={threadTitle}
           providerName={providerName}
           context={context}
           triage={triage}
@@ -316,14 +298,12 @@ export function DecisionView({
 
 function ProposalScreen({
   request,
-  threadTitle,
   providerName,
   triage,
   onMinimize,
   className,
 }: {
   request: Extract<DecisionRequest, { kind: "proposal" }>;
-  threadTitle?: string;
   providerName: string;
   triage: NeedsYouTriageController | null;
   onMinimize: () => void;
@@ -349,13 +329,13 @@ function ProposalScreen({
         }
       }}
       className={cn(
-        "absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background text-foreground focus-visible:outline-none",
+        "thread-decision-card decision-surface flex min-h-0 min-w-0 flex-col text-foreground focus-visible:outline-none",
         className,
       )}
     >
       <DecisionHeader
         label="Approval"
-        threadTitle={threadTitle}
+
         providerName={providerName}
         askedAt={request.askedAt}
         narrow={narrow}
@@ -406,7 +386,6 @@ function ProposalScreen({
 
 function DecisionHeader({
   label,
-  threadTitle,
   providerName,
   askedAt,
   narrow,
@@ -416,7 +395,6 @@ function DecisionHeader({
   onMinimize,
 }: {
   label: string;
-  threadTitle?: string;
   providerName: string;
   askedAt: number;
   narrow: boolean;
@@ -425,156 +403,90 @@ function DecisionHeader({
   triage?: NeedsYouTriageController | null;
   onMinimize: () => void;
 }) {
-  const isSidebarShowing = useOptionalIsSidebarShowing() ?? true;
-  const isCompactViewport = useIsCompactViewport();
-  const pane = useOptionalPaneContext();
-  const ownsWindowTopLeft = pane?.ownsWindowTopLeft ?? true;
-
-  const [desktopInfo] = useState(getOmnyoDesktopInfo);
-  const desktopWindowState = { isFullScreen: useDesktopIsFullScreen() };
-  const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
-
-  const reserveMacosTrafficLights = shouldReserveMacosTrafficLights({
-    desktopInfo,
-    windowState: desktopWindowState,
-  });
-
-  const showsPaneTopControls =
-    ownsWindowTopLeft && !isCompactViewport && !isSidebarShowing;
-
-  const windowTopLeftReserveClassName =
-    ownsWindowTopLeft && (isCompactViewport || !isSidebarShowing)
-      ? reserveMacosTrafficLights
-        ? MACOS_COLLAPSED_TOP_LEFT_RESERVE_CLASS
-        : isCompactViewport && BROWSER_COLLAPSED_HEADER_RESERVE_CLASS
-      : false;
-
   return (
     <header
       data-decision-header=""
-      className={cn(
-        "flex shrink-0 select-none flex-col border-b border-border-hairline bg-linear-to-b from-surface-attention/45 to-background px-4",
-        isCompactViewport &&
-          "pt-[var(--omnyo-safe-area-top,env(safe-area-inset-top))]",
-        usesDesktopChrome && MACOS_WINDOW_DRAG_CLASS,
-      )}
+      className="flex min-w-0 shrink-0 items-center gap-2"
     >
-      <div
+      <span
         className={cn(
-          "@container flex h-10 items-center gap-2.5",
-          windowTopLeftReserveClassName,
-          isCompactViewport &&
-            ownsWindowTopLeft &&
-            "[html[data-native-tab-leading=pair]_&]:pl-[88px]",
+          "inline-flex min-w-0 shrink items-center gap-1.5 text-sm font-semibold",
+          hasError ? "text-destructive-text" : "text-attention-text",
         )}
       >
-        {showsPaneTopControls ? (
-          <WindowTopRowControls placement="pane-header" />
-        ) : null}
-        <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold text-foreground">
-          <StatusDot tone={hasError ? "error" : "warning"} />
-          {label}
-        </span>
-        {triage ? (
-          <nav
-            aria-label="Needs you triage"
-            data-decision-triage-nav=""
-            className={cn(
-              "inline-flex shrink-0 items-center gap-0.5 rounded-full border border-(--material-line) bg-surface-raised px-1 py-0.5 text-[11px] tabular-nums text-foreground",
-              usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-            )}
-          >
-            <button
-              type="button"
-              aria-label="Previous Needs you item"
-              disabled={triage.prevTarget === null}
-              onClick={() => triage.goToAdjacent(-1)}
-              className={cn(
-                "grid size-6 pointer-coarse:size-9 place-items-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-40",
-                FOCUS_RING_CLASS,
-              )}
-            >
-              <Icon name="ChevronLeft" className="size-3" />
-            </button>
-            <span className="px-1 font-medium">
-              {triage.index + 1} of {triage.total}
-            </span>
-            <button
-              type="button"
-              aria-label="Next Needs you item"
-              disabled={triage.nextTarget === null}
-              onClick={() => triage.goToAdjacent(1)}
-              className={cn(
-                "grid size-6 pointer-coarse:size-9 place-items-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-40",
-                FOCUS_RING_CLASS,
-              )}
-            >
-              <Icon name="ChevronRight" className="size-3" />
-            </button>
-          </nav>
-        ) : null}
-        {stepper && !narrow ? (
-          <>
-            <span
-              aria-hidden="true"
-              className="h-3.5 w-px shrink-0 bg-border-hairline"
-            />
-            <div
-              className={cn(
-                "min-w-0 overflow-hidden",
-                usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
-              )}
-            >
-              {stepper}
-            </div>
-          </>
-        ) : null}
-        {threadTitle && !stepper ? (
-          <>
-            <span
-              aria-hidden="true"
-              className="h-3.5 w-px shrink-0 bg-border-hairline max-sm:hidden"
-            />
-            <span
-              title={threadTitle}
-              className="min-w-0 truncate text-xs text-muted-foreground max-sm:hidden"
-            >
-              {threadTitle}
-            </span>
-          </>
-        ) : null}
-        <ThreadWaitingStatus
-          providerName={providerName}
-          since={askedAt}
-          className="ml-auto min-w-0 shrink"
-          providerClassName={
-            triage ? "@max-[30rem]:hidden" : "@max-[20rem]:hidden"
-          }
-        />
-        <span
-          aria-hidden="true"
-          className="h-3.5 w-px shrink-0 bg-border-hairline"
-        />
-        <button
-          type="button"
-          aria-label="Back to chat"
-          aria-keyshortcuts="Escape"
-          onClick={onMinimize}
+        <Icon name="CircleQuestion" className="size-4 shrink-0" />
+        <span className="truncate">Needs you</span>
+      </span>
+      {label !== "Needs you" && !narrow ? (
+        <span className="text-xs text-muted-foreground">{label}</span>
+      ) : null}
+      {triage ? (
+        <nav
+          aria-label="Needs you triage"
+          data-decision-triage-nav=""
           className={cn(
-            "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-            usesDesktopChrome && MACOS_WINDOW_NO_DRAG_CLASS,
+            "inline-flex shrink-0 items-center gap-0.5 rounded-full border border-(--material-line) bg-surface-raised px-1 py-0.5 text-[11px] tabular-nums text-foreground",
           )}
         >
-          {narrow ? (
-            <Icon name="MessageSquare" className="size-3.5" />
-          ) : (
-            <>
-              <span>Chat</span>
-              <KeyHint>esc</KeyHint>
-            </>
-          )}
-        </button>
-      </div>
+          <button
+            type="button"
+            aria-label="Previous Needs you item"
+            disabled={triage.prevTarget === null}
+            onClick={() => triage.goToAdjacent(-1)}
+            className={cn(
+              "grid size-6 pointer-coarse:size-9 place-items-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-40",
+              FOCUS_RING_CLASS,
+            )}
+          >
+            <Icon name="ChevronLeft" className="size-3" />
+          </button>
+          <span className="px-1 font-medium">
+            {triage.index + 1} of {triage.total}
+          </span>
+          <button
+            type="button"
+            aria-label="Next Needs you item"
+            disabled={triage.nextTarget === null}
+            onClick={() => triage.goToAdjacent(1)}
+            className={cn(
+              "grid size-6 pointer-coarse:size-9 place-items-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-40",
+              FOCUS_RING_CLASS,
+            )}
+          >
+            <Icon name="ChevronRight" className="size-3" />
+          </button>
+        </nav>
+      ) : null}
+      {stepper && !narrow ? (
+        <>
+          <span
+            aria-hidden="true"
+            className="h-3.5 w-px shrink-0 bg-border-hairline"
+          />
+          <div className={cn("min-w-0 overflow-hidden")}>{stepper}</div>
+        </>
+      ) : null}
+      <ThreadWaitingStatus
+        providerName={providerName}
+        since={askedAt}
+        className="ml-auto min-w-0 shrink"
+        providerClassName={
+          triage ? "@max-[30rem]:hidden" : "@max-[20rem]:hidden"
+        }
+      />
+      <button
+        type="button"
+        aria-label="Minimize request"
+        aria-keyshortcuts="Escape"
+        onClick={onMinimize}
+        className={cn(
+          "-mr-1 grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-state-hover hover:text-foreground pointer-coarse:size-10",
+          CONTROL_HOVER_TRANSITION,
+          FOCUS_RING_CLASS,
+        )}
+      >
+        <Icon name="ChevronDown" className="size-4" />
+      </button>
     </header>
   );
 }
@@ -591,7 +503,6 @@ function DecisionFlow({
   children: ReactNode;
   footer: ReactNode;
 }) {
-  const compact = useIsCompactViewport();
   const viewport = useRef<HTMLDivElement>(null);
   const answer = useRef<HTMLDivElement>(null);
   const [answerBelow, setAnswerBelow] = useState(false);
@@ -621,8 +532,12 @@ function DecisionFlow({
 
   return (
     <div className="@container/decision flex min-h-0 min-w-0 flex-col text-foreground wrap-anywhere">
-      <div ref={viewport} className="min-h-0 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pb-3 pt-5 @lg/decision:px-6 @lg/decision:pt-6">
+      <div
+        ref={viewport}
+        data-decision-reading=""
+        className="min-h-0 overflow-y-auto overscroll-contain"
+      >
+        <div className="flex w-full min-w-0 flex-col gap-2.5 py-1">
           {heading}
           {context}
           <div
@@ -635,28 +550,28 @@ function DecisionFlow({
         </div>
       </div>
       <div
-        className={cn(
-          "mx-auto w-full max-w-3xl shrink-0 px-4 pb-3 @lg/decision:px-6",
-          compact &&
-            "pb-[max(0.75rem,var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))))]",
-        )}
+        data-decision-actions=""
+        className="mt-1 flex min-w-0 shrink-0 items-center gap-1"
       >
         {answerBelow ? (
           <Button
             type="button"
             size="sm"
             variant="ghost"
-            className="mb-1 text-muted-foreground"
+            aria-label="Jump to answer"
+            className="shrink-0 text-muted-foreground"
             onClick={() => {
               answer.current?.focus({ preventScroll: true });
               answer.current?.scrollIntoView({ block: "start" });
             }}
           >
             <Icon name="ArrowDown" className="size-3.5" aria-hidden="true" />
-            Jump to answer
+            <span className="@max-[31rem]/decision:sr-only">
+              Jump to answer
+            </span>
           </Button>
         ) : null}
-        <div className="border-t border-border-hairline pt-3">{footer}</div>
+        <div className="min-w-0 flex-1">{footer}</div>
       </div>
     </div>
   );
@@ -680,7 +595,7 @@ function decisionText(text: string) {
 
 function DecisionHeading({ text }: { text: ReactNode }) {
   return (
-    <h2 className="text-xl font-semibold tracking-tight text-pretty whitespace-pre-line">
+    <h2 className="text-lg @lg/decision:text-xl font-semibold leading-tight tracking-tight text-pretty whitespace-pre-line">
       {text}
     </h2>
   );
@@ -697,7 +612,7 @@ function QuestionHeading({
 }) {
   const question = controller.currentQuestion;
   const multiple = controller.questions.length > 1;
-  const eyebrow = eyebrowOf(question);
+  const eyebrow = embedded ? eyebrowOf(question) : null;
 
   return (
     <div className="min-w-0">
@@ -706,7 +621,7 @@ function QuestionHeading({
           <QuestionStepper controller={controller} variant="pills" />
         </div>
       ) : null}
-      {eyebrow && (embedded || !multiple) ? (
+      {eyebrow ? (
         <div
           data-decision-eyebrow=""
           className="mb-1 text-xs font-medium text-muted-foreground wrap-anywhere"
@@ -728,7 +643,6 @@ function QuestionHeading({
 function QuestionDecisionScreen({
   request,
   threadId,
-  threadTitle,
   providerName,
   context,
   triage,
@@ -738,7 +652,6 @@ function QuestionDecisionScreen({
 }: {
   request: QuestionDecisionRequest;
   threadId: string;
-  threadTitle?: string;
   providerName: string;
   context: DecisionContextSource;
   triage: NeedsYouTriageController | null;
@@ -789,14 +702,14 @@ function QuestionDecisionScreen({
       tabIndex={-1}
       onKeyDown={handleKeyDown}
       className={cn(
-        "absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background text-foreground focus-visible:outline-none",
-        arriving && DECISION_ARRIVAL_CLASS,
+        "thread-decision-card decision-surface flex min-h-0 min-w-0 flex-col text-foreground focus-visible:outline-none",
+        arriving && REVEALED_CONTENT_MOTION,
         className,
       )}
     >
       <DecisionHeader
         label={headerLabelFor(request)}
-        threadTitle={threadTitle}
+
         providerName={providerName}
         askedAt={request.askedAt}
         narrow={narrow}
@@ -825,7 +738,6 @@ function QuestionDecisionScreen({
 function ApprovalOrPlanDecisionScreen({
   request,
   threadId,
-  threadTitle,
   providerName,
   context,
   triage,
@@ -835,7 +747,6 @@ function ApprovalOrPlanDecisionScreen({
 }: {
   request: PlanReviewDecisionRequest | ApprovalDecisionRequest;
   threadId: string;
-  threadTitle?: string;
   providerName: string;
   context: DecisionContextSource;
   triage: NeedsYouTriageController | null;
@@ -1149,14 +1060,14 @@ function ApprovalOrPlanDecisionScreen({
       tabIndex={-1}
       onKeyDown={handleKeyDown}
       className={cn(
-        "absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background text-foreground focus-visible:outline-none",
-        arriving && DECISION_ARRIVAL_CLASS,
+        "thread-decision-card decision-surface flex min-h-0 min-w-0 flex-col text-foreground focus-visible:outline-none",
+        arriving && REVEALED_CONTENT_MOTION,
         className,
       )}
     >
       <DecisionHeader
         label={headerLabelFor(request)}
-        threadTitle={threadTitle}
+
         providerName={providerName}
         askedAt={request.askedAt}
         narrow={narrow}
@@ -1178,7 +1089,6 @@ function ApprovalOrPlanDecisionScreen({
 function ProseAskDecisionScreen({
   request,
   threadId,
-  threadTitle,
   providerName,
   context,
   triage,
@@ -1188,7 +1098,6 @@ function ProseAskDecisionScreen({
 }: {
   request: ProseAskDecisionRequest;
   threadId: string;
-  threadTitle?: string;
   providerName: string;
   context: DecisionContextSource;
   triage: NeedsYouTriageController | null;
@@ -1376,14 +1285,14 @@ function ProseAskDecisionScreen({
       tabIndex={-1}
       onKeyDown={handleKeyDown}
       className={cn(
-        "absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background text-foreground focus-visible:outline-none",
-        arriving && DECISION_ARRIVAL_CLASS,
+        "thread-decision-card decision-surface flex min-h-0 min-w-0 flex-col text-foreground focus-visible:outline-none",
+        arriving && REVEALED_CONTENT_MOTION,
         className,
       )}
     >
       <DecisionHeader
         label={headerLabelFor(request)}
-        threadTitle={threadTitle}
+
         providerName={providerName}
         askedAt={request.askedAt}
         narrow={narrow}
@@ -1439,7 +1348,7 @@ function DecisionBody({
     />
   );
 
-  const brief = (
+  const contextPane = (
     <DecisionContextPane
       controller={controller}
       threadId={threadId}
@@ -1449,8 +1358,31 @@ function DecisionBody({
     />
   );
 
+  const brief =
+    !embedded && !question.context?.trim() && context.background.length > 0 ? (
+      <details className="text-xs text-muted-foreground">
+        <summary className="cursor-pointer py-1 hover:text-foreground">
+          Show context
+        </summary>
+        {contextPane}
+      </details>
+    ) : (
+      contextPane
+    );
+
+  const shortChoices =
+    !embedded &&
+    question.options.length === 2 &&
+    question.options.every(
+      (choice) =>
+        choice.label.length <= 20 && !choice.preview && !choice.description,
+    );
+
   const controls = (
-    <div className="flex min-w-0 flex-col gap-2.5">
+    <div
+      className="flex min-w-0 flex-col gap-2.5"
+      data-short-choices={shortChoices || undefined}
+    >
       {!embedded && hasOptionPreviews(question) ? (
         <QuestionOptionCompare
           controller={controller}
@@ -1483,10 +1415,7 @@ function DecisionBody({
   );
 
   return (
-    <QuestionFormFrame
-      controller={controller}
-      className={embedded ? "min-w-0" : "min-w-0 flex-1"}
-    >
+    <QuestionFormFrame controller={controller} className="min-w-0">
       {embedded ? (
         <>
           <div className="min-h-0 pb-2">

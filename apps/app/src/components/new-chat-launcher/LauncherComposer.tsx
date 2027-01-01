@@ -70,11 +70,13 @@ function LauncherSurface({
   const { dialog, ...surfaceOptions } = useNewThreadSurfaceOptions(composer);
 
   return (
-    <div data-new-chat-launcher="" className="p-2">
+    <div data-new-chat-launcher="" className="min-w-0 px-3 pb-3">
       {composer.renderPromptBox({
         ...surfaceOptions,
         id: "new-chat-launcher-prompt",
+        placeholder: "What would you like to work on?",
         autoFocus: true,
+        focusOnTouch: true,
         mentionMenuPlacement: "bottom",
         allowNoProject: true,
         selectionLayout: "dock",

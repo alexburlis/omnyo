@@ -14,8 +14,6 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { useAtom } from "jotai";
-import { atomWithStorage } from "jotai/utils";
 import { DISCLOSURE_CHEVRON_TRANSITION } from "@omnyo/shared-ui/motion";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -23,14 +21,11 @@ import { createJsonLocalStorage } from "@/lib/browser-storage";
 import { ComposerControl, useComposerToolbar } from "./ComposerToolbar";
 import type { ComposerDrawerGroup } from "./chrome/composer-chrome-registry";
 
-const preference = atomWithStorage<string | null>(
-  "omnyo.composer.openPanel",
-  null,
-  createJsonLocalStorage<string | null>(
-    (value): value is string | null =>
-      value === null || typeof value === "string",
-  ),
-  { getOnInit: true },
+const panelPreference = "omnyo.composer.openPanel";
+
+const panelStorage = createJsonLocalStorage<string | null>(
+  (value): value is string | null =>
+    value === null || typeof value === "string",
 );
 
 interface ComposerPanelsStore {
@@ -76,6 +71,8 @@ const NOOP_SUBSCRIBE = () => () => {};
 const ZERO_COUNT = () => 0;
 
 const PanelContext = createContext<{
+  selected: string | null;
+  select: (key: string | null) => void;
   temporaryId: string | null;
   setTemporaryId: Dispatch<SetStateAction<string | null>>;
   activeDrawer: ComposerDrawerGroup | null;
@@ -83,6 +80,7 @@ const PanelContext = createContext<{
   target: HTMLDivElement | null;
   panelsStore: ComposerPanelsStore;
   isReserved: boolean;
+  blocking: boolean;
 } | null>(null);
 
 function createComposerPanelsHost(): HTMLDivElement | null {
@@ -96,10 +94,12 @@ function createComposerPanelsHost(): HTMLDivElement | null {
 export function ComposerPanelsProvider({
   children,
   enabled = true,
+  blocking = false,
   reservedHeight = 0,
 }: {
   children: ReactNode;
   enabled?: boolean;
+  blocking?: boolean;
   reservedHeight?: number;
 }) {
   const [host, setHost] = useState<HTMLDivElement | null>(() =>
@@ -127,6 +127,11 @@ export function ComposerPanelsProvider({
     }
   }, [target, reservedHeight]);
 
+  // INVARIANT: A new pane inherits the last choice. Existing panes keep their own drawer.
+  const [selected, select] = useState(() =>
+    panelStorage.getItem(panelPreference, null),
+  );
+
   const [panelsStore] = useState(createComposerPanelsStore);
 
   const [temporaryId, setTemporaryId] = useState<string | null>(null);
@@ -140,14 +145,25 @@ export function ComposerPanelsProvider({
   const value = useMemo(
     () => ({
       target,
+      selected,
+      select,
       temporaryId,
       setTemporaryId,
       activeDrawer,
       setActiveDrawer,
       panelsStore,
       isReserved,
+      blocking,
     }),
-    [target, temporaryId, activeDrawer, panelsStore, isReserved],
+    [
+      target,
+      selected,
+      temporaryId,
+      activeDrawer,
+      panelsStore,
+      isReserved,
+      blocking,
+    ],
   );
 
   return (
@@ -238,6 +254,7 @@ export function useComposerPanel() {
 
 interface PanelProps {
   title: string;
+  shortTitle?: string;
   icon: ReactNode;
   children: ReactNode;
   trigger?: ReactNode;
@@ -250,6 +267,7 @@ interface PanelProps {
 
 export function ComposerPanel({
   title,
+  shortTitle,
   icon,
   children,
   trigger,
@@ -260,7 +278,6 @@ export function ComposerPanel({
   panelKey = title,
 }: PanelProps) {
   const scope = useContext(PanelContext);
-  const [selected, select] = useAtom(preference);
   const [local, setLocal] = useState(false);
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -274,7 +291,9 @@ export function ComposerPanel({
     return () => setTemporaryId((current) => (current === id ? null : current));
   }, [id, temporary, setTemporaryId]);
 
-  const hiddenByTemporary = !temporary && Boolean(scope?.temporaryId);
+  const hidden =
+    (!temporary && Boolean(scope?.temporaryId)) ||
+    (scope?.blocking && panelKey === "Glance");
 
   const open = !scope
     ? local
@@ -282,9 +301,9 @@ export function ComposerPanel({
       ? false
       : temporary
         ? scope.temporaryId === id
-        : selected === panelKey;
+        : scope.selected === panelKey;
 
-  const rendersToggle = !hiddenByTemporary && !(temporary && !open);
+  const rendersToggle = !hidden && !(temporary && !open);
   const panelsStore = scope?.panelsStore ?? null;
 
   useLayoutEffect(() => {
@@ -293,7 +312,7 @@ export function ComposerPanel({
     return panelsStore.register(id);
   }, [panelsStore, rendersToggle, id]);
 
-  if (hiddenByTemporary) return null;
+  if (hidden) return null;
 
   function toggle() {
     if (!scope) setLocal(!open);
@@ -306,7 +325,9 @@ export function ComposerPanel({
       if (open) opener.current?.focus({ preventScroll: true });
     } else {
       scope.setActiveDrawer(null);
-      select(open ? null : panelKey);
+      const next = open ? null : panelKey;
+      scope.select(next);
+      panelStorage.setItem(panelPreference, next);
     }
   }
 
@@ -339,12 +360,13 @@ export function ComposerPanel({
       aria-expanded={open}
       aria-controls={open ? id : undefined}
       data-panel-toggle={temporary ? "temporary" : panelKey}
+      data-has-summary={summary ? "" : undefined}
       onClick={toggle}
       onKeyDown={onKeyDown}
     >
       {icon}
       <span data-panel-title="" className="shrink-0 truncate font-medium">
-        {title}
+        {shortTitle ?? title}
       </span>
       {status ? (
         <span
@@ -357,7 +379,7 @@ export function ComposerPanel({
       {summary ? (
         <span
           data-panel-summary=""
-          className="min-w-0 flex-1 truncate text-muted-foreground"
+          className="min-w-0 flex-1 truncate text-left text-foreground"
         >
           {summary}
         </span>

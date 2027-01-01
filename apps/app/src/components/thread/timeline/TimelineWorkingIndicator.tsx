@@ -65,7 +65,9 @@ export function WorkingTodoStepMarker({
 export function WorkingTodoChecklist({
   items,
   className,
+  expanded = false,
 }: {
+  expanded?: boolean;
   items: ThreadTimelinePendingTodos["items"];
   className?: string;
 }) {
@@ -80,16 +82,19 @@ export function WorkingTodoChecklist({
           data-working-step-status={item.status}
           className="flex min-w-0 items-center gap-1.5"
         >
-          <span
-            aria-hidden="true"
-            className="w-3.5 shrink-0 select-none text-subtle-foreground"
-          >
-            {index === 0 ? "⎿" : ""}
-          </span>
+          {!expanded && (
+            <span
+              aria-hidden="true"
+              className="w-3.5 shrink-0 select-none text-subtle-foreground"
+            >
+              {index === 0 ? "⎿" : ""}
+            </span>
+          )}
           <WorkingTodoStepMarker status={item.status} />
           <span
             className={cn(
-              "min-w-0 truncate",
+              "min-w-0",
+              expanded ? "wrap-anywhere" : "truncate",
               item.status === "in_progress"
                 ? "font-medium text-foreground"
                 : item.status === "completed"

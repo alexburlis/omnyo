@@ -20,6 +20,8 @@ import {
   ComposerLane,
   ComposerControl,
 } from "../src/components/promptbox/ComposerToolbar";
+import { ThreadTodoCard } from "../src/components/promptbox/banner/ThreadTodoCard";
+import { ThreadGoalCard } from "../src/components/promptbox/banner/ThreadGoalCard";
 import { ComposerSuggestionCard } from "../src/components/promptbox/ComposerSuggestionCard";
 import { ComposerChromeProvider } from "../src/components/promptbox/chrome/composer-chrome-registry";
 import { ComposerUnifiedStrip } from "../src/components/promptbox/chrome/ComposerUnifiedStrip";
@@ -131,6 +133,149 @@ export async function ChartHint() {
   } finally {
     root.unmount();
     node.remove();
+  }
+}
+
+export async function ShortWorkspace() {
+  return workspaceLayers(true);
+}
+
+export async function WorkspaceOverlays() {
+  return workspaceLayers(false);
+}
+
+async function workspaceLayers(short) {
+  const { Reply, Recording } = await import("../.ladle/playground/reply");
+  const { NewChat } = await import("../.ladle/playground/new-chat");
+
+  const { workspaceChats, inboxProjects } =
+    await import("../.ladle/playground/inbox");
+
+  const { AppCommandProvider } =
+    await import("../src/components/commands/AppCommandProvider");
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, enabled: false } },
+  });
+
+  const chat = workspaceChats("pilot")[1];
+
+  function WorkspaceControls() {
+    const [open, setOpen] = useState(false);
+
+    return (
+      <QueryClientProvider client={client}>
+        <AppCommandProvider>
+          <button aria-label="New chat" onClick={() => setOpen(true)}>
+            New chat
+          </button>
+          <NewChat
+            open={open}
+            project="Omnyo"
+            projects={inboxProjects}
+            scenario="pilot"
+            onCreate={() => {}}
+            onClose={() => setOpen(false)}
+          />
+          <div className="op-reply-footer">
+            <Reply
+              chat={chat}
+              scenario="pilot"
+              dispatch={() => {}}
+              update={() => {}}
+            />
+          </div>
+          <Recording chat={chat} />
+        </AppCommandProvider>
+      </QueryClientProvider>
+    );
+  }
+
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "position:fixed;inset:0";
+  const root = createRoot(host);
+  const samples = [];
+
+  async function panel(selector) {
+    for (let i = 0; i < 100 && !document.querySelector(selector); i++)
+      await nextFrame();
+    await settle();
+    const surface = document.querySelector(selector);
+
+    if (!surface || host.contains(surface))
+      throw new Error("Missing portaled workspace layer " + selector);
+    samples.push(window.inspectGeometry(surface));
+
+    return surface;
+  }
+
+  async function dismiss(surface) {
+    surface.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    for (let i = 0; i < 80 && surface.isConnected; i++) await nextFrame();
+    await settle();
+
+    if (surface.isConnected) throw new Error("Workspace overlay did not close");
+  }
+
+  function open(selector) {
+    const button = document.querySelector(selector);
+    assertReachable(button);
+    button.focus();
+    button.click();
+  }
+
+  try {
+    root.render(
+      <TooltipProvider>
+        <WorkspaceControls />
+      </TooltipProvider>,
+    );
+    await settle();
+
+    if (short) {
+      open('[data-summary="Goal"]');
+      const surface = await panel('[role="dialog"]');
+      assertReachable(surface.querySelector("button"));
+      await dismiss(surface);
+
+      return samples;
+    }
+
+    for (const selector of [
+      '[data-summary="Goal"]',
+      'button[aria-label="Expand preview"]',
+    ]) {
+      const trigger = host.querySelector(selector);
+      trigger.scrollIntoView({ block: "center" });
+      await settle();
+      open(selector);
+      const surface = await panel('[role="dialog"]');
+      assertReachable(surface.querySelector("button"));
+      await dismiss(surface);
+    }
+
+    open('button[aria-label="New chat"]');
+    const dialog = await panel(".nc-dialog");
+    open('.nc-dialog button[aria-label="More chat options"]');
+    const nested = await panel(".nc-menu");
+    assertReachable(nested.querySelector("button"));
+    await dismiss(nested);
+
+    if (!dialog.isConnected) throw new Error("Dismissed both layers");
+    await dismiss(dialog);
+
+    return samples;
+  } finally {
+    root.unmount();
+    host.remove();
   }
 }
 
@@ -497,6 +642,137 @@ export async function ContextMenus() {
   }
 }
 
+async function checkProgressSummaries(root, node) {
+  function renderPanels(blocking) {
+    root.render(
+      <div
+        data-thread-window=""
+        style={{
+          position: "fixed",
+          right: 12,
+          bottom: 12,
+          width: "min(804px, 100vw - 24px)",
+          height: "min(330px, 100vh - 24px)",
+          overflow: "clip",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "end",
+        }}
+      >
+        <ComposerPanelsProvider blocking={blocking}>
+          <ComposerChromeProvider>
+            <ComposerPanel
+              title="Glance"
+              icon={<CompanionIcon className="size-3.5 shrink-0" />}
+              summary="Checking the recording overlay"
+            >
+              Run summary
+            </ComposerPanel>
+            <ThreadGoalCard
+              placement="composer"
+              goal={{
+                sourceSeq: 1,
+                updatedAt: 1,
+                status: "active",
+                objective: "Polish the recording overlay",
+                tokensUsed: 500,
+                tokenBudget: null,
+                timeUsedSeconds: 750,
+              }}
+              isExpanded={false}
+              onExpandedChange={() => {}}
+            />
+            <ThreadTodoCard
+              pendingTodos={{
+                sourceSeq: 2,
+                updatedAt: 1,
+                items: [
+                  {
+                    id: "first",
+                    status: "completed",
+                    text: "Review the timer",
+                  },
+                  {
+                    id: "next",
+                    status: "in_progress",
+                    text:
+                      "Check very narrow widths with " +
+                      "long-identifier".repeat(12),
+                  },
+                ],
+              }}
+            />
+            <ComposerUnifiedStrip
+              showPanelsSlot
+              trailingAction={
+                <MobileTwoTapArchiveButton onArchive={() => {}} />
+              }
+            />
+          </ComposerChromeProvider>
+        </ComposerPanelsProvider>
+      </div>,
+    );
+  }
+
+  renderPanels(false);
+  await settle();
+  const strip = node.querySelector("[data-composer-strip]");
+  const goal = strip.querySelector('[data-panel-toggle="goal"]');
+  const tasks = strip.querySelector('[data-panel-toggle="todos"]');
+  const archive = strip.querySelector("[data-mobile-archive-button]");
+
+  for (const width of [804, 456, 320, 260]) {
+    strip.parentElement.style.width = `min(${width}px,100vw - 24px)`;
+    await settle();
+
+    for (const action of [
+      goal,
+      tasks,
+      archive,
+      strip.querySelector('[data-panel-toggle="Glance"]'),
+    ])
+      assertReachable(action);
+
+    if (
+      strip.scrollWidth > strip.clientWidth + 1 ||
+      goal.offsetTop !== tasks.offsetTop
+    )
+      throw new Error(`Progress controls do not fit ${width}px`);
+
+    if (
+      goal.clientWidth >= 220 &&
+      !goal.querySelector("[data-panel-summary]").getClientRects().length
+    )
+      throw new Error("Goal summary hidden in a wide pane");
+  }
+
+  tasks.focus();
+  renderPanels(true);
+  await settle();
+
+  if (
+    strip.querySelector('[data-panel-toggle="Glance"]') ||
+    document.activeElement !== tasks
+  )
+    throw new Error("Blocking request displaced the focused checklist");
+  assertReachable(goal);
+  assertReachable(tasks);
+  tasks.click();
+  await settle();
+  const body = strip.querySelector("[data-panel-body]");
+
+  if (
+    !body?.textContent.includes("long-identifier") ||
+    body.scrollWidth > body.clientWidth + 1
+  )
+    throw new Error("Long task cannot be read in a split pane");
+  assertReachable(tasks);
+  await escapeAndRestore(body, tasks);
+  renderPanels(false);
+  await settle();
+  assertReachable(strip.querySelector('[data-panel-toggle="Glance"]'));
+}
+
 async function checkComposerStrip(root, node) {
   root.render(
     <div style={{ position: "fixed", right: 12, bottom: 12, overflow: "clip" }}>
@@ -694,6 +970,7 @@ export async function ComposerControls() {
     assertReachable(more);
 
     await checkComposerStrip(root, node);
+    await checkProgressSummaries(root, node);
 
     return [sample];
   } finally {

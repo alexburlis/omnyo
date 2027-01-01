@@ -23,7 +23,7 @@ import {
 
 const THREAD_LINK = "a[data-chat-selection-id]";
 
-const THREAD_ROW = ".ct-row, .ctf-row, .ctf-kid-row";
+const THREAD_ROW = ".ct-row, .ctf-row, .ctf-kid-row, .op-thread";
 
 const ROW_CONTROL = "a, button, input, textarea, select, [role=button], [contenteditable]";
 
@@ -154,6 +154,7 @@ function isSelectionClick(event: MouseEvent): boolean {
 
 export function ChatSelection({
   activeThreadId,
+  splitOnModifier = false,
   visibleOrder,
   scope,
   ref,
@@ -161,6 +162,7 @@ export function ChatSelection({
 }: Omit<ComponentPropsWithRef<"div">, "ref"> & {
   ref: RefObject<HTMLDivElement | null>;
   activeThreadId: string | null;
+  splitOnModifier?: boolean;
   scope: string;
   visibleOrder: readonly string[] | null;
 }) {
@@ -169,6 +171,11 @@ export function ChatSelection({
   const gesture = useRef<PointerGesture>({ kind: "idle" });
 
   useHostSelection(store, ref, visibleOrder);
+
+  // With no selection, Cmd/Ctrl-click opens a second pane. Shift still starts a range.
+  function selects(event: MouseEvent) {
+    return isSelectionClick(event) && (!splitOnModifier || event.shiftKey || !!store.get()?.size);
+  }
 
   useEffect(() => {
     anchor.current = undefined;
@@ -214,7 +221,7 @@ export function ChatSelection({
         onPointerDownCapture={(event) => {
           gesture.current = transitionPointerGesture(gesture.current, { type: "RESET" });
 
-          if (event.pointerType === "touch" || !isSelectionClick(event)) return;
+          if (event.pointerType === "touch" || !selects(event)) return;
 
           const link = threadLink(event.currentTarget, event.target);
           const id = link?.dataset.chatSelectionId;
@@ -275,7 +282,7 @@ export function ChatSelection({
 
           if (id === undefined) return;
 
-          if (!isSelectionClick(event)) {
+          if (!selects(event)) {
             if (event.button === 0 && !event.altKey) {
               anchor.current = id;
               store.set(null);
@@ -311,8 +318,7 @@ export function ChatSelection({
           store.set(selected);
         }}
         onDoubleClickCapture={(event) => {
-          if (!isSelectionClick(event) || threadLink(event.currentTarget, event.target) === null)
-            return;
+          if (!selects(event) || threadLink(event.currentTarget, event.target) === null) return;
 
           event.preventDefault();
           event.stopPropagation();

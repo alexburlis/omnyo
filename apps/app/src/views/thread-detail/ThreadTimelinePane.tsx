@@ -17,7 +17,6 @@ interface ThreadTimelinePaneProps extends ThreadTimelineSurfaceProps {
   onLoadOlderRows: LoadOlderTimelineRowsHandler;
   resolveMentionLink: PromptMentionLinkResolver;
   stoppingAnchorAt: number;
-  takeover?: ReactNode;
   unreadDividerPlacement: ThreadTimelineUnreadDividerPlacement | null;
   unreadSince?: number | null;
 }
@@ -25,7 +24,6 @@ interface ThreadTimelinePaneProps extends ThreadTimelineSurfaceProps {
 export function ThreadTimelinePane({
   footer,
   topOverlay,
-  takeover,
   unreadSince = null,
   ...surface
 }: ThreadTimelinePaneProps) {
@@ -41,7 +39,6 @@ export function ThreadTimelinePane({
       variant="hosted-footer"
       footer={footer}
       topOverlay={topOverlay}
-      takeover={takeover}
       scrollOverlay={
         <ThreadTableOfContents
           contextBoundarySeq={surface.contextBoundarySeq}

@@ -142,6 +142,7 @@ interface NewThreadPromptBoxUIProps {
   draftStructure?: PromptDraftStructuralSnapshot;
   onSubmit: () => void;
   focusRequest?: string;
+  focusOnTouch?: boolean;
   isSubmitting: boolean;
   disabled: boolean;
   disabledReason?: string;
@@ -179,6 +180,7 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
   draftStructure,
   onSubmit,
   focusRequest,
+  focusOnTouch,
   isSubmitting,
   disabled,
   disabledReason,
@@ -216,8 +218,8 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
 
   useEffect(() => {
     if (focusRequest === undefined) return;
-    promptBoxRef.current?.focusEnd();
-  }, [focusRequest, promptBoxRef]);
+    promptBoxRef.current?.focusEnd({ allowTouch: focusOnTouch });
+  }, [focusRequest, focusOnTouch, promptBoxRef]);
 
   const focusDefault = useCallback(() => {
     promptBoxRef.current?.focusEnd();

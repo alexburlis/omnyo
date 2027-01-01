@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { checkManagedPreview } from "./managed-preview.mjs";
+import { checkParity } from "./workspace-parity.mjs";
+import { checkWorkspace } from "./workspace.mjs";
+import { checkInbox } from "./inbox.mjs";
 import { checkRowActions } from "./row-actions.mjs";
 
 /**
@@ -107,9 +111,7 @@ assert.match(input, /^http:\/\/127\.0\.0\.1:\d+\//);
 
 const url = new URL(input);
 
-url.searchParams.delete("design");
-
-url.searchParams.set("view", "prototype");
+url.search = "";
 
 const browser = await chromium.launch({
   channel: "chrome",
@@ -118,6 +120,12 @@ const browser = await chromium.launch({
 });
 
 try {
+  if (!process.argv[2]) await checkManagedPreview(browser, url, expect);
+
+  if (!process.argv[2]) await checkParity(browser, url, expect);
+
+  if (!process.argv[2]) await checkWorkspace(browser, url, expect);
+  await checkInbox(browser, url, expect);
   await checkRowActions(browser, url, expect);
 
   const page = await browser.newPage({
@@ -181,13 +189,56 @@ try {
     "href",
     /^data:image\/png/,
   );
+  await expect(button("Current app")).toHaveAttribute("aria-pressed", "true");
+  await expect(preview.getByTestId("sidebar-footer-bar")).toBeVisible({
+    timeout: 30000,
+  });
+  await expect(
+    preview.getByText("What should we check on a smaller screen?"),
+  ).toBeVisible();
+  await expect(preview.locator("body")).not.toContainText("1970");
+  await expect(preview.locator("body")).not.toContainText("Couldn’t sync tabs");
+  await preview
+    .locator('[data-sidebar-thread-id="thr_atlas_testflight"]')
+    .first()
+    .click();
+  const sample = preview.getByText(/This is a sample conversation/);
+  await expect(sample).toBeVisible();
+  await button("Phone").click();
+  await button("Sidebar").click();
+  await expect(
+    preview.locator('[data-sidebar-thread-id="thr_op_permission"]').first(),
+  ).toBeInViewport();
+  await button("Desktop").click();
+  await button("Prototype").click();
+  await expect(preview.locator("[data-flow-list=Inbox]")).toBeVisible();
+  await button("Studies").click();
+  await expect(preview.locator("[data-atlas-map]")).toBeVisible();
+  await button("Current app").click();
+  await expect(sample).toBeVisible();
+  await button("Studies").click();
   await defaults();
   const composer = preview.locator("[data-follow-up-composer-anchor]");
   const editor = composer.locator("[data-promptbox]");
 
   await expect(editor).toHaveCSS("backdrop-filter", "none");
   await expect(editor).toHaveCSS("background-image", "none");
-  await expect(editor).toHaveCSS("box-shadow", "none");
+  // INVARIANT: Only the dock applies glass. The editor's inset focus ring must preserve its bounds.
+  const hairline = / 0px 0px 0px 1px inset$/;
+  await expect(editor).toHaveCSS("box-shadow", hairline);
+
+  const idleEdge = await editor.evaluate(
+    (el) => getComputedStyle(el).boxShadow,
+  );
+
+  const idleBox = await editor.boundingBox();
+  const field = editor.getByRole("textbox");
+  await field.focus();
+  await expect(editor).not.toHaveCSS("box-shadow", idleEdge);
+  await expect(editor).toHaveCSS("box-shadow", hairline);
+  assert.deepEqual(await editor.boundingBox(), idleBox);
+  await field.blur();
+  await expect(editor).toHaveCSS("box-shadow", idleEdge);
   await expect(control("reflection")).toHaveValue("5");
   const glass = page.getByRole("switch", { name: "Glass finish" });
   await expect(glass).toBeChecked();
@@ -429,6 +480,35 @@ try {
   const search = preview.getByLabel("Search chats");
   const rows = preview.locator("[data-sidebar-thread-id]");
   await expect(rows).toHaveCount(8);
+  const headings = preview.locator(".ctf-heading button[aria-expanded]");
+  await expect(headings).toHaveCount(5);
+
+  for (const header of await headings.all()) {
+    const [label, arrow, count] = await header.evaluate((button) =>
+      Array.from(button.children, (node) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+
+        return { x, right: x + width, center: y + height / 2 };
+      }),
+    );
+
+    assert(Math.abs(label.center - arrow.center) < 1);
+    assert(Math.abs(label.center - count.center) < 1);
+    assert(label.right <= arrow.x && arrow.right < count.x);
+  }
+
+  const working = headings.filter({ hasText: "Working" });
+  const activeRow = rows.filter({ hasText: "Offline map tiles" });
+  const mark = activeRow.locator('[data-tone="active"]');
+  await expect(mark).toBeVisible();
+  const badgeBox = await activeRow.locator(".ctf-row-project").boundingBox();
+  assert(badgeBox.x + badgeBox.width < (await mark.boundingBox()).x);
+  await working.click();
+  await expect(working).toHaveAttribute("aria-expanded", "false");
+  await expect(activeRow).toBeHidden();
+  await working.press("Enter");
+  await expect(activeRow).toBeVisible();
+
   await search.fill("offline");
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("Offline map tiles");
@@ -662,6 +742,17 @@ try {
 
         return [transform, rotate];
       });
+
+    if (
+      await mark.evaluate(
+        () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+      )
+    ) {
+      await expect(mark).toHaveCSS("animation-name", "none");
+      await expect(mark).toHaveCSS("transform", "none");
+
+      return;
+    }
 
     const first = await angle();
     await expect.poll(angle).not.toEqual(first);
@@ -1124,8 +1215,13 @@ try {
       await checkStrip();
       await archive.click();
     } else {
+      const compactBandHeight = (await band.boundingBox()).height;
       await original.click();
       await expect(preview.locator("[data-preview-archive-row]")).toBeVisible();
+      await expect
+        .poll(async () => (await band.boundingBox()).height)
+        .toBeGreaterThan(compactBandHeight);
+      await settled();
       const originalHeight = (await band.boundingBox()).height;
       await expect(dismiss).toHaveCount(0);
       await original.click();

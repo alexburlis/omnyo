@@ -65,11 +65,12 @@ function buildStripGridColumns({
 }): string {
   if (!hasItems && panelCount === 0) return "minmax(0, 1fr)";
 
-  const columns: string[] = Array.from({ length: panelCount }, () =>
-    hasItems ? "minmax(0, auto)" : "minmax(0, 1fr)",
+  const columns: string[] = Array.from(
+    { length: panelCount },
+    () => "minmax(0, 1fr)",
   );
 
-  if (hasItems) columns.push("minmax(0, 1fr)");
+  if (hasItems) columns.push("minmax(0, 2fr)");
 
   if (hasOverflow) columns.push("auto");
 
@@ -273,9 +274,7 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
         </section>
       ) : null}
 
-      {showPanelsSlot ? (
-        <ComposerPanelSlot compact={hasItems || minimalist} />
-      ) : null}
+      {showPanelsSlot ? <ComposerPanelSlot compact={primary !== null} /> : null}
 
       {primary ? (
         <div

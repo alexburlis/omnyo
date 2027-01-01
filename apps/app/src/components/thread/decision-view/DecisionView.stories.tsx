@@ -26,8 +26,6 @@ export default {
 
 const THREAD_ID = "thr_story_decision";
 
-const THREAD_TITLE = "Exhaustive Decision Screen redesign";
-
 const PROVIDER = "Claude Code";
 
 const ASKED_AT = Date.now() - 4 * 60_000;
@@ -353,7 +351,7 @@ function Stage({
           <DecisionView
             request={decision}
             threadId={THREAD_ID}
-            threadTitle={THREAD_TITLE}
+
             providerName={PROVIDER}
             context={context}
             triage={triage}

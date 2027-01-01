@@ -451,29 +451,24 @@ describe("desktop popup entry", () => {
     );
   });
 
-  it("shares the ⌘N dock geometry and prominent active tile styling across Home and the launcher", () => {
+  it("switches the New chat destination columns by pane width and accounts for the phone keyboard", () => {
     const launcher = readFileSync(
       new URL("./components/new-chat-launcher/new-chat.css", import.meta.url),
       "utf8",
     ).replace(/\s+/gu, " ");
 
+    expect(launcher).toContain("@container dock (width < 32rem)");
     expect(launcher).toContain(
-      ".new-chat-glass:not(.omnyo-compact-new-chat-dock) [data-new-chat-dock] { gap: 0.625rem; padding-top: 0.625rem; }",
-    );
-    expect(launcher).toContain(
-      '.new-chat-glass:not(.omnyo-compact-new-chat-dock) [aria-label="Machines"] .new-chat-tile { flex-grow: 1; max-width: 5.75rem; height: 3.25rem; }',
+      "grid-template-columns: repeat(2, minmax(0, 1fr))",
     );
     expect(launcher).toContain(
-      '.new-chat-glass :is(.new-chat-tile, .new-chat-machine-chip):is( [aria-pressed="true"], [aria-expanded="true"] )',
+      '.new-chat-columns[data-lane="project"] > :last-child',
     );
-    expect(launcher).toContain("outline: 1.5px solid");
-    expect(launcher).toContain("font-weight: 600;");
-    expect(launcher).not.toContain(
-      '.omnyo-new-chat-launcher [aria-label="Machines"] .new-chat-tile',
+    expect(launcher).toContain(
+      '.new-chat-columns[data-lane="machine"] > :first-child',
     );
-    expect(launcher).not.toContain(
-      ".omnyo-new-chat-launcher .new-chat-tile:is(",
-    );
+    expect(launcher).toContain("--omnyo-drawer-keyboard-inset");
+    expect(launcher).toContain(".new-chat-choice[aria-pressed=");
   });
 
   it("keeps the palette visible from frame one without changing the backdrop or mobile fade", () => {
@@ -537,9 +532,11 @@ describe("mobile composer dock rounding and queue attachment", () => {
       "border-bottom-left-radius: 0; border-bottom-right-radius: 0;",
     );
     expect(composerPanelsCss).not.toContain("& [data-queue-attached]");
-    expect(composerPanelsCss).toContain("[data-composer-panels-compact]");
     expect(composerPanelsCss).toContain(
-      "& > [data-panel-toggle] { flex: 0 0 auto; padding-inline: 0.75rem; gap: 0.375rem;",
+      "container: composer-summary / inline-size;",
+    );
+    expect(composerPanelsCss).toContain(
+      "@container composer-summary (width < 9rem)",
     );
   });
 
@@ -639,11 +636,9 @@ describe("mobile composer dock rounding and queue attachment", () => {
       "[data-composer-strip]:not([data-composer-strip-idle]) > [data-composer-panels]:empty { display: none; }",
     );
     expect(composerPanelsCss).toContain(
-      "> [data-panel-toggle] :is([data-panel-title], [data-panel-status-text])",
+      "[data-panel-toggle][data-has-summary]",
     );
-    expect(composerPanelsCss).not.toContain(
-      "> [data-panel-toggle] > :is([data-panel-title], [data-panel-status] [data-panel-status-text])",
-    );
+    expect(composerPanelsCss).not.toContain("[data-composer-panels-compact]");
     expect(composerPanelsCss).toContain(
       "@container composer-strip (width < 28rem)",
     );
