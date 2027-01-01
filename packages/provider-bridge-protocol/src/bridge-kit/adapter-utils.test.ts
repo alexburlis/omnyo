@@ -1,12 +1,30 @@
 import { describe, expect, it } from "vitest";
 import {
   buildEditDiff,
+  buildBridgeChildEnv,
   buildShellEnvOverrides,
   extractResultText,
   normalizeProviderCommandOutput,
 } from "./adapter-utils.js";
 
 describe("adapter-utils", () => {
+  it("keeps context out of pooled processes and rebinds only approved session fields", () => {
+    const args = {
+      baseEnv: { OMNYO_SERVER_URL: "inherited", OMNYO_THREAD_ID: "old" },
+      envVars: {
+        OMNYO_PROJECT_ID: "current",
+        OMNYO_THREAD_ID: "stale",
+        OMNYO_PRIVATE: "private",
+        OTHER: "ok",
+      },
+    };
+
+    expect(buildBridgeChildEnv(args)).toEqual({ OTHER: "ok" });
+    expect(buildBridgeChildEnv({ ...args, sessionThreadId: "thread" })).toEqual(
+      { OMNYO_THREAD_ID: "thread", OMNYO_PROJECT_ID: "current", OTHER: "ok" },
+    );
+  });
+
   function countChangedLines(diff: string | undefined): {
     added: number;
     removed: number;

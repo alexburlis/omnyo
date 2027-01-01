@@ -1,5 +1,6 @@
 import { selectedSkillMentions } from "./selected-skill-mentions.js";
 import {
+  experimental_sessionContextEnv,
   jsonValueSchema,
   type PermissionEscalation,
   type PromptInput,
@@ -920,15 +921,6 @@ export function toCodexUserInput(
   return [...chunks, ...selected.values()];
 }
 
-const OMNYO_CONTEXT_ENV_NAMES = [
-  "OMNYO_PROJECT_ID",
-  "OMNYO_ENVIRONMENT_ID",
-  "OMNYO_THREAD_STORAGE",
-  "OMNYO_CLI",
-  "OMNYO_SERVER_URL",
-  "OMNYO_HOST_DAEMON_PORT",
-] as const;
-
 const CODEX_AGENTS_ENABLED_MINIMUM_VERSION = "0.145.0";
 
 export function codexSupportsAgentsEnabled(
@@ -959,15 +951,11 @@ export function buildCodexConfig(
     };
   const config: { [key in string]?: JsonValue } = {};
 
-  for (const name of OMNYO_CONTEXT_ENV_NAMES) {
-    const value = args.options?.envVars?.[name];
-
-    if (value !== undefined)
-      config[`shell_environment_policy.set.${name}`] = value;
+  for (const [name, value] of Object.entries(
+    experimental_sessionContextEnv(args.options?.envVars, args.threadId),
+  )) {
+    config[`shell_environment_policy.set.${name}`] = value;
   }
-
-  if (args.threadId)
-    config["shell_environment_policy.set.OMNYO_THREAD_ID"] = args.threadId;
 
   if (args.options?.reasoningLevel) {
     config["model_reasoning_effort"] = toCodexReasoningEffort(

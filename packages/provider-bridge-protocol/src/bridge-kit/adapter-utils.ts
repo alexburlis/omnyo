@@ -380,7 +380,35 @@ export function filterBridgeChildEnvOverrides(
   return filtered;
 }
 
+export const SESSION_CONTEXT_KEYS = [
+  "OMNYO_PROJECT_ID",
+  "OMNYO_ENVIRONMENT_ID",
+  "OMNYO_THREAD_STORAGE",
+  "OMNYO_CLI",
+  "OMNYO_SERVER_URL",
+  "OMNYO_HOST_DAEMON_PORT",
+  "OMNYO_DATA_DIR",
+] as const;
+
+export function sessionContextEnv(
+  env: Readonly<Record<string, string>> | undefined,
+  threadId: string | undefined,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+
+  for (const key of SESSION_CONTEXT_KEYS) {
+    const value = env?.[key];
+
+    if (value) result[key] = value;
+  }
+
+  if (threadId) result.OMNYO_THREAD_ID = threadId;
+
+  return result;
+}
+
 export interface BuildBridgeChildEnvArgs extends FilterBridgeChildEnvOverridesOptions {
+  sessionThreadId?: string;
   baseEnv?: NodeJS.ProcessEnv;
   envVars?: Readonly<Record<string, string>>;
   trustedOverrides?: Readonly<Record<string, string | undefined>>;
@@ -407,7 +435,14 @@ export function buildBridgeChildEnv(
     }
   }
 
-  return withoutBridgeRuntimeEnv(sanitizeInheritedChildProcessEnv({ env }));
+  const clean = withoutBridgeRuntimeEnv(
+    sanitizeInheritedChildProcessEnv({ env }),
+  );
+
+  if (args.sessionThreadId)
+    Object.assign(clean, sessionContextEnv(args.envVars, args.sessionThreadId));
+
+  return clean;
 }
 
 export function buildShellEnvOverrides(

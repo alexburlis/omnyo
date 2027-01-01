@@ -350,6 +350,35 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     options.hostBridgePool?.getNextRequestId ?? (() => nextRequestId++);
 
   const threadIdentityRegistry = new RuntimeThreadIdentityRegistry();
+  const cliSessions = new Map<string, { key: string; release: () => void }>();
+
+  function releaseCliSession(threadId: string) {
+    const session = cliSessions.get(threadId);
+    cliSessions.delete(threadId);
+
+    try {
+      session?.release();
+    } catch {
+      options.onStderr?.("Could not remove CLI session binding.", threadId);
+    }
+  }
+
+  function sessionInstructions(
+    threadId: string,
+    instructions: string | undefined,
+  ) {
+    const session = cliSessions.get(threadId);
+
+    if (!session || !instructions) return instructions;
+
+    return (
+      instructions +
+      "\nIf the shell loses Omnyo project or thread context, use `omnyo --session " +
+      session.key +
+      " <command>` for this session only. Existing permissions still apply."
+    );
+  }
+
   const threadRuntimeConfigs = new Map<string, ThreadRuntimeConfig>();
 
   const threadCreationRequestTimeoutMs =
@@ -852,6 +881,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     idleProviderSessionSinceMsByThreadId.delete(threadId);
     clearPendingTurnStart(threadId);
     threadGoalState.clearThread(threadId);
+    releaseCliSession(threadId);
     threadRuntimeConfigs.delete(threadId);
   }
 
@@ -1778,6 +1808,34 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       threadId: args.threadId,
     });
 
+    releaseCliSession(args.threadId);
+    const serverUrl = options.shellEnv?.OMNYO_SERVER_URL;
+
+    if (
+      options.bindCliSession &&
+      serverUrl &&
+      args.projectId &&
+      args.instructions &&
+      args.instructionMode === "append"
+    ) {
+      try {
+        cliSessions.set(
+          args.threadId,
+          options.bindCliSession({
+            threadId: args.threadId,
+            projectId: args.projectId,
+            environmentId: args.environmentId,
+            serverUrl,
+          }),
+        );
+      } catch {
+        options.onStderr?.(
+          "CLI session recovery is unavailable.",
+          args.threadId,
+        );
+      }
+    }
+
     threadIdentityRegistry.registerThreadProvider({
       providerId: args.providerId,
       providerState: args.proc.identity,
@@ -1811,7 +1869,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         additionalWorkspaceWriteRoots,
         envVars: resolvedEnvironment.envVars,
         execOpts: args.options,
-        instructions: args.instructions,
+        instructions: sessionInstructions(args.threadId, args.instructions),
       }),
     };
   }
@@ -2252,7 +2310,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               additionalWorkspaceWriteRoots,
               envVars: resolvedEnvironment.envVars,
               execOpts,
-              instructions,
+              instructions: sessionInstructions(threadId, instructions),
             }),
           });
 
@@ -2428,7 +2486,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               additionalWorkspaceWriteRoots,
               envVars: resolvedEnvironment.envVars,
               execOpts,
-              instructions,
+              instructions: sessionInstructions(threadId, instructions),
             }),
           });
 
@@ -3008,6 +3066,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           threadEventGrammar.clear();
           await providerProcesses.shutdown();
         } finally {
+          for (const id of cliSessions.keys()) releaseCliSession(id);
+
           for (const { threadId } of pooledThreads) {
             suppressedThreadEventIds.delete(threadId);
           }

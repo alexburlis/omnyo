@@ -25,6 +25,7 @@ import {
   type ProviderRateLimitState,
   experimental_STANDARD_BRIDGE_COMMAND_PARAMS,
   experimental_buildBridgeChildEnv,
+  experimental_SESSION_CONTEXT_KEYS,
   experimental_canonicalEnvKey,
   experimental_createBridgeRuntime,
   experimental_createMcpUrlElicitationCoordinator as createMcpUrlElicitationCoordinator,
@@ -268,13 +269,8 @@ function clearPeriodicFootprintCheckTimer(): void {
   periodicFootprintCheckTimer = null;
 }
 
-const OMNYO_CONTEXT_ENV_NAMES = new Set([
-  "OMNYO_PROJECT_ID",
-  "OMNYO_ENVIRONMENT_ID",
-  "OMNYO_THREAD_STORAGE",
-  "OMNYO_CLI",
-  "OMNYO_SERVER_URL",
-  "OMNYO_HOST_DAEMON_PORT",
+const OMNYO_CONTEXT_ENV_NAMES = new Set<string>([
+  ...experimental_SESSION_CONTEXT_KEYS,
   "OMNYO_THREAD_ID",
 ]);
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -545,6 +545,34 @@ async function runPermissionFixture(preset) {
 }
 
 const echoHandlers = [
+  [
+    "echo-shell-context",
+    () => {
+      const windows = process.platform === "win32";
+      const command = windows ? "powershell.exe" : "/bin/sh";
+
+      const args = windows
+        ? [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            'Write-Output "$env:OMNYO_PROJECT_ID|$env:OMNYO_THREAD_ID|$env:OMNYO_ENVIRONMENT_ID|$env:OMNYO_SERVER_URL|$env:OMNYO_INTERNAL_TEST"',
+          ]
+        : [
+            "-c",
+            'echo "$OMNYO_PROJECT_ID|$OMNYO_THREAD_ID|$OMNYO_ENVIRONMENT_ID|$OMNYO_SERVER_URL|$OMNYO_INTERNAL_TEST"',
+          ];
+
+      return (
+        "shell:" +
+        execFileSync(command, args, {
+          encoding: "utf8",
+          timeout: 5000,
+          windowsHide: true,
+        }).trim()
+      );
+    },
+  ],
   [
     "echo-permission-env",
     () => `permission:${env.OPENCODE_PERMISSION ?? "unset"}`,

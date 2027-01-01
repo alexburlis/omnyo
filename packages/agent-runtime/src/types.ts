@@ -69,6 +69,12 @@ export interface AgentRuntimeOptions {
   shellEnv?: AgentRuntimeShellEnvironment;
 
   shellEnvGeneration?: number;
+  bindCliSession?: (context: {
+    threadId: string;
+    projectId: string;
+    environmentId: string;
+    serverUrl: string;
+  }) => { key: string; release: () => void };
 
   confinementKey?: string;
 

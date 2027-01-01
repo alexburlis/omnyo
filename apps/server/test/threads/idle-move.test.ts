@@ -415,6 +415,7 @@ it
         );
 
         expect(start.row.hostId).toBe(to);
+
         expect(JSON.stringify(start.command)).toContain(
           "/target/verified-1.mov",
         );
@@ -542,6 +543,9 @@ it.each([true, false])(
       );
 
       expect(start.row.hostId).toBe(to);
+
+      if (history)
+        expect(JSON.stringify(start.command)).toContain(environment.id);
       expect(start.command).toMatchObject({
         threadId: thread.id,
         input: [

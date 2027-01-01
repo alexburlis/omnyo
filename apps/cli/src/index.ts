@@ -231,6 +231,12 @@ async function addJsonShapeHelp(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  if (process.argv[2] === "--session") {
+    const { applyCliSession } = await import("./session-recovery.js");
+    await applyCliSession(process.argv[3] ?? "");
+    process.argv.splice(2, 2);
+  }
+
   const firstArg = process.argv[2];
   const groups = selectCommandGroups(firstArg);
 
@@ -273,6 +279,9 @@ async function main(): Promise<void> {
     const thread = context.threadId ?? "<unset>";
 
     return `
+
+Session recovery:
+  omnyo --session <daemon-issued-id> <command>  Recover a live chat when the shell lost its context.
 
 Current context:
   OMNYO_PROJECT_ID: ${project}

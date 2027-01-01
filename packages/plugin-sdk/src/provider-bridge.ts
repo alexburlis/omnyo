@@ -183,6 +183,8 @@ export {
   compareVersions as experimental_compareVersions,
   bridgeRequestEnvelopeSchema,
   buildBridgeChildEnv as experimental_buildBridgeChildEnv,
+  SESSION_CONTEXT_KEYS as experimental_SESSION_CONTEXT_KEYS,
+  sessionContextEnv as experimental_sessionContextEnv,
   buildBridgeToolCallContent as experimental_buildBridgeToolCallContent,
   buildShellEnvOverrides,
   classifyCommonSdkRawEvent as experimental_classifyCommonSdkRawEvent,
