@@ -152,7 +152,7 @@ describe("MacosPermissionsSection", () => {
     );
     expect(screen.getByText("Setup paused")).toBeTruthy();
     expect(screen.queryByText("Command line only")).toBeNull();
-    expect(screen.queryByText("Restart now")).toBeNull();
+    expect(screen.queryByText("Force restart")).toBeNull();
     expect(repairMacosLaunchAgent).not.toHaveBeenCalled();
   });
 
@@ -303,9 +303,7 @@ describe("MacosPermissionsSection", () => {
     expect(
       screen.queryByRole("button", { name: "Open System Settings" }),
     ).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Restart background service" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Restart when idle" }));
     expect(repairMacosLaunchAgent).toHaveBeenCalledWith({
       hostId: "host_mac",
       mode: "auto",
@@ -340,6 +338,7 @@ describe("MacosPermissionsSection", () => {
           })}
         />,
       );
+      fireEvent.click(screen.getByRole("button", { name: "Force restart" }));
       await act(async () =>
         fireEvent.click(screen.getByRole("button", { name: "Restart now" })),
       );
@@ -355,7 +354,7 @@ describe("MacosPermissionsSection", () => {
       expect(repairMacosLaunchAgent).toHaveBeenCalledTimes(1);
       expect(
         screen
-          .getByRole("button", { name: "Restart now" })
+          .getByRole("button", { name: "Force restart" })
           .hasAttribute("disabled"),
       ).toBe(false);
     } finally {
@@ -388,7 +387,7 @@ describe("MacosPermissionsSection", () => {
     );
   });
 
-  it("triggers 1-click LaunchAgent repair and renders caught issues with dismiss", async () => {
+  it("confirms immediate LaunchAgent repair and renders caught issues with dismiss", async () => {
     const repairMacosLaunchAgent = vi
       .fn()
       .mockResolvedValueOnce({
@@ -477,7 +476,8 @@ describe("MacosPermissionsSection", () => {
 
     expect(await screen.findByText("Queued for idle")).toBeTruthy();
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Restart now" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Force restart" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
     await waitFor(() =>
       expect(repairMacosLaunchAgent).toHaveBeenLastCalledWith({
         hostId: "host_mac",
