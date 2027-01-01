@@ -3596,6 +3596,8 @@ describe("ThreadDetailPromptArea", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start handoff" }));
     expect(screen.getByTestId("submit-label").textContent).toBe("New chat");
 
+    const handoffDraft = mocks.promptDraft.getCurrent().text;
+    expect(handoffDraft).toBe("Continue from @thread:thr_1\n\nKeep going");
     rerender(
       buildPromptAreaElement({
         pendingInteractions: [makePendingInteraction()],
@@ -3607,7 +3609,7 @@ describe("ThreadDetailPromptArea", () => {
     rerender(buildPromptAreaElement());
     expect(screen.getByTestId("submit-mode").textContent).toBe("ready:");
     expect(screen.getByTestId("submit-label").textContent).toBe("New chat");
-    expect(mocks.promptDraft.getCurrent().text).toBe("Keep going");
+    expect(mocks.promptDraft.getCurrent().text).toBe(handoffDraft);
   });
 
   it("exits a same-provider handoff and preserves draft edits", () => {

@@ -198,9 +198,7 @@ function ConversationRow({
           )}
           <span className="ct-conversation-text">
             <span className="ct-conversation-title">
-              <span data-thread-title="" className="omnyo-thread-title">
-                {rename.editor ?? title}
-              </span>
+              <span data-thread-title="">{rename.editor ?? title}</span>
               {draft && (
                 <Icon
                   name="Edit"

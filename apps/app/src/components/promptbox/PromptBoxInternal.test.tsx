@@ -85,7 +85,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
 import { ThreadContextWindowIndicator } from "@/components/thread/timeline/ThreadContextWindowIndicator";
@@ -5884,7 +5884,19 @@ describe("PromptBoxInternal selection reveal", () => {
   });
 });
 
+function useLocalPreviewUrl() {
+  const preview = vi
+    .spyOn(URL, "createObjectURL")
+    .mockReturnValue("blob:local-image");
+
+  return () => {
+    preview.mockRestore();
+  };
+}
+
 describe("PromptBoxInternal inline image anchors", () => {
+  beforeEach(useLocalPreviewUrl);
+
   function uploadedImages(files: File[]): PromptDraftAttachment[] {
     return files.map((file) => {
       const attachment: PromptDraftAttachment = {
@@ -6337,6 +6349,7 @@ describe("PromptBoxInternal inline image anchors", () => {
 });
 
 describe("PromptBoxInternal prompt actions", () => {
+  beforeEach(useLocalPreviewUrl);
   it("keeps the action row out of text selection while the editor stays selectable", () => {
     renderPromptBox("");
 

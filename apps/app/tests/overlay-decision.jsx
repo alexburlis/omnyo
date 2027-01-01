@@ -77,7 +77,6 @@ export async function* decisionBrowser() {
               open
               resetKey={threadId}
               mainPanelId="decision-main"
-
               onClose={noop}
               onToggle={noop}
               renderPanel={panel}
