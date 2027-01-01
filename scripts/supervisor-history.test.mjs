@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { replay } from "./supervisor/history.mjs";
+import { measure } from "./supervisor/sample.mjs";
 
 function source(t) {
   const db = new DatabaseSync(":memory:");
@@ -132,6 +133,174 @@ function source(t) {
 }
 
 const run = (db, before = 2000) => replay(db, { since: 0, before });
+
+function clock(start, tick = () => {}) {
+  let time = start;
+
+  return {
+    now: () => time,
+    wait: async (ms) => {
+      time += ms;
+      tick(time);
+    },
+  };
+}
+
+test("the first live forecast stays frozen when the next answer contradicts it", async (t) => {
+  const { db, next } = source(t);
+  const calls = [];
+
+  const result = await measure(
+    db,
+    async (id, seq) => {
+      calls.push([id, seq]);
+
+      return seq === 7 ? "owned" : "reportedDone";
+    },
+    80,
+    clock(0, (time) => {
+      if (time === 50000) {
+        next();
+        db.exec(
+          "UPDATE events SET created_at=created_at+40000 WHERE sequence>=9",
+        );
+      }
+    }),
+  );
+
+  assert.deepEqual(calls, [
+    ["one", 7],
+    ["one", 15],
+  ]);
+  assert.equal(result.paired, 2);
+  assert.equal(result.proposedChats, 0);
+  assert.deepEqual(result.predictions, { owned: 1, reportedDone: 1 });
+  assert.deepEqual(result.feedback, {
+    owned: { nudgeWithReceipt: 1 },
+    reportedDone: { noNext: 1 },
+  });
+  assert.equal(result.missed, 0);
+
+  for (const text of ['"one"', "never-emit", "stored number", "compare"])
+    assert.ok(!JSON.stringify(result).includes(text));
+});
+
+test("an owner arriving during inspection prevents a live prediction", async (t) => {
+  const { db, next } = source(t);
+
+  const result = await measure(
+    db,
+    async (id, seq) => {
+      if (seq !== 7) return "reportedDone";
+      next();
+
+      return "propose";
+    },
+    30,
+    clock(0),
+  );
+
+  assert.equal(result.observed, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.proposedChats, 0);
+  assert.equal(result.missed, 1);
+  assert.deepEqual(result.feedback, { reportedDone: { noNext: 1 } });
+});
+
+test("ignore old completions and keep unpaired observations out of the scored cohort", async (t) => {
+  const { db, next } = source(t);
+  next({ extra: { senderThreadId: "worker" } });
+  const calls = [];
+
+  const r = await measure(
+    db,
+    async (id, seq) => {
+      calls.push(seq);
+
+      return "propose";
+    },
+    30,
+    clock(850),
+  );
+
+  assert.deepEqual(calls, [15]);
+  assert.equal(r.observed, 1);
+  assert.equal(r.unpaired, 1);
+  assert.deepEqual(r.predictions, { propose: 1 });
+  assert.equal(r.unpairedProposals, 1);
+  assert.equal(r.proposedChats, 0);
+  assert.equal(r.paired, 0);
+  assert.deepEqual(r.feedback, {});
+});
+
+test("never retroactively score an earlier answer after a stop or a changed source", async (t) => {
+  for (const action of ["stop", "replace", "unavailable"]) {
+    const { db, add } = source(t);
+
+    if (action === "stop")
+      add(8, null, "system/thread/interrupted", { reason: "manual-stop" });
+    let reads = 0;
+
+    const r = await measure(
+      db,
+      async () => {
+        reads++;
+
+        if (action === "replace")
+          db.exec("UPDATE events SET turn_id='different' WHERE sequence=7");
+
+        return action === "unavailable" ? null : "propose";
+      },
+      30,
+      clock(0),
+    );
+
+    assert.equal(r.paired, 0);
+    assert.equal(r.observed, 0);
+    assert.equal(reads, action === "stop" ? 0 : 1);
+  }
+});
+
+test("a failed observation is surfaced, and an empty interval cannot be replayed as a pass", async (t) => {
+  const { db } = source(t);
+  await assert.rejects(
+    measure(
+      db,
+      async () => {
+        throw new Error("offline");
+      },
+      30,
+      clock(0),
+    ),
+    /offline/,
+  );
+  await assert.rejects(measure(db, async () => "owned", 0, clock(0)));
+  const r = await measure(db, async () => "propose", 2, clock(800));
+  assert.equal(r.observed, 0);
+  assert.equal(r.paired, 0);
+  assert.equal(r.missed, 0);
+});
+
+test("a forecast made after the observation deadline gets no credit", async (t) => {
+  const { db } = source(t);
+  const simulated = clock(0);
+
+  const r = await measure(
+    db,
+    async () => {
+      await simulated.wait(30000);
+
+      return "propose";
+    },
+    30,
+    simulated,
+  );
+
+  assert.equal(r.missed, 1);
+  assert.equal(r.skipped, 1);
+  assert.deepEqual(r.predictions, {});
+  assert.deepEqual(r.feedback, {});
+});
 
 test("prediction is fixed before scoring the next direct owner turn", (t) => {
   const { db, next } = source(t);

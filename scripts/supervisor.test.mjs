@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { decide, observe } from "./supervisor/live.mjs";
+import { decide, observe, predict } from "./supervisor/live.mjs";
 
 const sensitive = "never print these task details";
 
@@ -122,6 +122,46 @@ test("an idle assessed agent task is a proposal, never a message or authority", 
 
   for (const field of [sensitive, item.id, item.work.basis])
     assert.ok(!JSON.stringify(result).includes(field));
+});
+
+test("prospective inspection binds to a specific completed turn and rechecks every proposal", async () => {
+  const row = thread();
+
+  const reader = {
+    list: async () => [structuredClone(row)],
+    proofs: async (id) => ({ threadId: id, proofs: [proof(3)] }),
+  };
+
+  assert.equal(await predict(reader, row.id, 18), null);
+  assert.equal(await predict(reader, row.id, 19), "propose");
+  assert.equal(
+    await predict({ ...reader, list: async () => [] }, row.id, 19),
+    null,
+  );
+  assert.equal(
+    await predict(
+      {
+        ...reader,
+        proofs: async (id) => ({ threadId: id, proofs: [proof(3, 1)] }),
+      },
+      row.id,
+      19,
+    ),
+    "conflict",
+  );
+
+  const racing = {
+    ...reader,
+    proofs: async (id) => {
+      row.queuedWork = "waiting";
+
+      return reader.proofs(id);
+    },
+  };
+
+  assert.equal(await predict(racing, row.id, 19), null);
+  assert.equal(await predict(reader, row.id, 19), null);
+  await assert.rejects(predict(reader, "thr_other", 19));
 });
 
 test("any live owner, wait, plan, uncertain status or user turn preempts an apparent opportunity", async () => {
@@ -414,6 +454,12 @@ test("duplicate flags and unknown actions never select a different chat or datab
     ["shadow", "--inspect", "--inspect"],
     ["replay", sensitive, "--since", "1", "--since", "2"],
     ["replay", sensitive, "--before", "1", "--before", "2"],
+    ["sample", sensitive, "--seconds", "0"],
+    ["sample", sensitive, "--seconds", "1", "--seconds", "2"],
+    ["sample", sensitive, "--seconds", "2.5"],
+    ["sample", sensitive],
+    ["sample", sensitive, "--seconds", "604801"],
+    ["sample", sensitive, "--seconds", "2", "--send"],
   ]) {
     const result = spawnSync(process.execPath, [entry, ...argv], {
       encoding: "utf8",

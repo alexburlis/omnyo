@@ -3,9 +3,11 @@ import { local, observe, validThread } from "./supervisor/live.mjs";
 
 const usage = `node scripts/supervisor.mjs shadow [--inspect] [--thread <id>]
 node scripts/supervisor.mjs replay <database> [--since <UTC-ms>] [--before <UTC-ms>]
+node scripts/supervisor.mjs sample <database> --seconds <1-604800>
 Shadow reads current work. Inspect also checks cited command results.
 Replay reads a local history interval, including since and excluding before.
-Only counts are printed. Neither mode sends a message or executes a saved command.`;
+Sample compares live predictions to later owner inputs during a bounded run.
+Only aggregates are printed. No mode sends a message or executes a saved command.`;
 
 function parse(options) {
   const result = parseArgs({ ...options, tokens: true });
@@ -37,6 +39,30 @@ function command([mode, ...args]) {
       throw new Error();
 
     return () => observe(local, values);
+  }
+
+  if (mode === "sample") {
+    const { positionals, values } = parse({
+      args,
+      allowPositionals: true,
+      options: { seconds: { type: "string" } },
+    });
+
+    const seconds = instant(values.seconds);
+
+    if (
+      positionals.length !== 1 ||
+      !positionals[0] ||
+      seconds < 1 ||
+      seconds > 604800
+    )
+      throw new Error();
+
+    return async () => {
+      const { sample } = await import("./supervisor/sample.mjs");
+
+      return sample(positionals[0], local, seconds);
+    };
   }
 
   if (mode === "replay") {

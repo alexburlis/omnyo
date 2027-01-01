@@ -3,14 +3,21 @@ import { toolName } from "../fleet-eval/history.mjs";
 
 import { commitments, nonempty } from "./commitments.mjs";
 
-function queries(db) {
-  return {
-    roots: db.prepare(`SELECT id FROM threads
+export function roots(db) {
+  return db.prepare(`SELECT id FROM threads
       WHERE owner_user_id='local-owner' AND visibility='visible'
         AND parent_thread_id IS NULL AND origin_kind IS NULL AND source_thread_id IS NULL
         AND launched_by_thread_id IS NULL AND lifecycle_owner_thread_id IS NULL
         AND origin_plugin_id IS NULL AND plugin_home=0
-        AND deleted_at IS NULL AND created_at < ? AND updated_at >= ?`),
+        AND deleted_at IS NULL AND created_at < ? AND updated_at >= ?`);
+}
+
+export function eventKey(thread, { id, seq, at }) {
+  return JSON.stringify([thread, id, seq, at]);
+}
+
+function queries(db) {
+  return {
     holds:
       db.prepare(`SELECT created_at lo,closed_at hi FROM thread_waits WHERE thread_id=?
       UNION ALL SELECT created_at,ended_at FROM thread_producers WHERE thread_id=?
@@ -230,7 +237,7 @@ function assessment(q, thread, request, end, scope, held, lookup) {
   };
 }
 
-function reviewThread(q, thread, { since, before }, summary) {
+function reviewThread(q, thread, { since, before }, summary, onFeedback) {
   const holds = q.holds.all(thread, thread, thread, thread);
   const proofs = new Map();
 
@@ -271,6 +278,7 @@ function reviewThread(q, thread, { since, before }, summary) {
   function score(label) {
     if (!previous) return;
     bump((summary.feedback[previous.reason] ??= {}), label);
+    onFeedback?.(thread, previous.key, label);
     previous = null;
   }
 
@@ -418,7 +426,7 @@ function reviewThread(q, thread, { since, before }, summary) {
         }
 
         if (decision.reason === "propose") proposed = true;
-        previous = decision;
+        previous = { ...decision, key: eventKey(thread, e) };
         bump(summary.decisions, decision.reason);
         recorded++;
         break;
@@ -434,7 +442,7 @@ function reviewThread(q, thread, { since, before }, summary) {
   summary.handoffs += recorded;
 }
 
-export function replay(db, { since, before }) {
+export function replay(db, { since, before }, onFeedback) {
   if (
     !Number.isSafeInteger(since) ||
     since < 0 ||
@@ -457,23 +465,42 @@ export function replay(db, { since, before }) {
 
   const q = queries(db);
 
-  for (const { id } of q.roots.all(before, since))
-    reviewThread(q, id, { since, before }, summary);
+  for (const { id } of roots(db).all(before, since))
+    reviewThread(q, id, { since, before }, summary, onFeedback);
 
   return summary;
 }
 
-export function readHistory(path, window) {
-  const db = new DatabaseSync(path, { readOnly: true });
+export function openHistory(path) {
+  const db = new DatabaseSync(path, { readOnly: true, timeout: 2000 });
 
   try {
     db.exec(
-      "PRAGMA query_only=ON;PRAGMA temp_store=MEMORY;PRAGMA trusted_schema=OFF;BEGIN",
+      "PRAGMA query_only=ON;PRAGMA temp_store=MEMORY;PRAGMA trusted_schema=OFF",
     );
-    const result = replay(db, window);
-    db.exec("COMMIT");
 
-    return result;
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+export function snapshot(db, window, onFeedback) {
+  db.exec("BEGIN");
+
+  try {
+    return replay(db, window, onFeedback);
+  } finally {
+    db.exec("COMMIT");
+  }
+}
+
+export function readHistory(path, window) {
+  const db = openHistory(path);
+
+  try {
+    return snapshot(db, window);
   } finally {
     db.close();
   }

@@ -64,6 +64,37 @@ A zero exit code only establishes how the command ended. It cannot prove the
 right surface was tested. Silence, a matched draft and a worker's report never
 grant permission to act.
 
+## Compare live predictions with later inputs
+
+Use the database served by the local CLI. This example observes for ten
+minutes in the foreground. It keeps matching keys in memory and prints a
+single aggregate report. Ending the process early discards the sample.
+
+```sh
+node scripts/supervisor.mjs sample "$DB" --seconds 600
+```
+
+The sampler checks recently updated root chats for new completions. It
+reads the matching live assessment once and checks any proposed continuation
+against the cited commands. A new request, stop or turn during inspection
+invalidates the prediction. The sampler never retries the same handoff.
+At the end it pairs predictions with the replayed owner turns by chat, turn,
+sequence and completion time. The feedback uses the original prediction even
+when replay would classify the handoff differently.
+
+- `observed` counts frozen predictions. `predictions` includes every decision,
+  even those without a match. `skipped` counts attempts that could not obtain a
+  stable prediction.
+- `paired` counts predictions matched to owner handoffs. `proposedChats` counts
+  distinct chats with a proposal among those matches. `unpaired` includes
+  observations outside that population, such as a wait delivery. Check
+  `unpairedProposals` for proposals that lost their link to an owner turn.
+- `missed` counts replayed owner handoffs with no prediction. Fast replies
+  between samples can be missed. Check `largestGapMs` when assessing coverage.
+
+The process exits after one run. A match measures what happened next.
+It cannot establish what would have happened if a continuation had been sent.
+
 ## Compare one turn with three
 
 `rehearse(id, worker, { signal })` in [rehearsal.mjs](rehearsal.mjs) starts

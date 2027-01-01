@@ -318,6 +318,29 @@ async function inspect(reader, id, d) {
   };
 }
 
+export async function predict(reader, id, seq) {
+  const rows = await reader.list(id);
+
+  if (
+    !Array.isArray(rows) ||
+    rows.length > 1 ||
+    (rows.length === 1 && rows[0]?.id !== id)
+  )
+    throw new Error("Unexpected thread");
+
+  const [row] = rows;
+
+  if (row?.work?.assessment?.sourceSeq !== seq) return null;
+  let result = decide(row);
+
+  if (result.kind === "shadow" && result.reason === "propose")
+    result = await inspect(reader, id, result);
+
+  return ["changed", "excluded", "busy", "unknown"].includes(result.reason)
+    ? null
+    : result.reason;
+}
+
 export async function observe(
   reader,
   { inspect: verify = false, thread } = {},
