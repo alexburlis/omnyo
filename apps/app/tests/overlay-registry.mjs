@@ -378,6 +378,17 @@ export const overlayRegistry = [
     trigger: '[aria-label="Open Slack import"]',
   },
   {
+    id: "SkillWorkspacePicker",
+    kind: "surface",
+    sites: [
+      "standalone-plugins/skill-discovery/workspace-picker.tsx#WorkspacePicker PopoverContent",
+    ],
+    selector: '[aria-label="Skill workspace"]',
+    text: "Refresh inventory",
+    minActions: 1,
+    trigger: ".sd-workspace",
+  },
+  {
     id: "CustomizerFolderPicker",
     kind: "surface",
     sites: [
