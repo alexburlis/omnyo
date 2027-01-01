@@ -1822,8 +1822,35 @@ describe("host-daemon command schemas", () => {
   });
 
   it("uses the current host-daemon protocol version", () => {
-    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(276);
+    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(277);
     expect(HOST_ARTIFACT_MAX_BYTES).toBe(256 * 1024 * 1024);
+  });
+
+  it("validates terminal.retain messages within the ID limit", () => {
+    expect(
+      hostDaemonServerWsMessageSchema.parse({
+        type: "terminal.retain",
+        terminalIds: ["term-1", "term-2"],
+      }),
+    ).toEqual({
+      type: "terminal.retain",
+      terminalIds: ["term-1", "term-2"],
+    });
+    expect(
+      hostDaemonServerWsMessageSchema.parse({
+        type: "terminal.retain",
+        terminalIds: [],
+      }),
+    ).toEqual({
+      type: "terminal.retain",
+      terminalIds: [],
+    });
+    expect(
+      hostDaemonServerWsMessageSchema.safeParse({
+        type: "terminal.retain",
+        terminalIds: Array.from({ length: 257 }, (_, i) => `term-${i}`),
+      }).success,
+    ).toBe(false);
   });
 
   it("requires runtime update acquisition to name the plugin leases it may close", () => {

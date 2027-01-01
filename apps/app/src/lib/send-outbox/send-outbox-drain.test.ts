@@ -261,6 +261,78 @@ describe("send outbox drain", () => {
     expect(server.requests).toHaveLength(1);
   });
 
+  it("preserves the queue while waiting for auth across stale retries, uploads and wakes", async () => {
+    vi.useFakeTimers();
+    const store = createMemoryStore();
+    const transport = createFakeServer();
+
+    const attachment = await createOutboxAttachment({
+      blob: new Blob(["memo"]),
+      mimeType: "text/plain",
+      name: "memo.txt",
+      uploadedPath: null,
+    });
+
+    const first = await store.stage({
+      ...message("thr-a", "first"),
+      attachments: [attachment],
+    });
+
+    const second = await store.stage(message("thr-a", "second"));
+    let held = false;
+
+    const drainer = createSendOutboxDrainer({
+      store,
+      transport,
+      classify,
+      onDelivered: vi.fn(),
+      withDrainLock: (work) => work(),
+      suspended: () => held,
+    });
+
+    try {
+      vi.spyOn(transport, "readStoreId").mockRejectedValueOnce(
+        new Error("offline"),
+      );
+      drainer.wake();
+      await vi.advanceTimersByTimeAsync(0);
+      held = true;
+      drainer.wake();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(transport.requests).toEqual([]);
+      expect(transport.uploads).toEqual([]);
+      expect(store.entries).toEqual([first, second]);
+      expect(vi.getTimerCount()).toBe(0);
+      held = false;
+      const upload = transport.upload;
+      transport.upload = async (args) => {
+        held = true;
+
+        return upload(args);
+      };
+
+      drainer.wake();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transport.requests).toEqual([]);
+      expect(transport.uploads).toEqual(["memo.txt"]);
+      drainer.wake();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transport.requests).toEqual([]);
+      held = false;
+      drainer.wake();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transport.requests.map((request) => request.submissionId)).toEqual(
+        [first.submissionId, second.submissionId],
+      );
+      expect(transport.accepted.size).toBe(2);
+      expect(transport.uploads).toEqual(["memo.txt"]);
+      expect(store.entries).toEqual([]);
+    } finally {
+      drainer.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("reports an accepted message before a later submission finishes", async () => {
     const store = createMemoryStore();
     const server = createFakeServer();

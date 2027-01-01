@@ -36,6 +36,7 @@ import { onTurnInputAccepted } from "../../src/services/inbox/engine.js";
 import { createClientTurnRequestId } from "../../src/services/threads/thread-events.js";
 import { runInboxSweep } from "../../src/services/inbox/sweep.js";
 import {
+  registerTestHostRpcCapture,
   reportQueuedCommandError,
   waitForQueuedCommand,
 } from "../helpers/commands.js";
@@ -51,7 +52,11 @@ import {
 } from "../../src/services/server-move/freeze-state.js";
 import { TerminalSessionLifecycle } from "../../src/services/terminals/terminal-session-lifecycle.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
-import { onDaemonSocketMessage } from "../../src/ws/daemon-protocol.js";
+import { setPluginHookProvider } from "../../src/services/plugins/plugin-extension-bridge.js";
+import {
+  onDaemonSocketMessage,
+  onDaemonSocketOpen,
+} from "../../src/ws/daemon-protocol.js";
 import { seedEvent, seedSession } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import {
@@ -2309,6 +2314,369 @@ describe("Codex goal explicit waits", () => {
       expect(getWait(harness.db, proposal.waitId)?.explicitPhase).toBe(
         "accepted",
       );
+      await endTurn(world, resumed, "completed");
+    });
+  });
+});
+
+describe("explicit wait deferral, plugin recheck, and terminal retention", () => {
+  it("persists and logs deferral reasons, wakes on plugin-recheck with repeat pacing, and clears on admission", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      enableWaits(world);
+      const root = seedChat(world);
+      const job = seedTerminal(world, root);
+      const logSpy = vi.spyOn(harness.deps.logger, "info");
+
+      let hookCalls = 0;
+
+      let hookDecision:
+        | { action: "proceed" }
+        | { action: "wait"; reason: string } = {
+        action: "wait",
+        reason: "High load on Mac Pro · Retrying automatically",
+      };
+
+      try {
+        await ownerSend(world, root.id, "Wait for build");
+        const first = await startSubmittedTurn(world, root.id);
+
+        const proposal = await yieldFor(world, first, [
+          { kind: "terminal", id: job.id },
+        ]);
+
+        expect(proposal.kind).toBe("yielding");
+
+        if (proposal.kind !== "yielding") throw new Error("Expected yielding");
+
+        await new Promise((resolve) => setImmediate(resolve));
+        await new Promise((resolve) => setImmediate(resolve));
+
+        setPluginHookProvider({
+          listHooks: (hook) =>
+            hook === "message.dispatch"
+              ? [
+                  {
+                    pluginId: "concurrency-limit",
+                    handler: () => {
+                      hookCalls += 1;
+
+                      return hookDecision;
+                    },
+                  },
+                ]
+              : [],
+          invokeHook: async (_plugin, _label, run) => ({
+            ok: true,
+            value: await run(),
+          }),
+          decisionTimeoutMs: 10_000,
+        });
+
+        hookCalls = 0;
+        deliverExit(world, job, { exitCode: 0 });
+        await vi.waitFor(() => {
+          expect(
+            getWait(harness.db, proposal.waitId)?.explicitWaitingOn,
+          ).toEqual({
+            kind: "plugin",
+            pluginId: "concurrency-limit",
+            reason: "High load on Mac Pro · Retrying automatically",
+          });
+        });
+
+        expect(pendingSubmitCount(world, root.id)).toBe(0);
+        expect(logSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            threadId: root.id,
+            waitId: proposal.waitId,
+            previousWaitingOn: null,
+            waitingOn: {
+              kind: "plugin",
+              pluginId: "concurrency-limit",
+              reason: "High load on Mac Pro · Retrying automatically",
+            },
+          }),
+          "Explicit wait resume deferred",
+        );
+
+        const waitsRes = await harness.app.request(
+          `/api/v1/threads/${root.id}/waits`,
+        );
+
+        expect(waitsRes.status).toBe(200);
+        expect(await waitsRes.json()).toMatchObject({
+          explicit: {
+            enabled: true,
+            current: {
+              waitId: proposal.waitId,
+              waitingOn: {
+                kind: "plugin",
+                pluginId: "concurrency-limit",
+                reason: "High load on Mac Pro · Retrying automatically",
+              },
+            },
+          },
+        });
+
+        const snap = await snapshot(world);
+        expect(entryOf(snap, root.id)?.reason.text).toBe(
+          "High load on Mac Pro · Retrying automatically",
+        );
+
+        const threadRes = await harness.app.request(
+          `/api/v1/threads/${root.id}`,
+        );
+
+        expect(threadRes.status).toBe(200);
+
+        const threadBody = (await threadRes.json()) as {
+          work?: { waits: Array<{ reason: string }> };
+        };
+
+        expect(threadBody.work?.waits.map((w) => w.reason)).toContain(
+          "High load on Mac Pro · Retrying automatically",
+        );
+
+        expect(hookCalls).toBe(1);
+        const callsAfterFirstDeferral = hookCalls;
+        hookDecision = {
+          action: "wait",
+          reason: "High load on Mac Pro · One turn at a time in this checkout",
+        };
+        await runQueuedMessageDispatch(harness.deps, {
+          kind: "plugin-recheck",
+        });
+        expect(hookCalls).toBe(callsAfterFirstDeferral + 1);
+        expect(getWait(harness.db, proposal.waitId)?.explicitWaitingOn).toEqual(
+          {
+            kind: "plugin",
+            pluginId: "concurrency-limit",
+            reason:
+              "High load on Mac Pro · One turn at a time in this checkout",
+          },
+        );
+        expect(logSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            threadId: root.id,
+            waitId: proposal.waitId,
+            previousWaitingOn: {
+              kind: "plugin",
+              pluginId: "concurrency-limit",
+              reason: "High load on Mac Pro · Retrying automatically",
+            },
+            waitingOn: {
+              kind: "plugin",
+              pluginId: "concurrency-limit",
+              reason:
+                "High load on Mac Pro · One turn at a time in this checkout",
+            },
+          }),
+          "Explicit wait resume deferred",
+        );
+
+        const callsAfterSecondDeferral = hookCalls;
+        await runQueuedMessageDispatch(harness.deps, {
+          kind: "plugin-recheck",
+        });
+        expect(hookCalls).toBe(callsAfterSecondDeferral);
+
+        await new Promise((resolve) => setTimeout(resolve, 1_050));
+        hookDecision = { action: "proceed" };
+        await runQueuedMessageDispatch(harness.deps, {
+          kind: "plugin-recheck",
+        });
+        await vi.waitFor(() => {
+          expect(pendingSubmitCount(world, root.id)).toBe(1);
+        });
+        expect(
+          getWait(harness.db, proposal.waitId)?.explicitWaitingOn,
+        ).toBeNull();
+        expect(logSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            threadId: root.id,
+            waitId: proposal.waitId,
+            previousWaitingOn: {
+              kind: "plugin",
+              pluginId: "concurrency-limit",
+              reason:
+                "High load on Mac Pro · One turn at a time in this checkout",
+            },
+          }),
+          "Explicit wait resume admitted after deferral",
+        );
+      } finally {
+        setPluginHookProvider(undefined);
+        logSpy.mockRestore();
+      }
+    });
+  });
+
+  it("clears explicit wait deferral and wakes immediately when the holding plugin is unregistered", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      enableWaits(world);
+      const root = seedChat(world);
+      const job = seedTerminal(world, root);
+
+      try {
+        await ownerSend(world, root.id, "Wait for build");
+        const first = await startSubmittedTurn(world, root.id);
+
+        const proposal = await yieldFor(world, first, [
+          { kind: "terminal", id: job.id },
+        ]);
+
+        if (proposal.kind !== "yielding") throw new Error("Expected yielding");
+
+        await new Promise((resolve) => setImmediate(resolve));
+        await new Promise((resolve) => setImmediate(resolve));
+
+        setPluginHookProvider({
+          listHooks: (hook) =>
+            hook === "message.dispatch"
+              ? [
+                  {
+                    pluginId: "test-limiter",
+                    handler: () => ({
+                      action: "wait" as const,
+                      reason: "Held by test limiter",
+                    }),
+                  },
+                ]
+              : [],
+          invokeHook: async (_plugin, _label, run) => ({
+            ok: true,
+            value: await run(),
+          }),
+          decisionTimeoutMs: 10_000,
+        });
+
+        deliverExit(world, job, { exitCode: 0 });
+        await vi.waitFor(() => {
+          expect(
+            getWait(harness.db, proposal.waitId)?.explicitWaitingOn,
+          ).toMatchObject({ kind: "plugin", pluginId: "test-limiter" });
+        });
+        expect(pendingSubmitCount(world, root.id)).toBe(0);
+
+        setPluginHookProvider(undefined);
+        await runQueuedMessageDispatch(harness.deps, {
+          kind: "plugin-unregistered",
+          pluginId: "test-limiter",
+        });
+        await vi.waitFor(() => {
+          expect(pendingSubmitCount(world, root.id)).toBe(1);
+        });
+        expect(
+          getWait(harness.db, proposal.waitId)?.explicitWaitingOn,
+        ).toBeNull();
+      } finally {
+        setPluginHookProvider(undefined);
+      }
+    });
+  });
+
+  it("syncs terminal.retain frames across yield, daemon reconnect, cancel, and accept", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      enableWaits(world);
+      const root = seedChat(world);
+      const job1 = seedTerminal(world, root);
+
+      const retainFrames = (
+        sessionId: string,
+        calls: Array<[string, { type: string; terminalIds?: string[] }]>,
+      ) =>
+        calls
+          .filter(
+            ([sid, msg]) => sid === sessionId && msg.type === "terminal.retain",
+          )
+          .map(([, msg]) => msg.terminalIds);
+
+      const sendSpy = vi.spyOn(harness.hub, "sendDaemonSessionMessage");
+
+      await ownerSend(world, root.id, "Wait for first terminal");
+      const first = await startSubmittedTurn(world, root.id);
+
+      const proposal1 = await yieldFor(world, first, [
+        { kind: "terminal", id: job1.id },
+      ]);
+
+      if (proposal1.kind !== "yielding") throw new Error("Expected yielding");
+      expect(retainFrames(world.sessionId, sendSpy.mock.calls)).toEqual([
+        [job1.id],
+      ]);
+
+      const secondSession = seedSession(harness.deps, HOST_ID);
+      const socket2Messages: string[] = [];
+
+      onDaemonSocketOpen(harness.deps, {
+        hostId: HOST_ID,
+        sessionId: secondSession.id,
+        socket: {
+          close() {},
+          send(data: string) {
+            socket2Messages.push(data);
+          },
+        },
+      });
+
+      expect(
+        socket2Messages
+          .map(
+            (raw) =>
+              JSON.parse(raw) as { type: string; terminalIds?: string[] },
+          )
+          .filter((msg) => msg.type === "terminal.retain")
+          .map((msg) => msg.terminalIds),
+      ).toEqual([[job1.id]]);
+
+      registerTestHostRpcCapture(harness.deps, {
+        hostId: HOST_ID,
+        sessionId: secondSession.id,
+      });
+
+      const cancelRes = await ownerRequest(
+        world,
+        `/threads/${root.id}/explicit-waits/${proposal1.waitId}/cancel`,
+        { generation: 1 },
+      );
+
+      expect(cancelRes.status).toBe(200);
+      expect(retainFrames(secondSession.id, sendSpy.mock.calls)).toEqual([
+        [job1.id],
+        [],
+      ]);
+
+      world.sessionId = secondSession.id;
+      const job2 = seedTerminal(world, root);
+      await ownerSend(world, root.id, "Wait for second terminal");
+      const second = await startSubmittedTurn(world, root.id);
+
+      const proposal2 = await yieldFor(world, second, [
+        { kind: "terminal", id: job2.id },
+      ]);
+
+      if (proposal2.kind !== "yielding") throw new Error("Expected yielding");
+      expect(retainFrames(secondSession.id, sendSpy.mock.calls)).toEqual([
+        [job1.id],
+        [],
+        [job2.id],
+      ]);
+
+      deliverExit(world, job2, { exitCode: 0 });
+      await settleDispatch(world);
+      const resumed = await startSubmittedTurn(world, root.id);
+      expect(getWait(harness.db, proposal2.waitId)?.explicitPhase).toBe(
+        "accepted",
+      );
+      expect(retainFrames(secondSession.id, sendSpy.mock.calls)).toEqual([
+        [job1.id],
+        [],
+        [job2.id],
+        [],
+      ]);
       await endTurn(world, resumed, "completed");
     });
   });

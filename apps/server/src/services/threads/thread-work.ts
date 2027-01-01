@@ -23,13 +23,16 @@ import {
 } from "@omnyo/db";
 import {
   chatsWaitingPhrase,
+  describeExplicitWaitDeferral,
   isChatStallReceipt,
   isGenericFailureReason,
   pendingInteractionPayloadSchema,
   projectThreadWork,
   queuedMessageWaitingOnSchema,
   queuedMessageWork,
+  serverUpdateWaitCopy,
   threadLifecycleWork,
+  type QueuedMessageWaitingOn,
   type ThreadActivityState,
   type ThreadChangeKind,
   type ThreadQueuedWork,
@@ -309,6 +312,37 @@ interface PendingWaitCondition {
   label: string;
 }
 
+function explicitDeferralActor(
+  waitingOn: QueuedMessageWaitingOn,
+): ThreadWorkActor {
+  switch (waitingOn.kind) {
+    case "plugin":
+      return {
+        kind: "external",
+        id: waitingOn.pluginId,
+        label:
+          waitingOn.pluginId === "concurrency-limit"
+            ? "Machine capacity"
+            : waitingOn.pluginId,
+      };
+    case "host-offline":
+    case "host-away":
+      return { kind: "external", id: null, label: waitingOn.hostName };
+    case "server-update":
+      return {
+        kind: "external",
+        id: null,
+        label: serverUpdateWaitCopy(waitingOn).actor,
+      };
+    case "bot-policy":
+      return { kind: "external", id: null, label: "Bot policy" };
+    case "interaction":
+      return { kind: "user", id: null, label: "You" };
+    default:
+      return { kind: "external", id: null, label: "Omnyo Inbox" };
+  }
+}
+
 function inboxWaitActor(
   kind: string,
   pending: readonly PendingWaitCondition[],
@@ -368,6 +402,8 @@ function readThreadWorkWaits(
         questionId: threadWaits.questionId,
         deadline: threadWaits.deadline,
         proposalKind: threadWaits.proposalKind,
+        explicitPhase: threadWaits.explicitPhase,
+        explicitWaitingOn: threadWaits.explicitWaitingOn,
       })
       .from(threadWaits)
       .where(
@@ -442,14 +478,23 @@ function readThreadWorkWaits(
     }
 
     for (const row of liveRows) {
+      const explicitDeferral =
+        row.explicitPhase !== null &&
+        row.explicitPhase !== "closed" &&
+        row.explicitWaitingOn !== null
+          ? row.explicitWaitingOn
+          : null;
+
       const wait: ThreadWorkWait = {
         id: row.id,
-        reason:
-          `${row.kind === "report" ? "On you" : "Waiting for"}: ${row.forText}`.slice(
-            0,
-            1000,
-          ),
-        actor: inboxWaitActor(row.kind, pending.get(row.id) ?? []),
+        reason: (explicitDeferral !== null
+          ? describeExplicitWaitDeferral(explicitDeferral)
+          : `${row.kind === "report" ? "On you" : "Waiting for"}: ${row.forText}`
+        ).slice(0, 1000),
+        actor:
+          explicitDeferral !== null
+            ? explicitDeferralActor(explicitDeferral)
+            : inboxWaitActor(row.kind, pending.get(row.id) ?? []),
       };
 
       const waits = waitsByThread.get(row.threadId) ?? [];

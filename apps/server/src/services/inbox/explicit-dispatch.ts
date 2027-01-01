@@ -27,10 +27,14 @@ import {
   type ExplicitInspection,
   type ExplicitWaitContext,
   type ExplicitWaitState,
+  type QueuedMessageWaitingOn,
   type ToolCallResponse,
 } from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
 import type { AppDeps } from "../../types.js";
+import { audienceForThread } from "../../ws/audience.js";
+import { afterCommit } from "../lib/after-commit.js";
+import { syncRetainedExplicitWaitTerminals } from "../terminals/terminal-retention.js";
 import { lastOwnerTouchAt } from "./touch.js";
 import {
   canYield,
@@ -245,6 +249,11 @@ export function readExplicitWait(
     generation: wait.generation,
     deadline: wait.deadline,
     ...(wait.explicitPhase === "closed" ? { cancelled: true } : {}),
+    ...(wait.explicitWaitingOn &&
+    wait.explicitPhase !== "closed" &&
+    claim?.delivery !== "sent"
+      ? { waitingOn: wait.explicitWaitingOn }
+      : {}),
     phase:
       claim?.delivery === "sent"
         ? "uncertain"
@@ -482,7 +491,112 @@ export function registerExplicitYield(
   );
   selection(db, deps, wait, "automatic", now, true);
 
+  if (!inline && args.handles.some((h) => h.kind === "terminal")) {
+    afterCommit(() => syncRetainedExplicitWaitTerminals(deps));
+  }
+
   return answer;
+}
+
+export function recordExplicitWaitDeferral(
+  deps: Pick<AppDeps, "db" | "hub" | "logger">,
+  args: {
+    threadId: string;
+    waitId: string;
+    generation: number;
+    waitingOn: QueuedMessageWaitingOn;
+    sendAt: number | null;
+    now?: number;
+  },
+): { previousWaitingOn: QueuedMessageWaitingOn | null; changed: boolean } {
+  const wait = getWait(deps.db, args.waitId);
+
+  if (
+    !wait ||
+    wait.threadId !== args.threadId ||
+    wait.generation !== args.generation ||
+    (wait.explicitPhase !== "waiting" && wait.explicitPhase !== "claimed")
+  ) {
+    return { previousWaitingOn: null, changed: false };
+  }
+
+  const previousWaitingOn = wait.explicitWaitingOn ?? null;
+
+  if (isDeepStrictEqual(previousWaitingOn, args.waitingOn)) {
+    return { previousWaitingOn, changed: false };
+  }
+
+  const now = args.now ?? Date.now();
+  updateWait(deps.db, wait.id, { explicitWaitingOn: args.waitingOn }, now);
+  deps.logger.info(
+    {
+      threadId: args.threadId,
+      waitId: args.waitId,
+      generation: args.generation,
+      waitingOn: args.waitingOn,
+      previousWaitingOn,
+      ...(args.sendAt !== null ? { sendAt: args.sendAt } : {}),
+    },
+    "Explicit wait resume deferred",
+  );
+  deps.hub.notifyThread(
+    args.threadId,
+    ["work-changed"],
+    audienceForThread(deps.db, args.threadId),
+  );
+
+  return { previousWaitingOn, changed: true };
+}
+
+export function clearExplicitWaitDeferral(
+  deps: Pick<AppDeps, "db" | "hub">,
+  args: { threadId: string; waitId: string; now?: number },
+): boolean {
+  const wait = getWait(deps.db, args.waitId);
+
+  if (
+    !wait ||
+    wait.threadId !== args.threadId ||
+    wait.explicitWaitingOn === null ||
+    (wait.explicitPhase !== "waiting" && wait.explicitPhase !== "claimed")
+  ) {
+    return false;
+  }
+
+  updateWait(
+    deps.db,
+    wait.id,
+    { explicitWaitingOn: null },
+    args.now ?? Date.now(),
+  );
+  deps.hub.notifyThread(
+    args.threadId,
+    ["work-changed"],
+    audienceForThread(deps.db, args.threadId),
+  );
+
+  return true;
+}
+
+export function listOpenExplicitWaitsHeldByPlugin(
+  db: DbQueryConnection,
+  pluginId?: string,
+): WaitRow[] {
+  return db
+    .select()
+    .from(threadWaits)
+    .where(
+      and(
+        inArray(threadWaits.explicitPhase, ["waiting", "claimed"]),
+        isNotNull(threadWaits.explicitWaitingOn),
+      ),
+    )
+    .all()
+    .filter(
+      (row) =>
+        row.explicitWaitingOn?.kind === "plugin" &&
+        (pluginId === undefined || row.explicitWaitingOn.pluginId === pluginId),
+    );
 }
 
 function close(
@@ -499,6 +613,7 @@ function close(
       explicitPhase: "closed",
       closedAt: now,
       closedReason: reason,
+      explicitWaitingOn: null,
       explicitDelivery:
         wait.explicitPhase === "claimed" &&
         wait.explicitDelivery?.delivery === "sent"
@@ -615,6 +730,7 @@ export function supersedeExplicitWaitForProviderTurnStart(
       closedAt: args.now,
       closedReason: "superseded",
       explicitDelivery: null,
+      explicitWaitingOn: null,
     },
     args.now,
   );
@@ -760,6 +876,7 @@ export function claimExplicitDispatch(
       dispatchRequestId: args.requestId,
       updatedAt: args.now,
       dispatchKey: wait.id + ":" + wait.generation + ":explicit",
+      explicitWaitingOn: null,
       explicitDelivery: {
         kind: args.kind,
         delivery: "unsent",
@@ -837,16 +954,18 @@ export function rejectExplicitDispatch(
     db,
     claim.waitId,
     wait.explicitPhase === "closed"
-      ? { explicitDelivery: null }
+      ? { explicitDelivery: null, explicitWaitingOn: null }
       : claim.kind === "owner"
         ? {
             explicitPhase: "waiting",
             explicitDelivery: null,
+            explicitWaitingOn: null,
             dispatchRequestId: null,
             dispatchKey: null,
           }
         : {
             explicitDelivery: { ...wait.explicitDelivery!, delivery: "unsent" },
+            explicitWaitingOn: null,
           },
     args.now,
   );
@@ -864,7 +983,12 @@ export function acceptExplicitDispatch(
   if (!wait) return;
 
   if (wait.explicitPhase === "closed") {
-    updateWait(db, wait.id, { explicitDelivery: null }, args.now);
+    updateWait(
+      db,
+      wait.id,
+      { explicitDelivery: null, explicitWaitingOn: null },
+      args.now,
+    );
 
     return;
   }
@@ -873,7 +997,11 @@ export function acceptExplicitDispatch(
   updateWait(
     db,
     wait.id,
-    { explicitPhase: "accepted", status: "dispatched" },
+    {
+      explicitPhase: "accepted",
+      status: "dispatched",
+      explicitWaitingOn: null,
+    },
     args.now,
   );
 
@@ -893,7 +1021,9 @@ export function reconcileExplicitWait(
   )
     return false;
 
-  return db.transaction(
+  let cancelled = false;
+
+  const ready = db.transaction(
     (tx) => {
       const wait = getOpenExplicitWait(tx, threadId);
 
@@ -917,12 +1047,19 @@ export function reconcileExplicitWait(
           generation: wait.generation,
           now,
         });
+        cancelled = true;
 
         return false;
       }
     },
     { behavior: "immediate" },
   );
+
+  if (cancelled) {
+    syncRetainedExplicitWaitTerminals({ db, hub: deps.hub });
+  }
+
+  return ready;
 }
 
 export function subscribeToEvent(

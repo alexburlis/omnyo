@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  describeExplicitWaitDeferral,
   inboxProposal,
   type ExplicitWaitState,
   type InboxActRequest,
@@ -610,10 +611,20 @@ function waitError(error: unknown, happened = false) {
   );
 }
 
+function explicitWaitDeferral(wait: ExplicitWait): string | null {
+  if (wait.cancelled || wait.phase === "uncertain" || !wait.waitingOn) {
+    return null;
+  }
+
+  return describeExplicitWaitDeferral(wait.waitingOn);
+}
+
 function explicitWaitLabel(wait: ExplicitWait) {
   if (wait.cancelled) return "Cancelled · delivery unconfirmed";
 
   if (wait.phase === "uncertain") return "Resume unconfirmed";
+
+  if (explicitWaitDeferral(wait) !== null) return "Resume delayed";
 
   if (wait.phase === "claimed") return "Resuming";
 
@@ -630,6 +641,7 @@ function ExplicitWaitRow({
   refresh: () => Promise<void[]>;
 }) {
   const { threadId, waitId, generation, phase, nextStep } = wait;
+  const deferral = explicitWaitDeferral(wait);
 
   const cancel = useMutation({
     meta: { showErrorToast: false },
@@ -653,7 +665,7 @@ function ExplicitWaitRow({
       status={`${wait.met} of ${wait.total} received`}
       detail={
         <>
-          {explicitWaitLabel(wait)}
+          {deferral ?? explicitWaitLabel(wait)}
           {" · "}Deadline <WaitTime at={wait.deadline} now={now} />
         </>
       }
@@ -1116,7 +1128,7 @@ export function ThreadInboxReason({
                 {waitingReason !== null
                   ? ` · ${waitingReason.text}`
                   : explicitWait !== null
-                    ? ` · ${explicitWait.nextStep}`
+                    ? ` · ${explicitWaitDeferral(explicitWait) ?? explicitWait.nextStep}`
                     : actionableWaits[0]
                       ? ` · ${actionableWaits[0].forText}`
                       : null}

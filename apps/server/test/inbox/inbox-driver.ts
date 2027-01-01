@@ -76,7 +76,9 @@ export function seedInboxWorld(
   };
 }
 
-export function answerRetryHealthChecks(world: InboxWorld): void {
+export function answerRetryHealthChecks(
+  world: Pick<InboxWorld, "harness">,
+): void {
   const { hub } = world.harness;
   const send = hub.requestHostOnlineRpc.bind(hub);
 
