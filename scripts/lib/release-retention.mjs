@@ -1,4 +1,4 @@
-import { readdir, rm, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
 export const DEFAULT_KEEP_RELEASE_VERSIONS = 2;
@@ -73,6 +73,98 @@ function isProtectedPath(entryPath, protectedResolved) {
   );
 }
 
+const IOS_VARIANT_DIR_RE = /^ios-([1-9]\d*)$/u;
+
+const IOS_RECEIPT_FILES = ["ios-verify.json", "ios-publish.json"];
+
+const MAX_IOS_RECEIPT_BYTES = 1024 * 1024;
+
+function isValidIosBaselineReceipt(receipt) {
+  return (
+    receipt?.status === "complete" &&
+    receipt.surface === "ios" &&
+    (receipt.phase === "verify" || receipt.phase === "publish") &&
+    receipt.availability?.ok === true &&
+    Number.isSafeInteger(receipt.iosBuild) &&
+    receipt.iosBuild > 0 &&
+    /^[a-f0-9]{40}$/u.test(receipt.sourceCommit ?? "") &&
+    typeof receipt.version === "string" &&
+    receipt.version.length > 0
+  );
+}
+
+export async function findProtectedPrivateShipBaselinePaths(privateShipDir) {
+  let versionEntries;
+
+  try {
+    versionEntries = await readdir(privateShipDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  let bestBuild = -1;
+  let bestVersionDirs = new Set();
+
+  for (const versionEntry of versionEntries) {
+    if (!versionEntry.isDirectory()) continue;
+
+    if (extractReleaseVersionFromEntryName(versionEntry.name) === null)
+      continue;
+    const versionPath = join(privateShipDir, versionEntry.name);
+    let variantEntries;
+
+    try {
+      variantEntries = await readdir(versionPath, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const variantEntry of variantEntries) {
+      if (
+        !variantEntry.isDirectory() ||
+        !IOS_VARIANT_DIR_RE.test(variantEntry.name)
+      )
+        continue;
+      const resultsDir = join(versionPath, variantEntry.name, "results");
+      let matchedReceipt = null;
+
+      for (const file of IOS_RECEIPT_FILES) {
+        const receiptPath = join(resultsDir, file);
+        let receipt;
+
+        try {
+          const info = await lstat(receiptPath);
+
+          if (
+            !info.isFile() ||
+            info.isSymbolicLink() ||
+            info.size > MAX_IOS_RECEIPT_BYTES
+          )
+            continue;
+          receipt = JSON.parse(await readFile(receiptPath, "utf8"));
+        } catch {
+          continue;
+        }
+
+        if (!isValidIosBaselineReceipt(receipt)) continue;
+        matchedReceipt = receipt;
+        break;
+      }
+
+      if (!matchedReceipt) continue;
+
+      if (matchedReceipt.iosBuild > bestBuild) {
+        bestBuild = matchedReceipt.iosBuild;
+        bestVersionDirs = new Set([versionPath]);
+      } else if (matchedReceipt.iosBuild === bestBuild) {
+        bestVersionDirs.add(versionPath);
+      }
+    }
+  }
+
+  return [...bestVersionDirs].sort();
+}
+
 export async function pruneReleaseStagingDir(parentDir, options = {}) {
   const {
     keepVersions = DEFAULT_KEEP_RELEASE_VERSIONS,
@@ -131,6 +223,14 @@ export async function pruneReleaseStagingDir(parentDir, options = {}) {
   const keptVersions = sortedVersions.slice(0, keepVersions);
   const keptVersionSet = new Set(keptVersions);
   const protectedResolved = protectPaths.map((p) => resolve(p));
+
+  if (basename(resolvedParent) === "private-ship") {
+    const baselinePaths =
+      await findProtectedPrivateShipBaselinePaths(resolvedParent);
+
+    protectedResolved.push(...baselinePaths);
+  }
+
   const removedEntries = [];
   let reclaimedBytes = 0;
 

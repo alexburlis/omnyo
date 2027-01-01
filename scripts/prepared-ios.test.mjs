@@ -4,6 +4,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   realpath,
   rm,
   symlink,
@@ -275,4 +276,86 @@ test("rejects loose job permissions and symlinked receipt or artifacts", async (
     /Cannot open a protected iOS preparation file/u,
   );
   assert.deepEqual(f.calls, []);
+});
+
+test("preserves the previous verified iOS baseline while pruning older superseded versions", async (t) => {
+  const f = await fixture(t, { buildExists: false });
+
+  const privateShip = join(
+    f.home,
+    "Library",
+    "Application Support",
+    "omnyo-private-releases",
+    "private-ship",
+  );
+
+  for (const [version, build] of [
+    ["1.0.50", 10],
+    ["1.0.60", 12],
+  ]) {
+    const resultsDir = join(privateShip, version, `ios-${build}`, "results");
+    await mkdir(resultsDir, { recursive: true, mode: 0o700 });
+    await writeRecord(join(resultsDir, "ios-verify.json"), {
+      schema: 1,
+      surface: "ios",
+      phase: "verify",
+      status: "complete",
+      version,
+      iosBuild: build,
+      sourceCommit: "c".repeat(40),
+      availability: { ok: true },
+    });
+  }
+
+  await mkdir(join(privateShip, "1.0.99", "ios-16", "results"), {
+    recursive: true,
+    mode: 0o700,
+  });
+  await writeRecord(
+    join(privateShip, "1.0.99", "ios-16", "results", "ios-build.json"),
+    { status: "failed", surface: "ios", phase: "build" },
+  );
+
+  await f.prepare();
+
+  assert.deepEqual((await readdir(privateShip)).sort(), [
+    "1.0.100",
+    "1.0.60",
+    "1.0.99",
+  ]);
+});
+
+test("does not prune private-ship during verifyOnly checks", async (t) => {
+  const f = await fixture(t);
+
+  const privateShip = join(
+    f.home,
+    "Library",
+    "Application Support",
+    "omnyo-private-releases",
+    "private-ship",
+  );
+
+  await mkdir(join(privateShip, "1.0.10"), { recursive: true, mode: 0o700 });
+  await mkdir(join(privateShip, "1.0.20"), { recursive: true, mode: 0o700 });
+
+  let pruneCalls = 0;
+
+  const prepared = await prepareIos(
+    { jobPath: f.jobPath, identity, verifyOnly: true },
+    {
+      ...createPreparedIosEffects(f.home),
+      pruneStaging: async () => {
+        pruneCalls += 1;
+      },
+    },
+  );
+
+  assert.equal(prepared.iosBuild, iosBuild);
+  assert.equal(pruneCalls, 0);
+  assert.deepEqual((await readdir(privateShip)).sort(), [
+    "1.0.10",
+    "1.0.100",
+    "1.0.20",
+  ]);
 });
