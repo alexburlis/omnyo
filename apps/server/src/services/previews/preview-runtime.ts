@@ -15,16 +15,19 @@ interface Edit {
 }
 
 function applyEdits(source: string, edits: Edit[]): string {
-  let result = source;
+  if (!edits.length) return source;
+  const parts: string[] = [];
   let boundary = source.length;
 
   for (const edit of edits.sort((a, b) => b.start - a.start || b.end - a.end)) {
     if (edit.end > boundary) continue;
-    result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
+    parts.push(source.slice(edit.end, boundary), edit.text);
     boundary = edit.start;
   }
 
-  return result;
+  parts.push(source.slice(0, boundary));
+
+  return parts.reverse().join("");
 }
 
 function json(value: unknown): string {
