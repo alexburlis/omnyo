@@ -245,14 +245,7 @@ try {
     });
 
     for (const entry of styles)
-      if (entry.state === "run")
-        assert.notEqual(entry.color, foreground, `${row}: working titles are muted`);
-      else
-        assert.equal(
-          entry.color,
-          foreground,
-          `${row}: a ${entry.state} chat that is not running has a full-contrast title`,
-        );
+      assert.equal(entry.color, foreground, `${row}: ${entry.state} titles keep their color`);
   }
 
   await page.locator(".ct-row, .ctf-row").evaluateAll((rows) => {
@@ -332,7 +325,8 @@ try {
           state: row.dataset.state,
           active: row.dataset.active === "true",
           unread: row.dataset.unread === "true",
-          opacity: getComputedStyle(link.querySelector(".ctf-title")).opacity,
+          surfaceOpacity: style.opacity,
+          titleOpacity: getComputedStyle(link.querySelector(".ctf-title")).opacity,
           iconOpacity: getComputedStyle(icon).opacity,
           spin: orbit === null ? null : getComputedStyle(orbit).animationName,
           lineOpacity: getComputedStyle(
@@ -372,7 +366,8 @@ try {
     assert.equal(styles.length, J_STATES.length * 2);
 
     for (const row of styles) {
-      assert.equal(row.opacity, "1", `${row.id}: titles keep full opacity while working`);
+      assert.equal(row.surfaceOpacity, row.state === "run" ? "0.5" : "1", `${row.id}: full row`);
+      assert.equal(row.titleOpacity, "1", `${row.id}: no extra title dimming`);
       assert.equal(row.backgroundImage, "none", `${row.id}: no gradient card fill`);
       assert.deepEqual(row.border, ["0px", "0px", "0px", "0px"], `${row.id}: no card border`);
       assert.ok(row.projectFirst, `${row.id}: the project icon is the leading mark`);
@@ -387,7 +382,7 @@ try {
         );
 
       assert.equal(row.iconMask, "none", `${row.id}: the project icon has no cut-out`);
-      assert.equal(row.iconOpacity, row.opacity);
+      assert.equal(row.iconOpacity, "1");
       assert.equal(row.spin, row.state === "run" ? "ct-status-spin" : null);
 
       if (row.mark !== null) assert.deepEqual(row.mark.size, [16, 18]);

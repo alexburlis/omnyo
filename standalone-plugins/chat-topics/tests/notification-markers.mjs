@@ -82,7 +82,7 @@ export async function assertNotificationMarkers(page, list) {
 
   const assertRows = (rows) => {
     for (const row of rows) {
-      assert.equal(row.opacity, "1", `${row.id}: chat rows keep full opacity while working`);
+      assert.equal(row.opacity, row.working ? "0.5" : "1", `${row.id}: whole chat row opacity`);
 
       if (!row.scoped || row.state === "run" || row.dot !== null) {
         assert.ok(row.dot !== null, `${row.id}: the row link includes a state dot`);
@@ -131,11 +131,7 @@ export async function assertNotificationMarkers(page, list) {
       }
 
       if (row.working)
-        assert.notEqual(
-          row.title,
-          row.foreground,
-          `${row.id}: working titles are softer than the foreground`,
-        );
+        assert.equal(row.title, row.foreground, `${row.id}: working titles keep their color`);
     }
   };
 

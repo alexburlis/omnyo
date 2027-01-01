@@ -397,6 +397,20 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ct-item[data-kind="chat"] .ct-row-link > :is(.ct-dot, .ctf-parent-clock) {
   width: 18px;
 }
+.ct-item[data-kind="chat"] .ct-row:not(:has(> .ct-kids)) {
+  --ct-leading: var(--ct-edge);
+  --ct-text: var(--ct-edge);
+
+  > .ct-row-link {
+    --ct-title-gap: 8px;
+  }
+  > .ct-row-link > .ct-dot[data-dot="run"]:not([data-agents]) {
+    width: 10px;
+  }
+  > .ct-row-link > .ct-dot[data-dot="idle"] {
+    display: none;
+  }
+}
 .ct-item[data-kind="group"] {
   padding-block: calc(var(--spacing) * 0.25);
 }
@@ -541,6 +555,14 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   font-size: 12px;
   font-weight: 520;
   color: inherit;
+}
+:is(.ct-section, .ct-project-button, .ct-group-button) > .ct-count {
+  visibility: hidden;
+}
+@media (hover: hover) {
+  :is(.ct-section, .ct-project-button, .ct-group-button):hover > .ct-count {
+    visibility: visible;
+  }
 }
 .ct-roll-item[data-state="need"] {
   color: var(--attention, var(--foreground));
@@ -714,10 +736,10 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ct-row[data-active="true"] .ct-row-title {
   color: var(--foreground);
 }
-.ct-row[data-working] .ct-row-title,
-.ctf-row[data-working] .ctf-title,
-.ctf-kid-row[data-working] .ctf-kid-title {
-  color: color-mix(in oklab, var(--foreground) 50%, var(--muted-foreground));
+.ct-row[data-working],
+.ctf-row[data-working] > .ctf-row-surface,
+.ctf-kid-row[data-working] {
+  opacity: 0.5;
 }
 .ct-group {
   display: flex;
@@ -1076,26 +1098,32 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ct-continuation[data-chat-continuation="earlier"] .ct-meta {
   box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--foreground) 12%, transparent);
 }
-.ct-row[data-continuation="earlier"]:not([data-state="run"]):not([data-active="true"]):not(
-    :hover
-  ):not(:focus-within)
+.ct-row[data-continuation="earlier"]:not([data-working]):not([data-active="true"]):not(:hover):not(
+    :focus-within
+  )
   .ct-row-title,
-.ctf-kid-row[data-continuation="earlier"]:not([data-active="true"]):not(:hover):not(
+.ctf-kid-row[data-continuation="earlier"]:not([data-working]):not([data-active="true"]):not(
+    :hover
+  ):not([data-menu-open="true"])
+  .ctf-kid,
+.ctf-row[data-continuation="earlier"]:not([data-working]):not([data-active="true"]):not(
     [data-menu-open="true"]
   )
-  .ctf-kid,
-.ctf-row[data-continuation="earlier"]:not([data-active="true"]):not([data-menu-open="true"])
   > .ctf-row-surface:not(:hover)
   .ctf-title {
   color: color-mix(in oklab, var(--foreground) 72%, transparent);
 }
-.ct-row[data-continuation="earlier"]:not([data-active="true"]):not(:hover):not(:focus-within)
-  .ct-dot,
-.ctf-kid-row[data-continuation="earlier"]:not([data-active="true"]):not(:hover):not(
-    [data-menu-open="true"]
+.ct-row[data-continuation="earlier"]:not([data-working]):not([data-active="true"]):not(:hover):not(
+    :focus-within
   )
   .ct-dot,
-.ctf-row[data-continuation="earlier"]:not([data-active="true"]):not([data-menu-open="true"])
+.ctf-kid-row[data-continuation="earlier"]:not([data-working]):not([data-active="true"]):not(
+    :hover
+  ):not([data-menu-open="true"])
+  .ct-dot,
+.ctf-row[data-continuation="earlier"]:not([data-working]):not([data-active="true"]):not(
+    [data-menu-open="true"]
+  )
   > .ctf-row-surface:not(:hover)
   .ctf-row-project {
   opacity: 0.72;
@@ -1374,6 +1402,10 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   border-radius: 10px;
   touch-action: pan-x pan-y;
 }
+.ctf-row:not(.ctf-kid-branch .ctf-row) > .ctf-row-surface:not(:has(> .ctf-row-main > .ct-kids)) {
+  --ct-leading: var(--ct-edge);
+  --ct-text: calc(var(--ct-leading) + 18px + 9px);
+}
 .ctf-row-surface:hover,
 .ctf-row[data-menu-open="true"] > .ctf-row-surface,
 .ctf-kid-row:hover,
@@ -1437,7 +1469,6 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ctf-orbit {
   position: absolute;
   inset: -3.5px;
-  opacity: 0.85;
   pointer-events: none;
   contain: layout style paint;
   animation: ct-status-spin 2s linear infinite;
@@ -2701,6 +2732,7 @@ html[data-reduced-transparency="true"] .ct-list-frame::after {
   gap: calc(var(--spacing) * 1.5);
 }
 .ct-count[data-tone="attention"]::before {
+  visibility: visible;
   content: "";
   flex-shrink: 0;
   width: 6px;
