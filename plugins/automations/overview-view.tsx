@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/resource-pagination";
 import { COARSE_POINTER_ICON_SIZE_SHRINK_CLASS } from "@/components/ui/coarse-pointer-sizing";
 import {
+  useCollectionPreference,
   ResourceBrowseCard,
   ResourceBrowseGrid,
   ResourceCollectionPage,
@@ -142,6 +143,7 @@ function WorkflowDiscovery() {
       <ResourceBrowseGrid>
         {WORKFLOW_DISCOVERY.map((item) => (
           <ResourceBrowseCard
+            readingId={item.id}
             key={item.id}
             leading={
               <Icon
@@ -437,6 +439,7 @@ export function OverviewRow({
 
   return (
     <ResourceRow
+      readingId={automation.id}
       leading={<AutomationRowLeading automation={automation} />}
       title={automation.name}
       description={
@@ -519,6 +522,7 @@ function AutomationProblemRow({
 
   return (
     <ResourceRow
+      readingId={automation.id}
       leading={
         <Icon
           name={repairTarget !== null ? "AlertCircle" : "CircleX"}
@@ -651,20 +655,50 @@ export function AutomationOverviewView({
   onModeChange: (mode: AutomationCollectionMode) => void;
   libraryProjectId?: string;
 }) {
-  const [query, setQuery] = useState("");
-
-  const [projectFilters, setProjectFilters] = useState<
-    AutomationProjectFilter[]
-  >([]);
-
-  const [statusFilters, setStatusFilters] = useState<AutomationStatusFilter[]>(
-    [],
+  const [query, setQuery] = useCollectionPreference<string>(
+    "automation-query",
+    "",
+    (value): value is string => typeof value === "string",
   );
 
-  const [sortMode, setSortMode] = useState<AutomationSortMode>("alpha");
+  const [projectFilters, setProjectFilters] = useCollectionPreference<
+    AutomationProjectFilter[]
+  >(
+    "automation-projects",
+    [],
+    (value): value is AutomationProjectFilter[] =>
+      Array.isArray(value) &&
+      value.every(
+        (item) => typeof item === "string" && isAutomationProjectFilter(item),
+      ),
+  );
+
+  const [statusFilters, setStatusFilters] = useCollectionPreference<
+    AutomationStatusFilter[]
+  >(
+    "automation-status",
+    [],
+    (value): value is AutomationStatusFilter[] =>
+      Array.isArray(value) &&
+      value.every(
+        (item) => typeof item === "string" && isAutomationStatusFilter(item),
+      ),
+  );
+
+  const [sortMode, setSortMode] = useCollectionPreference<AutomationSortMode>(
+    "automation-sort",
+    "alpha",
+    (value): value is AutomationSortMode =>
+      value === "alpha" || value === "project",
+  );
 
   const [sortDirection, setSortDirection] =
-    useState<AutomationSortDirection>("asc");
+    useCollectionPreference<AutomationSortDirection>(
+      "automation-direction",
+      "asc",
+      (value): value is AutomationSortDirection =>
+        value === "asc" || value === "desc",
+    );
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -695,16 +729,17 @@ export function AutomationOverviewView({
   }, [entries]);
 
   useEffect(() => {
+    if (entries === null) return;
     setProjectFilters((current) =>
       current.filter((project) => projectCounts.has(project)),
     );
-  }, [projectCounts]);
+  }, [projectCounts, entries, setProjectFilters]);
   useEffect(() => {
-    if (sortMode === "project" && projectBucketCount <= 1) {
+    if (entries !== null && sortMode === "project" && projectBucketCount <= 1) {
       setSortMode("alpha");
       setSortDirection("asc");
     }
-  }, [projectBucketCount, sortMode]);
+  }, [projectBucketCount, sortMode, entries, setSortMode, setSortDirection]);
 
   const filteredEntries = useMemo(() => {
     if (entries === null) return [];
@@ -798,7 +833,7 @@ export function AutomationOverviewView({
       setSortMode(nextSort);
       setSortDirection("asc");
     },
-    [projectBucketCount, sortMode],
+    [projectBucketCount, sortMode, setSortMode, setSortDirection],
   );
 
   let body: ReactNode;

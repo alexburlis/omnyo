@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { createDesktopDialogWindow } from "../src/desktop-dialog-window";
-import { inspectGeometry } from "./overlay-geometry.mjs";
+import { geometrySource } from "./overlay-geometry.mjs";
 
 const desktopBounds = { x: 400, y: 0, width: 520, height: 350 };
 
@@ -560,7 +560,7 @@ export async function DecisionBrowser({
     assert.ok(Number.isFinite(sampleWidth) && Number.isFinite(sampleHeight));
 
     const appSample = await toastView.webContents.executeJavaScript(
-      `(${inspectGeometry.toString()})(document.querySelector(".toast-card"), (el) => el.classList.contains("toast-card"), { width: ${sampleWidth}, height: ${sampleHeight} })`,
+      `(${geometrySource()})(document.querySelector(".toast-card"), (el) => el.classList.contains("toast-card"), { width: ${sampleWidth}, height: ${sampleHeight} })`,
     );
 
     assert.deepEqual(appSample.issues, []);
@@ -652,7 +652,7 @@ export async function DecisionBrowser({
         "(" +
           inspectStack.toString() +
           ")(" +
-          inspectGeometry.toString() +
+          geometrySource() +
           ", " +
           JSON.stringify(viewport) +
           ")",

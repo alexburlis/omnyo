@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { resetViewStateStoreForTest } from "@/lib/view-state/use-view-state-slot";
 import { createStore } from "jotai";
 import { useEffect, useMemo, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -180,6 +181,8 @@ function twoPaneLayout(focusedPaneId = "pane-2"): SplitLayout {
 }
 
 beforeEach(() => {
+  sessionStorage.removeItem("omnyo.viewState");
+  resetViewStateStoreForTest();
   dragMocks.begin.mockClear();
   /** Hold the refresh so these assertions can only pass on a local prediction. */
   vi.spyOn(sdk.experimental_inbox, "snapshot").mockReturnValue(

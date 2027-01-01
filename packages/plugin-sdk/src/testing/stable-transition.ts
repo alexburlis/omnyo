@@ -1,3 +1,5 @@
+import { describeBlockedPoint } from "./interaction.js";
+
 /** The same identity must have exactly one label throughout the transition. */
 export interface StableTransitionTarget {
   name: string;
@@ -60,7 +62,10 @@ function checkLayout(element: HTMLElement, baseline?: DOMRect) {
 
   for (const [x, y] of points) {
     if (!element.contains(document.elementFromPoint(x, y)))
-      throw new Error("clipped or covered");
+      throw new Error(
+        "clipped or covered " +
+          JSON.stringify(describeBlockedPoint(element, x, y)),
+      );
   }
 
   // INVARIANT: The text may change width when renamed. Its anchor and line height must stay put.

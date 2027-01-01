@@ -15,7 +15,12 @@ import { whenToasterSettled } from "../src/components/ui/app-toast-runtime";
 import { BrowserTabDeck } from "../src/components/secondary-panel/BrowserTabDeck";
 import { SecondaryPanelLayout } from "../src/components/secondary-panel/SecondaryPanelLayout";
 import { ThreadSecondaryPanel } from "../src/components/secondary-panel/ThreadSecondaryPanel";
-import { assertReachable, nextFrame, settle } from "./overlay-interactions.mjs";
+import {
+  assertReachable,
+  assertHitAtPoint,
+  nextFrame,
+  settle,
+} from "./overlay-interactions.mjs";
 
 const threadId = "decision-fixture";
 
@@ -336,15 +341,12 @@ export async function* decisionBrowser() {
     covered.inert = false;
 
     try {
-      if (
-        !view.contains(
-          document.elementFromPoint(
-            rect.x + rect.width / 2,
-            rect.y + rect.height / 2,
-          ),
-        )
-      )
-        throw new Error("Side tab painted over Needs you");
+      assertHitAtPoint(
+        view,
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2,
+        "Side tab painted over Needs you",
+      );
     } finally {
       covered.inert = true;
     }

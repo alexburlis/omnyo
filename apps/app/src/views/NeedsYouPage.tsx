@@ -1,6 +1,8 @@
 import { useMinimalist } from "@/lib/interface-detail";
 import { useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Navigate, useLocation, useSearchParams } from "react-router-dom";
+import { ReadingList, useListPreference } from "@omnyo/shared-ui/resource-list";
+import { useViewStateSlot } from "@/lib/view-state/use-view-state-slot";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   ContextMenu,
@@ -43,9 +45,16 @@ function notificationFocus(state: unknown): string | null {
   return typeof state.notificationId === "string" ? state.notificationId : null;
 }
 
-function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
+function NeedsYouItemRow({
+  row,
+  expanded,
+  toggle,
+}: {
+  row: NeedsYouRow;
+  expanded: boolean;
+  toggle: () => void;
+}) {
   const minimalist = useMinimalist();
-  const [expanded, setExpanded] = useState(false);
   const { archive, pending } = useNeedsYou();
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const rowBusy = pending.has(row.key) || runningAction !== null;
@@ -105,6 +114,7 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
         <li
           tabIndex={0}
           data-needs-you-item={row.id}
+          data-reading-row={row.key}
           className="flex min-w-0 flex-wrap items-start gap-2 px-3 py-2.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           onKeyDown={handleRowKey}
           onPointerDown={handleRowPointerDown}
@@ -201,7 +211,7 @@ function NeedsYouItemRow({ row }: { row: NeedsYouRow }) {
                 variant="ghost"
                 size="sm"
                 aria-expanded={expanded}
-                onClick={() => setExpanded((value) => !value)}
+                onClick={toggle}
               >
                 Details{" "}
                 <Icon
@@ -273,7 +283,25 @@ export default function NeedsYouPage() {
   usePageBackgroundRefresh("needs-you", loading);
 
   const continueAll = useContinueAllThreads();
-  const [filter, setFilter] = useState<NeedsYouSpaceFilter>("all");
+
+  const [filter, setFilter] = useListPreference<NeedsYouSpaceFilter>(
+    useViewStateSlot(
+      "needs-you-filter",
+      (value): value is NeedsYouSpaceFilter =>
+        NEEDS_YOU_SPACE_FILTERS.some((option) => option.id === value),
+    ),
+    "all",
+  );
+
+  const [expanded, setExpanded] = useListPreference<string[]>(
+    useViewStateSlot(
+      "needs-you-expanded",
+      (value): value is string[] =>
+        Array.isArray(value) && value.every((key) => typeof key === "string"),
+    ),
+    [],
+  );
+
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const minimalist = useMinimalist();
@@ -318,7 +346,12 @@ export default function NeedsYouPage() {
           </div>
         }
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <ReadingList
+        name={recent ? "recent" : "needs-you"}
+        pending={loading}
+        position={notificationFocus(location.state) ? null : undefined}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
         <div className="mx-auto w-full max-w-[836px] space-y-4 px-4 py-3 max-md:px-3">
           {recent ? (
             <NotificationHistory
@@ -414,7 +447,7 @@ export default function NeedsYouPage() {
                 if (items.length === 0) return null;
 
                 return (
-                  <section key={id} aria-label={label}>
+                  <section key={id} data-reading-group={id} aria-label={label}>
                     <div className="flex items-center justify-between gap-2 pb-1">
                       <h2 className="text-xs font-medium text-subtle-foreground">
                         {label}
@@ -458,7 +491,18 @@ export default function NeedsYouPage() {
                     </div>
                     <ul className="divide-y divide-border-hairline overflow-hidden rounded-2xl border border-border-hairline">
                       {items.map((row) => (
-                        <NeedsYouItemRow key={row.key} row={row} />
+                        <NeedsYouItemRow
+                          key={row.key}
+                          row={row}
+                          expanded={expanded.includes(row.key)}
+                          toggle={() =>
+                            setExpanded((keys) =>
+                              keys.includes(row.key)
+                                ? keys.filter((key) => key !== row.key)
+                                : [...keys, row.key],
+                            )
+                          }
+                        />
                       ))}
                     </ul>
                   </section>
@@ -467,7 +511,7 @@ export default function NeedsYouPage() {
             </>
           )}
         </div>
-      </div>
+      </ReadingList>
     </div>
   );
 }

@@ -7,6 +7,12 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import { CollectionHistory } from "@omnyo/shared-ui/resource-list";
+import {
+  useCollectionHistory,
+  resetViewStateStoreForTest,
+} from "@/lib/view-state/use-view-state-slot";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import {
   useResourceInfiniteItems,
@@ -335,4 +341,36 @@ describe("useResourceViewportPageSize", () => {
 
     expect(rowMeasurements).toBe(rowCount);
   });
+});
+
+it("restores pagination on Back, keeping new visits and explicit targets independent", () => {
+  resetViewStateStoreForTest();
+
+  function Page() {
+    const history = useCollectionHistory();
+    const navigate = useNavigate();
+
+    return (
+      <CollectionHistory.Provider value={history}>
+        <button onClick={() => navigate("/resources")}>new visit</button>
+        <button onClick={() => navigate(-1)}>back</button>
+        <button onClick={() => navigate("/resources#target")}>target</button>
+        <Probe pageSize={10} />
+      </CollectionHistory.Provider>
+    );
+  }
+
+  render(
+    <MemoryRouter initialEntries={["/resources"]}>
+      <Page />
+    </MemoryRouter>,
+  );
+  const click = (label: string) => fireEvent.click(screen.getByText(label));
+  click("go to 2");
+  click("new visit");
+  expect(screen.getByTestId("page").textContent).toBe("0");
+  click("back");
+  expect(screen.getByTestId("page").textContent).toBe("2");
+  click("target");
+  expect(screen.getByTestId("page").textContent).toBe("0");
 });

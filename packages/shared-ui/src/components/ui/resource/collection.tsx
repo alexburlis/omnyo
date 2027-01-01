@@ -1,3 +1,4 @@
+import { useReadingViewport } from "./reading-position";
 import type { ReactNode, Ref } from "react";
 import { Button, type ButtonProps } from "../button";
 import { FOCUS_RING_CLASS } from "../focus-ring";
@@ -163,6 +164,12 @@ export function ResourceCollectionViewport({
   contentClassName?: string;
   bandClassName?: string;
 }) {
+  const readingRef = useReadingViewport(
+    scrollId ?? "collection",
+    undefined,
+    viewportRef,
+  );
+
   return (
     <div
       className="flex h-full min-h-0 flex-col gap-5"
@@ -179,11 +186,12 @@ export function ResourceCollectionViewport({
         scrollHideDelay={600}
         className="min-h-0 flex-1"
         scrollbarClassName="w-2"
-        viewportRef={viewportRef}
+        viewportRef={readingRef}
         viewportProps={{
           id: scrollId,
           className: cn("overscroll-contain md:pr-3", contentClassName),
           "data-resource-collection-scroll": true,
+          "data-reading-list": scrollId ?? "collection",
         }}
       >
         {children}
@@ -235,7 +243,10 @@ export function ResourceSourceShelf({
   children: ReactNode;
 }) {
   return (
-    <section className="@container/resource-shelf w-full max-w-full space-y-[var(--resource-source-shelf-section-gap)] text-popover-foreground">
+    <section
+      data-reading-group={typeof label === "string" ? label : undefined}
+      className="@container/resource-shelf w-full max-w-full space-y-[var(--resource-source-shelf-section-gap)] text-popover-foreground"
+    >
       <div className="flex min-w-0 items-end gap-[var(--resource-source-shelf-label-gap)] px-[var(--resource-source-shelf-header-inset,var(--resource-source-shelf-inset))] text-xs text-muted-foreground">
         <div
           className={cn(
@@ -306,6 +317,7 @@ export function ResourceShelfSeeAllAction({
 }
 
 type ResourceBrowseCardProps = {
+  readingId?: string;
   className?: string;
   leading?: ReactNode;
   leadingClassName?: string;
@@ -325,6 +337,7 @@ type ResourceBrowseCardProps = {
 );
 
 export function ResourceBrowseCard({
+  readingId,
   className,
   leading,
   leadingClassName,
@@ -346,6 +359,7 @@ export function ResourceBrowseCard({
 
   const card = (
     <div
+      data-reading-row={readingId}
       className={cn(
         "group relative grid min-h-28 w-full grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_1fr_auto] gap-2 rounded-2xl border border-border bg-card p-3 text-left",
         onOpen &&
@@ -453,6 +467,7 @@ export function ResourceTemplateBrowseCard({
 }) {
   return (
     <ResourceBrowseCard
+      readingId={title}
       title={title}
       description={description}
       descriptionLines={3}

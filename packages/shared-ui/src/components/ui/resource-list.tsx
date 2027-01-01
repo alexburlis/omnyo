@@ -1,3 +1,5 @@
+export * from "./resource/reading-position";
+
 export {
   ResourceCardStat,
   ResourceIconFrame,

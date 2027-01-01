@@ -1,4 +1,5 @@
 import { assertStableTransition } from "@omnyo/plugin-sdk/testing/app";
+import { checkReadingList } from "./reading-list.jsx";
 import { checkMessageDelivery } from "./message-delivery.jsx";
 import { checkProjectRefresh } from "../../../plugins/tasks/tests/project-refresh";
 import { checkBoardMove } from "../../../plugins/tasks/tests/board-stability";
@@ -92,6 +93,7 @@ async function proveBoardDetector(reason) {
 
 export async function checkStability() {
   await document.fonts.ready;
+  await checkReadingList();
   await checkTimelineRecovery();
   await checkMessageDelivery();
   await checkProjectRefresh(true);
