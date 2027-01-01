@@ -16,6 +16,7 @@ const neededWorkers = new Set([
   "provider bridge worker",
   "plugin host worker",
   "file search worker",
+  "preview analysis worker",
   "process launcher worker",
   "parcel watcher child",
 ]);

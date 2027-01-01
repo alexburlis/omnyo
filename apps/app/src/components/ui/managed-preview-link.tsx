@@ -44,6 +44,7 @@ import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { apiClient } from "@/lib/api-server";
 import { wsManager } from "@/lib/ws";
 import type { MarkdownPreviewLinkHandler } from "./markdown-link.js";
+import { useWarmManagedPreview } from "../secondary-panel/warm-managed-preview";
 import { PreviewAnnouncementContext } from "./preview-announcements.js";
 
 interface ManagedPreviewLinkProps extends Omit<
@@ -440,6 +441,14 @@ export function ManagedPreviewLink({
     sourceHostId: ownerId,
     viewerHostId: localDaemonHostId,
   });
+
+  useWarmManagedPreview(
+    binding,
+    freshStatus,
+    threadId,
+    routedHref,
+    visible && !!onOpenLink,
+  );
 
   const descriptions = {
     online: `Running on ${host}`,

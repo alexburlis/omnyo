@@ -1,3 +1,7 @@
+import {
+  PREVIEW_PLAN_HEADER,
+  isPreviewScript,
+} from "@omnyo/host-daemon-contract/preview-javascript";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { WebSocket, type RawData } from "ws";
@@ -16,6 +20,11 @@ interface PreviewTarget {
 }
 
 interface PreviewHostTransportOptions {
+  preparedJavaScript?(
+    previewId: string,
+    runId: string,
+    bytes: Buffer,
+  ): string | undefined;
   logger?: Pick<import("../logger.js").HostDaemonLogger, "info">;
   getTarget(previewId: string, runId: string): Promise<PreviewTarget>;
   validateRun(previewId: string, runId: string): Promise<void>;
@@ -185,10 +194,28 @@ export class PreviewHostTransport {
               responseHeaders.push([name, entry]);
           }
 
+          const bytes = Buffer.concat(chunks);
+
+          // SAFETY: Append private metadata after the upstream allowlist. Never relay an application's own analysis.
+          if (
+            input.method === "GET" &&
+            response.statusCode === 200 &&
+            isPreviewScript(input.path) &&
+            responseHeaders.length < 128
+          ) {
+            const plan = this.options.preparedJavaScript?.(
+              input.previewId,
+              input.runId,
+              bytes,
+            );
+
+            if (plan) responseHeaders.push([PREVIEW_PLAN_HEADER, plan]);
+          }
+
           resolve({
             status: response.statusCode ?? 502,
             headers: responseHeaders,
-            bodyBase64: Buffer.concat(chunks).toString("base64"),
+            bodyBase64: bytes.toString("base64"),
           });
         });
       });

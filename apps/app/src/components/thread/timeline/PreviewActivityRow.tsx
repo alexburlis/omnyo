@@ -16,6 +16,7 @@ import {
   useManagedPreviewStatus,
   useManagedPreviewVisibility,
 } from "@/components/ui/managed-preview-link";
+import { useWarmManagedPreview } from "@/components/secondary-panel/warm-managed-preview";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { useRewriteLocalhostLinksPreference } from "@/lib/localhost-link-rewrite-preference";
 import {
@@ -105,7 +106,8 @@ export function PreviewActivityRow({
 
   useManagedPreviewRefresh(row.threadId, removed ? undefined : previewId);
 
-  const state = freshManagedPreviewStatus(observed)?.state ?? "unknown";
+  const status = freshManagedPreviewStatus(observed);
+  const state = status?.state ?? "unknown";
   const host = binding?.hostName ?? hostName;
 
   const meta = removed
@@ -124,6 +126,14 @@ export function PreviewActivityRow({
           sourceHostId: binding.hostId,
           viewerHostId: localDaemonHostId,
         });
+
+  useWarmManagedPreview(
+    binding,
+    status,
+    row.threadId,
+    routedHref,
+    visible && !!onOpenLink,
+  );
 
   const openable =
     routedHref !== undefined && !removed && !UNOPENABLE_STATES.has(state);

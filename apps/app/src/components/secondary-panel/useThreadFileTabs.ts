@@ -29,6 +29,7 @@ import {
 } from "@/lib/fixed-panel-tabs-state";
 import { usePluginSlots } from "@/lib/plugin-slots";
 import { allowBrowserViewRecreation } from "./browserViewVisibilityCoordinator";
+import { takeWarmManagedPreview } from "./warm-managed-preview";
 import { useBrowserTabLifecycle } from "./useBrowserTabLifecycle";
 import { useFileOpenerPreferenceValue } from "@/lib/file-opener-preference";
 import {
@@ -555,7 +556,14 @@ export function useThreadFileTabs({
                 state.secondary.tabs,
                 request.url,
                 state.secondary.activeTabId,
-              ) ?? tab)
+              ) ??
+              takeWarmManagedPreview(
+                syncThreadId ?? null,
+                resolvedEnvironmentId,
+                request.url,
+                state.secondary.tabs,
+              ) ??
+              tab)
             : tab;
 
         resolvedTab = nextTab;
@@ -584,6 +592,7 @@ export function useThreadFileTabs({
       projectId,
       resolvedEnvironmentId,
       resolvedFileOwnerThreadId,
+      syncThreadId,
       recentlyClosedPanelContextKey,
       updateFixedPanelTabsState,
     ],

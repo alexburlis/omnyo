@@ -7,6 +7,11 @@ import {
 } from "../../../src/services/previews/preview-shell.js";
 import { parse } from "acorn";
 import {
+  prepareJavaScript,
+  readJavaScriptPlan,
+  previewDigest,
+} from "@omnyo/host-daemon-contract/preview-javascript";
+import {
   previewBootstrap,
   previewContentUrl,
   rewritePreviewJavaScript,
@@ -19,6 +24,70 @@ const context = {
   localUrl: new URL("http://localhost:4399/compare/superwhisper"),
   sourceUrl: new URL("http://localhost:4399/assets/main.js"),
 };
+
+describe("build-time preview analysis", () => {
+  it("binds the plan to the served bytes and resolves modules per grant and source URL", () => {
+    const source =
+      'const title = "🌊"; import "./index.js"; export * from "/api.js"; const here=import.meta.url; const f=(location)=>location; const redirect=window.location; import("./lazy.js");';
+
+    const prepared = prepareJavaScript(source);
+
+    if (!prepared) throw new Error("No plan");
+    const plan = readJavaScriptPlan(Buffer.from(source), prepared.encoded);
+    expect(plan).toBeDefined();
+    expect(
+      readJavaScriptPlan(Buffer.from(source + " "), prepared.encoded),
+    ).toBeUndefined();
+    expect(readJavaScriptPlan(Buffer.from(source), "not-json")).toBeUndefined();
+
+    for (const id of ["one", "two"]) {
+      const current = {
+        ...context,
+        contentBase: "/preview-content/prv_test/" + id,
+        sourceUrl: new URL("http://localhost:4399/" + id + "/app.js?v=1"),
+      };
+
+      const output = rewritePreviewJavaScript(source, current, plan);
+      expect(output).toBe(rewritePreviewJavaScript(source, current));
+      expect(output).toContain(current.contentBase + "/" + id + "/index.js");
+      expect(output).toContain(current.sourceUrl.href);
+      expect(output).toContain("(location)=>location");
+      expect(output).toContain("globalThis.__OMNYO_PREVIEW__.location");
+      expect(output).not.toContain(id === "one" ? "/two/" : "/one/");
+      parse(output, { ecmaVersion: "latest", sourceType: "module" });
+    }
+  });
+  it("preserves normalized receiver names with Unicode escapes", () => {
+    const source = "w\\u0069n.location; \\u{61}bc.location";
+    const prepared = prepareJavaScript(source);
+
+    if (!prepared) throw new Error("Missing prepared script");
+    const plan = readJavaScriptPlan(Buffer.from(source), prepared.encoded);
+    const output = rewritePreviewJavaScript(source, context, plan);
+    expect(output).toContain("locationTarget(win)");
+    expect(output).toContain("locationTarget(abc)");
+  });
+
+  it("rejects malformed, oversized and out-of-bounds operations", () => {
+    const input = Buffer.from("location");
+    const digest = previewDigest(input);
+
+    for (const operations of [
+      [[0, 9, "location"]],
+      [[0, 8, "execute", "unsafe"]],
+      [[8, 1, "target"]],
+      [[0, 0, "module", "/x"]],
+    ]) {
+      const bad = Buffer.from(JSON.stringify({ digest, operations })).toString(
+        "base64url",
+      );
+
+      expect(readJavaScriptPlan(input, bad)).toBeUndefined();
+    }
+
+    expect(readJavaScriptPlan(input, "x".repeat(32769))).toBeUndefined();
+  });
+});
 
 describe("isolated preview runtime URLs", () => {
   it("gives application code the original path, query and browser-only fragment on first load", () => {
@@ -287,6 +356,134 @@ describe("isolated preview runtime URLs", () => {
         context,
       ),
     ).toContain(`url('${context.contentBase}/logo.svg')`);
+  });
+});
+
+describe("preview shell activation", () => {
+  it("keeps an in-flight or rendered preview and renews on restart and expiry", async () => {
+    const html = await createPreviewShell("test").text();
+
+    const script = [
+      ...html.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/gu),
+    ].at(-1)?.[1];
+
+    if (!script) throw new Error("Missing preview shell script");
+    const layer = { hidden: false, classList: { toggle() {} } };
+    let focuses = 0;
+
+    const frame = {
+      src: "",
+      contentWindow: {},
+      onload: () => {},
+      focus() {
+        focuses++;
+      },
+    };
+
+    let receive = (_event: unknown) => {};
+
+    const ready = (source = frame.contentWindow, origin = "null") =>
+      receive({ source, origin, data: { type: "omnyo-preview:ready" } });
+
+    const element = {
+      addEventListener() {},
+      removeAttribute() {},
+      replaceChildren() {},
+      append() {},
+    };
+
+    let activate = () => {};
+
+    let runId = "one";
+    let now = 0;
+    let grants = 0;
+    let release = () => {};
+
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+    runInNewContext(
+      script,
+      {
+        Date: { now: () => now },
+        URL,
+        location: new URL("http://localhost/preview/test/"),
+        clearTimeout() {},
+        setTimeout() {},
+        window: {
+          addEventListener(name: string, handler: (event: unknown) => void) {
+            if (name === "message") receive = handler;
+          },
+        },
+        document: {
+          getElementById: (id: string) =>
+            id === "preview" ? frame : id === "state" ? layer : element,
+          addEventListener: (name: string, handler: () => void) => {
+            if (name === "visibilitychange") activate = handler;
+          },
+          visibilityState: "visible",
+        },
+        async fetch(path: string) {
+          if (path.endsWith("/access")) {
+            grants++;
+            await held;
+
+            return Response.json({
+              contentBase: "/" + grants,
+              runId,
+              expiresAt: now + 1000,
+              hostPort: "localhost:4399",
+            });
+          }
+
+          if (path.endsWith("/status"))
+            return Response.json({ state: "online", runId });
+
+          return Response.json({
+            url: "http://localhost:4399",
+            hostName: "Host",
+          });
+        },
+      },
+      { timeout: 1000 },
+    );
+    activate();
+    await settle();
+    expect(grants).toBe(1);
+    ready();
+    expect(layer.hidden).toBe(false);
+    release();
+    await settle();
+    activate();
+    await settle();
+    expect(frame.src).toBe("/1/");
+    ready({});
+    ready(frame.contentWindow, "http://localhost");
+    expect(layer.hidden).toBe(false);
+    ready();
+    expect(layer.hidden).toBe(true);
+    frame.onload();
+    expect(focuses).toBe(1);
+    activate();
+    await settle();
+    expect(layer.hidden).toBe(true);
+    expect(grants).toBe(1);
+    runId = "two";
+    activate();
+    await settle();
+    expect(frame.src).toBe("/2/");
+    expect(layer.hidden).toBe(false);
+    frame.onload();
+    now = 1001;
+    activate();
+    ready();
+    expect(layer.hidden).toBe(false);
+    await settle();
+    expect(frame.src).toBe("/3/");
+    frame.onload();
+    expect(layer.hidden).toBe(true);
   });
 });
 

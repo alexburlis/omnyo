@@ -1905,6 +1905,12 @@ importers:
       '@omnyo/provider-bridge-protocol':
         specifier: workspace:*
         version: link:../provider-bridge-protocol
+      acorn:
+        specifier: 8.19.2
+        version: 8.19.2
+      acorn-walk:
+        specifier: 8.3.5
+        version: 8.3.5
       hono:
         specifier: ^4.13.28
         version: 4.13.28
