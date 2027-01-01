@@ -2,6 +2,8 @@ body.omnyo-app-shell > #playground {
   height: 100%;
 }
 [data-workspace-footer] {
+  background: var(--background);
+  box-shadow: 0 -7px 12px var(--background);
   width: 100%;
   min-width: 0;
   margin-inline: auto;

@@ -532,6 +532,9 @@ export async function checkNewChat(run, expect) {
     await expect(timeline).toContainText("Line 0 of my draft");
     await timeline.getByText("Show more", { exact: true }).click();
     await expect(timeline).toContainText("Line 27 of my draft");
+    const dock = page.locator("[data-workspace-footer]:visible");
+    await expect(dock).toHaveCSS("background-color", "rgb(14, 14, 16)");
+    await reachable(button(page, "Ask again"));
     await expect(button(page, "Queue message in mockup")).toBeInViewport();
   });
 }

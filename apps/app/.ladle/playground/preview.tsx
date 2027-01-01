@@ -100,6 +100,22 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
 
   const settings = decodeSettings(encoded);
 
+  const sample = composerSample(
+    composer || new URLSearchParams(location.search).get("composer"),
+  );
+
+  const showStudies = standalone && sample !== "inbox" && Boolean(snapshot);
+  useLayoutEffect(() => {
+    if (!showStudies) return;
+    const root = document.documentElement;
+    const dark = root.classList.contains("dark");
+    root.classList.add("dark");
+
+    return () => {
+      root.classList.toggle("dark", dark);
+    };
+  }, [showStudies]);
+
   useLayoutEffect(() => {
     const root = document.documentElement;
     const overrides = decodeSettings(encoded);
@@ -147,10 +163,6 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
   }, [encoded]);
 
   if (!snapshot && standalone && window !== window.parent) return null;
-
-  const sample = composerSample(
-    composer || new URLSearchParams(location.search).get("composer"),
-  );
 
   const scenario = workspaceExample(
     example ?? new URLSearchParams(location.search).get("case"),
