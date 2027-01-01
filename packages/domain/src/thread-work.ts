@@ -63,6 +63,7 @@ export const threadWorkNoticeActionSchema = z.object({
 });
 
 export const threadWorkNoticeSchema = z.object({
+  retryAt: z.number().optional(),
   id: text,
   severity: z.enum(["warning", "info"]),
   code: text,

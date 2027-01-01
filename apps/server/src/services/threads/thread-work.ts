@@ -779,7 +779,59 @@ export function buildThreadWorkSummaries(
     if (lifecycle.provisioning !== null)
       evidence.activity.push(lifecycle.provisioning);
 
-    for (const entry of queue.get(source.id) ?? []) {
+    const entries = queue.get(source.id) ?? [];
+
+    const returned = evidence.closed ? null : workFacts.returns.get(source.id);
+
+    const retry =
+      returned && entries.find((entry) => entry.id === returned.messageId);
+
+    const waiting =
+      retry?.waitingOn && retry.failureReason === null
+        ? queuedMessageWaitingOnSchema.parse(JSON.parse(retry.waitingOn))
+        : null;
+
+    const notice =
+      returned?.cleanup ??
+      (waiting?.kind === "plugin"
+        ? {
+            kind: "waiting" as const,
+            title: waiting.reason,
+            detail: "Your message is saved in the original machine’s queue.",
+            retryAt: undefined,
+          }
+        : null);
+
+    if (returned && notice) {
+      const { kind, title, detail, retryAt } = notice;
+      const id = returned.messageId;
+
+      const actor = {
+        kind: "external" as const,
+        id,
+        label: returned.cleanup ? "Workspace cleanup" : "Message queue",
+      };
+
+      const code = "workspace-cleanup";
+
+      (evidence.notices ??= []).push({
+        id,
+        code,
+        title,
+        text: detail,
+        sourceId: source.id,
+        severity: kind === "blocked" ? "warning" : "info",
+        ...(retryAt !== undefined && { retryAt }),
+      });
+
+      if (kind === "blocked")
+        (evidence.blockers ??= []).push({ id, code, reason: title, actor });
+      else evidence.waits.push({ id, reason: title, actor });
+    }
+
+    for (const entry of entries) {
+      if (notice) continue;
+
       if (entry.failureReason !== null) continue;
 
       if (entry.payloadKind === "retry") continue;

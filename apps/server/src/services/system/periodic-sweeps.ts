@@ -862,7 +862,7 @@ const PERIODIC_SWEEP_JOBS: PeriodicSweepJob[] = [
     category: "durable-intent-retry",
     isolation: "remote",
     name: "environment-provider-lifecycle",
-    run: sweepProviderLifecycles,
+    run: (deps) => sweepProviderLifecycles(deps, { background: true }),
   },
   {
     cadenceMs: 0,
@@ -1108,7 +1108,7 @@ export async function runStartupRecoverySweep(
     runThreadTeardownSweeps(deps, Date.now()),
   );
   await runStartupRecoveryStep(deps, "environment-provider-lifecycle", () =>
-    sweepProviderLifecycles(deps),
+    sweepProviderLifecycles(deps, { background: true }),
   );
   void runStartupRecoveryStep(deps, "machine-provider-lifecycle", () =>
     sweepMachineLifecycles(deps),

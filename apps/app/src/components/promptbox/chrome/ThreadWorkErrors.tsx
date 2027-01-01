@@ -4,7 +4,11 @@ import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Notice } from "@omnyo/shared-ui/notice";
 import { sdk } from "@/lib/sdk";
-import { useRegisterComposerError } from "./composer-chrome-registry";
+import { ComposerStripButton, ComposerStripRow } from "./ComposerStripRow";
+import {
+  useRegisterComposerStripItem,
+  useRegisterComposerError,
+} from "./composer-chrome-registry";
 
 type WorkFailure = ThreadWorkSummary["failures"][number];
 
@@ -286,7 +290,60 @@ export function ThreadWorkErrorRegistrar({
   work: ThreadWorkSummary | null | undefined;
   suppressSelfFailure?: boolean;
 }) {
-  const entries = buildWorkErrorEntries(threadId, work, suppressSelfFailure);
+  const cleanup = work?.notices?.find(
+    (n) => n.code === "workspace-cleanup" && n.sourceId === threadId,
+  );
+
+  const retryTime =
+    cleanup?.retryAt === undefined
+      ? null
+      : new Date(cleanup.retryAt).toLocaleTimeString(undefined, {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+
+  const title = retryTime
+    ? `${cleanup?.title}. Next attempt at ${retryTime}`
+    : cleanup?.title;
+
+  useRegisterComposerStripItem(
+    cleanup
+      ? {
+          id: "workspace-cleanup",
+          category: "notice",
+          priority: 23,
+          drawerGroup: "notices",
+          tone: cleanup.severity === "warning" ? "warning" : "neutral",
+          version: JSON.stringify(cleanup),
+          renderStrip: ({ drawerOpen, toggleDrawer }) => (
+            <ComposerStripRow>
+              <ComposerStripButton
+                drawerOpen={drawerOpen}
+                onClick={() => toggleDrawer("notices")}
+              >
+                <span role="status" className="min-w-0 truncate">
+                  {title}
+                </span>
+                <span className="shrink-0 text-muted-foreground">
+                  View details
+                </span>
+              </ComposerStripButton>
+            </ComposerStripRow>
+          ),
+          renderDrawerSection: () => (
+            <p className="text-xs leading-5 text-foreground">
+              {title}. {cleanup.text}
+            </p>
+          ),
+        }
+      : null,
+  );
+
+  const entries =
+    cleanup && work?.primary.reason.code === "workspace-cleanup"
+      ? []
+      : buildWorkErrorEntries(threadId, work, suppressSelfFailure);
+
   const first = entries[0] ?? null;
 
   useRegisterComposerError(
