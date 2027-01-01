@@ -8,6 +8,7 @@ import {
   useRpc,
 } from "@omnyo/plugin-sdk/app";
 import type { PluginThreadHeaderActionProps } from "@omnyo/plugin-sdk/app";
+import { usePlacement } from "./placement";
 import { toast } from "sonner";
 import type { rpcContract, Action, Run } from "./contract";
 import {
@@ -186,8 +187,14 @@ function ProjectActionsBar({ projectId, compact }: { projectId: string; compact:
     [dispatchExecution, projectId],
   );
 
+  const placement = usePlacement(projectId);
+
   return (
     <ProjectActionsBarView
+      menuOnly={placement.menuOnly}
+      onMoveToMenu={(id) => {
+        if (!placement.setMenuOnly(id, true)) toast.error("Could not save button placement.");
+      }}
       compact={compact}
       snapshot={snapshot}
       loadError={loadError}
@@ -223,6 +230,7 @@ export function ProjectActions({ projectId, isCompactViewport }: PluginThreadHea
 function useThreadActionData(): ThreadActionData {
   const rpc = useRpc<typeof rpcContract>();
   const { projectId } = experimental_useAppContext();
+  const placement = usePlacement(projectId);
   const load = useCallback((id: string) => rpc.call("list", { projectId: id }), [rpc]);
   const { snapshot, refresh } = useProjectActions(projectId, load);
 
@@ -249,6 +257,7 @@ function useThreadActionData(): ThreadActionData {
   return useMemo(
     () => ({
       projectId,
+      placement,
       snapshot,
       confirmingStop,
       armStop,
@@ -273,7 +282,7 @@ function useThreadActionData(): ThreadActionData {
         }
       },
     }),
-    [projectId, snapshot, confirmingStop, armStop, dismissStop, rpc, refresh],
+    [projectId, placement, snapshot, confirmingStop, armStop, dismissStop, rpc, refresh],
   );
 }
 

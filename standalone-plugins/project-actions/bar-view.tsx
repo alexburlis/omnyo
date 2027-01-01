@@ -183,6 +183,9 @@ function HeaderPopover({ trigger, title, className, children, control }: HeaderP
       </PopoverTrigger>
       <PopoverContent
         ref={panel}
+        onOpenAutoFocus={(event) => {
+          if (hasActivePeer(panel.current)) event.preventDefault();
+        }}
         onCloseAutoFocus={(event) => {
           if (hasActivePeer(panel.current)) event.preventDefault();
         }}
@@ -256,6 +259,8 @@ function FailureButton({
 }
 
 export interface ProjectActionsBarViewProps {
+  menuOnly: ReadonlySet<string>;
+  onMoveToMenu(id: string): void;
   compact: boolean;
   snapshot: Snapshot;
   loadError: string | null;
@@ -277,6 +282,8 @@ export interface ProjectActionsBarViewProps {
 }
 
 export function ProjectActionsBarView({
+  menuOnly,
+  onMoveToMenu,
   compact,
   snapshot,
   loadError,
@@ -535,6 +542,12 @@ export function ProjectActionsBarView({
             icon: "RotateCcw",
             onSelect: onRefresh,
           },
+          { kind: "separator" },
+          {
+            label: "Move to ••• menu",
+            icon: "PinOff",
+            onSelect: () => onMoveToMenu(action.id),
+          },
         ]}
         shouldOpen={(event) => isContainerContextMenuTarget(event.target, ".pa-stop")}
       >
@@ -555,14 +568,17 @@ export function ProjectActionsBarView({
     if (!loadError) return null;
 
     return (
-      <div className="pa-bar" aria-label="Project actions">
+      <div className="pa-bar" data-pinned="true" aria-label="Project actions">
         {loadFailure("Project actions failed to load", "Actions", loadError)}
       </div>
     );
   }
 
-  const visible = compact ? [] : snapshot.actions.slice(0, 2);
-  const overflow = compact ? snapshot.actions : snapshot.actions.slice(2);
+  const header = snapshot.actions.filter((action) => !menuOnly.has(action.id));
+
+  if (!header.length && !loadError) return null;
+  const visible = compact ? [] : header.slice(0, 2);
+  const overflow = compact ? header : header.slice(2);
 
   const overflowBusy = overflow.some(
     (action) =>
@@ -587,7 +603,7 @@ export function ProjectActionsBarView({
     .find(Boolean);
 
   return (
-    <div className="pa-bar" aria-label="Project actions">
+    <div className="pa-bar" data-pinned="true" aria-label="Project actions">
       {visible.map((action) => renderAction(action, false))}
       {overflow.length > 0 ? (
         <HeaderPopover

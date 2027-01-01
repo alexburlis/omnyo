@@ -3,6 +3,7 @@ import type { Action, Run } from "./contract";
 import type { Snapshot } from "./state";
 
 export type ThreadActionData = {
+  placement: { menuOnly: ReadonlySet<string>; setMenuOnly(id: string, hidden: boolean): boolean };
   projectId: string | null;
   snapshot: Snapshot;
   confirmingStop: string | null;
@@ -10,6 +11,8 @@ export type ThreadActionData = {
   execute(projectId: string, id: string): Promise<Run>;
   stop(projectId: string, id: string): Promise<void>;
 };
+
+const SHOW_PREFIX = "show:";
 
 const STOP_PREFIX = "stop:";
 
@@ -74,6 +77,12 @@ export function projectActionsThreadAction(input: {
     ];
   });
 
+  for (const action of snapshot.actions) {
+    if (data.placement.menuOnly.has(action.id)) {
+      items.push({ id: SHOW_PREFIX + action.id, label: "Show " + action.label + " in header" });
+    }
+  }
+
   return {
     label: "Project actions",
     detail: summaryFor(snapshot),
@@ -81,6 +90,16 @@ export function projectActionsThreadAction(input: {
     choices: { items },
     async run({ value }) {
       if (value === undefined) return;
+
+      if (value.startsWith(SHOW_PREFIX)) {
+        const id = value.slice(SHOW_PREFIX.length);
+
+        if (data.placement.menuOnly.has(id) && !data.placement.setMenuOnly(id, false)) {
+          notifyError("Could not save button placement.");
+        }
+
+        return;
+      }
 
       if (value.startsWith(CONFIRM_STOP_PREFIX)) {
         const id = value.slice(CONFIRM_STOP_PREFIX.length);

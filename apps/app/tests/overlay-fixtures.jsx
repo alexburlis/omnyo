@@ -300,6 +300,8 @@ function ProjectHeader({ failed, onRetry, peer, children }) {
     >
       <TooltipProvider delayDuration={0}>
         <ProjectActionsBarView
+          menuOnly={new Set()}
+          onMoveToMenu={() => {}}
           compact={false}
           now={10000}
           snapshot={{ revision: 1, states: [], actions: [action], runs: [run] }}
