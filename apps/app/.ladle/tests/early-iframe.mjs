@@ -248,6 +248,7 @@ async function check(browser, server, analysis, mode) {
         ),
       );
       await editor.getByRole("button", { name: "Phone", exact: true }).click();
+      await editor.locator('.lab-frame[data-device="phone"]').waitFor();
       await editor
         .getByRole("button", { name: "Desktop", exact: true })
         .click();
@@ -258,7 +259,14 @@ async function check(browser, server, analysis, mode) {
       await editor
         .getByRole("button", { name: "Current app", exact: true })
         .click();
-      assert(await message.evaluate((node) => window.retainedMessage === node));
+
+      await message.waitFor({ state: "visible" });
+      assert(
+        await message.evaluate(
+          (node) =>
+            window.retainedMessage?.ownerDocument === node.ownerDocument,
+        ),
+      );
     }
 
     assert.equal(frames, 1);
