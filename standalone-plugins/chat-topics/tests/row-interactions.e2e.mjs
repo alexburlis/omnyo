@@ -65,6 +65,14 @@ const needsYouOnly = process.argv.includes("--needs-you-only");
 
 const runningTitleOnly = process.argv.includes("--running-title-only");
 
+if (runningTitleOnly) {
+  const reactDom = dirname(createRequire(import.meta.url).resolve("react-dom/package.json"));
+  moduleSources["react-dom/client"] = await readFile(
+    resolve(reactDom, "cjs/react-dom-profiling.profiling.js"),
+    "utf8",
+  );
+}
+
 const inboxLoadingOnly = process.argv.includes("--inbox-loading-only");
 
 const runningOnly = process.argv.includes("--running-only");
@@ -1265,8 +1273,8 @@ try {
     fixture.render = () =>
       root.render(
         react.createElement(
-          react.Fragment,
-          null,
+          react.Profiler,
+          { id: "sidebar", onRender: () => fixture.observeJob?.("commit") },
           taskFooterTarget === null
             ? null
             : runtime.reactDom.createPortal(
@@ -4829,6 +4837,50 @@ try {
             title: "Active chat",
             view: "running",
             card: null,
+            running: { queued: true, label: "Waiting for capacity", progress: null },
+          }),
+        ],
+      }),
+    );
+    await expandRunning();
+    const job = page.locator('[data-feed-row="active"]');
+    await job.getByText("Queued · Waiting for capacity").waitFor();
+    assert.equal(await job.locator(".ctf-orbit").count(), 0);
+
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      fixture.samples = [];
+      fixture.observeJob = (source) => {
+        const rows = document.querySelectorAll('[data-feed-row="active"]');
+        const step = rows[0]?.querySelector("[data-run-step]")?.textContent;
+        fixture.samples.push({ source, count: rows.length, step });
+      };
+
+      const frame = () => {
+        if (!fixture.observeJob) return;
+        fixture.observeJob("frame");
+        requestAnimationFrame(frame);
+      };
+
+      frame();
+      fixture.render();
+    });
+    await patchThread("active", {
+      status: "idle",
+      runtimeStatus: "idle",
+      experimental_work: work("working"),
+    });
+    await page.waitForFunction(() =>
+      globalThis.__rowInteractions.inboxRequests.some((request) => !request.settled),
+    );
+    assert.equal(await job.getByText("Queued · Waiting for capacity").count(), 1);
+    await supplyInbox(
+      fixtureInbox({
+        running: [
+          inboxEntry("active", {
+            title: "Active chat",
+            view: "running",
+            card: null,
             running: { label: "Running git status", progress: null },
             optionalQuestion: { id: "colour", label: "Pick a colour", threadId: "active" },
             pendingResults: 1,
@@ -4856,7 +4908,33 @@ try {
 
     if ((await waitingToggle.count()) > 0) await waitingToggle.click();
     const running = page.locator('[data-feed-section="run"] [data-feed-row="active"]');
-    await running.waitFor();
+    await running.getByText("Running git status").waitFor();
+
+    const samples = await page.evaluate(async () => {
+      const fixture = globalThis.__rowInteractions;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      delete fixture.observeJob;
+
+      return fixture.samples;
+    });
+
+    for (const source of ["commit", "frame"]) {
+      const states = samples.filter((sample) => sample.source === source);
+      assert.ok(
+        states.every((sample) => sample.count === 1),
+        source,
+      );
+      assert.deepEqual(
+        states
+          .map(({ step }) => step)
+          .filter((text, index) => index === 0 || text !== states[index - 1].step),
+        ["Queued · Waiting for capacity", "Running git status"],
+        source,
+      );
+    }
+
+    assert.equal(await running.locator(".ctf-orbit").count(), 1);
+    checks.push("A held refresh keeps the queued row until the owned job runs");
     assert.equal(await running.locator(".ctf-title").textContent(), "Active chat");
     assert.deepEqual(
       await running.locator(":scope > .ctf-row-surface > .ctf-row-detail").allTextContents(),

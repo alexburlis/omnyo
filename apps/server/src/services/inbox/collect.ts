@@ -25,6 +25,7 @@ import {
   type InboxWaitFacts,
   type ThreadListEntry,
   type ThreadWorkInput,
+  type ThreadWorkActor,
 } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
 import { readWorkContinuations } from "../threads/thread-completion.js";
@@ -161,6 +162,7 @@ function waitFacts(
   wait: WaitRow,
   conditions: ReturnType<typeof listConditions>,
   titleOf: (threadId: string) => string | null,
+  actor: ThreadWorkActor | undefined,
 ): InboxWaitFacts {
   const own = conditions;
   const chat = own.find((condition) => condition.kind === "chat");
@@ -168,7 +170,10 @@ function waitFacts(
   return {
     id: wait.id,
     threadId: wait.threadId,
-    kind: wait.kind,
+    kind:
+      wait.explicitPhase !== null && actor?.kind !== "thread"
+        ? "event"
+        : wait.kind,
     status: wait.status === "closed" ? "dispatched" : wait.status,
     forText: wait.forText,
     ...(wait.explicitPhase !== null &&
@@ -197,9 +202,11 @@ function waitFacts(
     proposalReceiptId: wait.proposalReceiptId,
     questionId: wait.questionId,
     behindTitle:
-      chat?.target === undefined || chat.target === null
-        ? null
-        : titleOf(chat.target),
+      actor?.kind === "thread" && wait.explicitPhase !== null
+        ? actor.label
+        : chat?.target == null
+          ? null
+          : titleOf(chat.target),
   };
 }
 
@@ -544,6 +551,11 @@ export function collectInboxEntries(
         runtime === "active" ||
         runtime === "stopping";
 
+      const active = work?.activity.find((item) => item.phase === "running");
+
+      const queuedOnly =
+        !liveTurn && !childTurn && !active && (work?.activity.length ?? 0) > 0;
+
       const working =
         liveTurn ||
         display?.primary.label === "working" ||
@@ -573,6 +585,9 @@ export function collectInboxEntries(
         mark !== undefined &&
         markWait !== undefined &&
         (markWait.kind === "check" || markWait.kind === "join") &&
+        !work?.activity.some(
+          (item) => item.kind === "command" && item.phase === "running",
+        ) &&
         !turnHasOwnerInput
           ? markWait.id
           : null;
@@ -610,6 +625,7 @@ export function collectInboxEntries(
               },
             }
           : {}),
+        queuedOnly,
         runningLabel:
           (childTurn
             ? [display?.primary.reason.text, childTurn.note]
@@ -617,6 +633,7 @@ export function collectInboxEntries(
                 .join(" · ")
             : null) ??
           turn?.note ??
+          active?.label ??
           work?.activity[0]?.label ??
           producer?.label ??
           null,
@@ -651,7 +668,14 @@ export function collectInboxEntries(
       .map(({ wait }) => wait)
       .filter((wait) => !(wait.kind === "date" && wait.questionId !== null))
       .map((wait) =>
-        waitFacts(wait, conditionsByWait.get(wait.id) ?? [], titleOf),
+        waitFacts(
+          wait,
+          conditionsByWait.get(wait.id) ?? [],
+          titleOf,
+          entries
+            .get(wait.threadId)
+            ?.work?.waits.find(({ id }) => id === wait.id)?.actor,
+        ),
       );
 
     for (const member of members) {

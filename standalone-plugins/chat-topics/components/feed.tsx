@@ -1842,6 +1842,8 @@ function FeedMember(props: FeedMemberProps) {
   const waitId = presented ? null : happenedWaitId(item.entry);
   const node = context.tree.nodes.get(itemThreadId(item));
 
+  const queued = item.entry.state === "working" && item.entry.running?.queued;
+
   const stopping =
     item.entry.state === "working" && node !== undefined && isStopping(node.thread, node.state);
 
@@ -1853,16 +1855,20 @@ function FeedMember(props: FeedMemberProps) {
           ? nodeDot(node)
           : stopping
             ? "stop"
-            : STATE_DOT[item.entry.state]
+            : queued
+              ? "que"
+              : STATE_DOT[item.entry.state]
       }
       dotLabel={
         historyOnly && node !== undefined
           ? rowLine(node).verb
           : stopping
             ? DOT_LABEL.stop
-            : item.entry.state === "failed"
-              ? DOT_LABEL.failed
-              : VIEW_LABEL[item.section === "shelf" ? "resting" : item.section]
+            : queued
+              ? "Queued"
+              : item.entry.state === "failed"
+                ? DOT_LABEL.failed
+                : VIEW_LABEL[item.section === "shelf" ? "resting" : item.section]
       }
       detail={
         needsYou(item) || isFailedFeedItem(item)

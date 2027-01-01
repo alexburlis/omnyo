@@ -471,6 +471,7 @@ export const inboxEntrySchema = z.object({
     .object({
       label: z.string(),
       progress: inboxRunningProgressSchema.nullable(),
+      queued: z.literal(true).optional(),
       agents: z
         .array(z.object({ threadId: z.string(), note: z.string().nullable() }))
         .optional(),
@@ -562,6 +563,7 @@ export interface InboxChatFacts {
   running: boolean;
   working: boolean;
   runningLabel: string | null;
+  queuedOnly?: boolean;
   runningProgress: InboxRunningProgress | null;
   blockedLabel?: string;
   waitingLabel: string | null;
@@ -1184,6 +1186,7 @@ function questionEntry(
       ? {
           label: running.runningLabel ?? "Working",
           progress: running.runningProgress,
+          ...(running.queuedOnly && { queued: true as const }),
         }
       : null,
   });
@@ -1198,6 +1201,7 @@ function runningEntry(
     running: {
       label: chat.runningLabel ?? "Working",
       progress: chat.runningProgress,
+      ...(chat.queuedOnly && { queued: true as const }),
     },
   });
 }

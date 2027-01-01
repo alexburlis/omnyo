@@ -30,6 +30,7 @@ import {
   listOpenFailures,
   listOpenWaits,
 } from "../../src/services/inbox/store.js";
+import { OWNER_AUDIENCE } from "../../src/ws/audience.js";
 import { getTurnMark } from "../../src/services/inbox/chat-requests.js";
 import { getExplicitClaim } from "../../src/services/inbox/explicit-dispatch.js";
 import { onTurnInputAccepted } from "../../src/services/inbox/engine.js";
@@ -82,6 +83,7 @@ function seedTerminal(
   world: InboxWorld,
   thread: Thread,
   singleCommand = true,
+  status: "running" | "starting" = "running",
 ): TerminalSessionRow {
   return createTerminalSession(world.harness.db, {
     cols: 120,
@@ -93,7 +95,7 @@ function seedTerminal(
 
     title: "Build",
     singleCommand,
-    status: "running",
+    status,
     threadId: thread.id,
   });
 }
@@ -890,6 +892,64 @@ describe("thread command terminal completion waits", () => {
     });
   });
 
+  it("distinguishes starting, running and disconnected commands without counting an unrelated terminal", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      const thread = seedChat(world);
+      const terminal = seedTerminal(world, thread, true, "starting");
+      seedTerminal(world, thread);
+      const row = async () => entryOf(await snapshot(world), thread.id);
+      await ownerSend(world, thread.id, "Build");
+      const turn = await startSubmittedTurn(world, thread.id);
+      expect((await registerTerminalWait(world, thread, terminal)).status).toBe(
+        200,
+      );
+      await endTurn(world, turn, "completed");
+      expect((await row())?.running).toMatchObject({
+        queued: true,
+        label: "Starting command on Test Host",
+      });
+      const scope = { kind: "terminal", terminalId: terminal.id } as const;
+      updateTerminalSession(harness.db, {
+        scope,
+        update: {
+          kind: "running",
+          daemonSessionId: world.sessionId,
+          cols: 80,
+          rows: 24,
+          initialCwd: terminal.initialCwd,
+          title: "Private command arguments",
+        },
+      });
+      harness.deps.hub.notifyThread(
+        thread.id,
+        ["terminals-changed", "work-changed"],
+        OWNER_AUDIENCE,
+      );
+      expect((await row())?.running).toEqual({
+        label: "Running command on Test Host",
+        progress: null,
+      });
+      harness.deps.terminalSessions.handleDaemonSessionClosed({
+        sessionId: world.sessionId,
+      });
+      expect(await row()).toMatchObject({
+        state: "waiting",
+        running: null,
+        waiting: { kind: "event" },
+      });
+      const reconnect = seedSession(harness.deps, HOST_ID);
+      harness.deps.terminalSessions.reconcileDisconnectedHostTerminals({
+        daemonSessionId: reconnect.id,
+        hostId: HOST_ID,
+      });
+      expect(await row()).toMatchObject({
+        state: "working",
+        running: { label: "Running command on Test Host" },
+      });
+    });
+  });
+
   it("resumes once after a matching daemon exit following reconnect", async () => {
     await withTestHarness(async (harness) => {
       const world = seedInboxWorld(harness, HOST_ID);
@@ -1198,13 +1258,30 @@ describe("thread command terminal completion waits", () => {
       }
 
       const pending = jobs[2]!;
-      const waiting = entryOf(await snapshot(world), thread.id)?.waiting;
-      expect(waiting?.waitId).toBe(pending.wait.id);
+      const entry = entryOf(await snapshot(world), thread.id);
+      expect(entry).toMatchObject({
+        state: "working",
+        view: "running",
+        waiting: null,
+      });
+
+      const work = threadWorkSummarySchema.parse(
+        await (
+          await harness.app.request(`/api/v1/threads/${thread.id}/work`)
+        ).json(),
+      );
+
+      expect(work.activity).toMatchObject([
+        { kind: "command", phase: "running" },
+      ]);
+      expect(work.waits).toMatchObject([
+        { id: pending.wait.id, actor: { kind: "agent" } },
+      ]);
 
       const cancelled = await ownerRequest(world, "/inbox/act", {
         action: "cancel-wait",
         threadId: thread.id,
-        waitId: waiting?.waitId,
+        waitId: work.waits[0]!.id,
       });
 
       expect(cancelled.status).toBe(200);

@@ -16,6 +16,23 @@ function node(
 }
 
 describe("shared work presentation", () => {
+  it("shows Queued only while all owned work is queued", () => {
+    const queued = {
+      id: "job",
+      kind: "command",
+      phase: "queued",
+      label: "Starting command",
+      actor: { kind: "agent", id: "one", label: "Command" },
+    } as const;
+
+    assert.equal(rowLine(node("working", { activity: [queued] })).verb, "Queued");
+    assert.equal(
+      rowLine(node("working", { activity: [queued, { ...queued, id: "next", phase: "running" }] }))
+        .verb,
+      "Working",
+    );
+  });
+
   it("uses the recorded primary label and explanation", () => {
     assert.deepEqual(rowLine(node("blocked")), {
       verb: "Blocked",

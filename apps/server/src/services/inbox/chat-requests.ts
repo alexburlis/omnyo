@@ -103,20 +103,28 @@ export function mayReadChatResult(
   row: WaitResultRow,
   config?: Pick<AppDeps["config"], "crossHostAllowedCallerHosts">,
 ): boolean {
-  if (row.handleKind !== "chat" || !row.sourceThreadId) return false;
+  return readableChatSource(db, row, config) !== null;
+}
+
+export function readableChatSource(
+  db: DbQueryConnection,
+  row: WaitResultRow,
+  config?: Pick<AppDeps["config"], "crossHostAllowedCallerHosts">,
+): Thread | null {
+  if (row.handleKind !== "chat" || !row.sourceThreadId) return null;
   const participants = sourceFor(db, row.threadId, row.sourceThreadId);
 
-  if (!participants) return false;
+  if (!participants) return null;
   const { consumer, source } = participants;
 
-  return (
-    !config ||
+  return !config ||
     consumer.hostId === source.hostId ||
     isCrossHostCallerOptedIn(
       new Set([consumer.hostId]),
       config.crossHostAllowedCallerHosts,
     )
-  );
+    ? source.thread
+    : null;
 }
 
 export function getTurnMark(
