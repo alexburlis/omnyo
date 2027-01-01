@@ -1,11 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@omnyo/shared-ui/context-menu";
+import { ThreadActionsContextMenu } from "@/components/thread/ThreadActionsMenu";
+import { threadListEntryActionTarget } from "@/lib/thread-actions/thread-action-target";
+import { listEntry } from "./workspace-fixtures";
 import "./inbox-list.css";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
@@ -125,14 +121,11 @@ const tones: Record<Flow["phase"], StatusTone> = {
   Results: "success",
 };
 
-type Action = (id: number, event: FlowEvent) => void;
-
 function Row({
   chat,
   selected,
   open,
   view,
-  onAction,
   child,
   expanded,
   toggle,
@@ -141,7 +134,6 @@ function Row({
   selected: boolean;
   open: () => void;
   view: InboxView;
-  onAction: Action;
   child?: "branch" | "last";
   expanded?: boolean;
   toggle?: () => void;
@@ -172,140 +164,118 @@ function Row({
     .join(" · ");
 
   return (
-    <ContextMenu nativeMenu={false}>
-      <ContextMenuTrigger asChild>
-        <div
-          className="op-thread"
-          data-child-of={child ? chat.parent : undefined}
-          data-last={child === "last" || undefined}
-          onKeyDown={(event) => {
-            if (!toggle || !["ArrowLeft", "ArrowRight"].includes(event.key))
-              return;
-            event.preventDefault();
-            event.stopPropagation();
+    <ThreadActionsContextMenu
+      thread={threadListEntryActionTarget(listEntry(chat))}
+    >
+      <div
+        className="op-thread"
+        data-child-of={child ? chat.parent : undefined}
+        data-last={child === "last" || undefined}
+        onKeyDown={(event) => {
+          if (!toggle || !["ArrowLeft", "ArrowRight"].includes(event.key))
+            return;
+          event.preventDefault();
+          event.stopPropagation();
 
-            if ((event.key === "ArrowRight") !== expanded) toggle();
-          }}
+          if ((event.key === "ArrowRight") !== expanded) toggle();
+        }}
+      >
+        <button
+          type="button"
+          data-sidebar-thread-id={chat.id}
+          data-status={state}
+          data-unread={unread}
+          data-history={chat.history}
+          aria-current={selected ? "page" : undefined}
+          aria-label={title}
+          title={title}
+          className="op-feed-row"
+          onClick={open}
         >
-          <button
-            type="button"
-            data-sidebar-thread-id={chat.id}
-            data-status={state}
-            data-unread={unread}
-            data-history={chat.history}
-            aria-current={selected ? "page" : undefined}
-            aria-label={title}
-            title={title}
-            className="op-feed-row"
-            onClick={open}
-          >
-            {child ? (
+          {child ? (
+            <span
+              title={relation}
+              className="inline-flex shrink-0 text-muted-foreground"
+            >
+              <Icon
+                name={chat.history ? "Clock" : "Bot"}
+                className="size-3.5"
+              />
+            </span>
+          ) : toggle ? (
+            <span className="size-[18px] shrink-0" aria-hidden />
+          ) : (
+            <InboxMark project={chat.project} bot={flow.bot} />
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-[7px]">
               <span
-                title={relation}
-                className="inline-flex shrink-0 text-muted-foreground"
+                data-thread-title=""
+                className={cn(
+                  "min-w-0 flex-1 truncate leading-[18px]",
+                  child ? "text-[12.5px]" : "text-[13.5px]",
+                  unread
+                    ? "font-semibold"
+                    : flow.bot
+                      ? "font-medium"
+                      : "font-normal",
+                  chat.history &&
+                    !unread &&
+                    !selected &&
+                    "text-muted-foreground",
+                )}
               >
-                <Icon
-                  name={chat.history ? "Clock" : "Bot"}
-                  className="size-3.5"
-                />
+                {chat.title}
               </span>
-            ) : toggle ? (
-              <span className="size-[18px] shrink-0" aria-hidden />
-            ) : (
-              <InboxMark project={chat.project} bot={flow.bot} />
-            )}
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-[7px]">
+              {unread && (
                 <span
-                  data-thread-title=""
-                  className={cn(
-                    "min-w-0 flex-1 truncate leading-[18px]",
-                    child ? "text-[12.5px]" : "text-[13.5px]",
-                    unread
-                      ? "font-semibold"
-                      : flow.bot
-                        ? "font-medium"
-                        : "font-normal",
-                    chat.history &&
-                      !unread &&
-                      !selected &&
-                      "text-muted-foreground",
-                  )}
-                >
-                  {chat.title}
-                </span>
-                {unread && (
-                  <span
-                    aria-label="Unread"
-                    role="img"
-                    className="size-1.5 shrink-0 rounded-full bg-success-foreground"
+                  aria-label="Unread"
+                  role="img"
+                  className="size-1.5 shrink-0 rounded-full bg-success-foreground"
+                />
+              )}
+              {!chat.archived &&
+                flow.phase !== "Results" &&
+                !(unread && flow.phase === "Working") &&
+                !(view === "Inbox" && flow.phase === "Needs you") && (
+                  <StatusDot
+                    tone={tones[flow.phase]}
+                    spin={flow.phase === "Working"}
                   />
                 )}
-                {!chat.archived &&
-                  flow.phase !== "Results" &&
-                  !(unread && flow.phase === "Working") &&
-                  !(view === "Inbox" && flow.phase === "Needs you") && (
-                    <StatusDot
-                      tone={tones[flow.phase]}
-                      spin={flow.phase === "Working"}
-                    />
-                  )}
-                <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
-                  {chat.time}
-                </span>
+              <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
+                {chat.time}
               </span>
-              {summary && (
-                <span className="block truncate text-[12px] leading-4 text-muted-foreground">
-                  {flow.summary}
-                </span>
-              )}
+            </span>
+            {summary && (
+              <span className="block truncate text-[12px] leading-4 text-muted-foreground">
+                {flow.summary}
+              </span>
+            )}
+          </span>
+        </button>
+        {toggle && (
+          <button
+            type="button"
+            className="op-family-toggle"
+            aria-expanded={expanded}
+            aria-label={
+              (expanded ? "Collapse" : "Expand") +
+              " related chats for " +
+              chat.title
+            }
+            title={expanded ? "Collapse related chats" : "Expand related chats"}
+            data-toggle-thread={chat.id}
+            onClick={toggle}
+          >
+            <InboxMark project={chat.project} />
+            <span className="op-family-cue">
+              <Icon name="ChevronRight" className="size-3.5" aria-hidden />
             </span>
           </button>
-          {toggle && (
-            <button
-              type="button"
-              className="op-family-toggle"
-              aria-expanded={expanded}
-              aria-label={
-                (expanded ? "Collapse" : "Expand") +
-                " related chats for " +
-                chat.title
-              }
-              title={
-                expanded ? "Collapse related chats" : "Expand related chats"
-              }
-              data-toggle-thread={chat.id}
-              onClick={toggle}
-            >
-              <InboxMark project={chat.project} />
-              <span className="op-family-cue">
-                <Icon name="ChevronRight" className="size-3.5" aria-hidden />
-              </span>
-            </button>
-          )}
-        </div>
-      </ContextMenuTrigger>
-      <ContextMenuContent aria-label="Chat actions">
-        <ContextMenuItem onSelect={open}>
-          <Icon name="MessageSquare" /> Open chat
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => onAction(chat.id, "read")}>
-          <Icon name={unread ? "MailOpen" : "Mail"} />{" "}
-          {unread ? "Mark read" : "Mark unread"}
-        </ContextMenuItem>
-        {!chat.archived && flow.phase === "Results" && (
-          <ContextMenuItem onSelect={() => onAction(chat.id, "shelf")}>
-            <Icon name={flow.shelf ? "Inbox" : "Folder"} />{" "}
-            {flow.shelf ? "Unshelve" : "Shelve"}
-          </ContextMenuItem>
         )}
-        <ContextMenuSeparator />
-        <ContextMenuItem onSelect={() => onAction(chat.id, "archive")}>
-          <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} />{" "}
-          {chat.archived ? "Restore" : "Archive"}
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+      </div>
+    </ThreadActionsContextMenu>
   );
 }
 
@@ -339,7 +309,6 @@ export function InboxList({
   toggleArchive,
   searching,
   query,
-  onAction,
   filtered,
   onNew,
 }: {
@@ -351,7 +320,6 @@ export function InboxList({
   toggleArchive: () => void;
   searching: boolean;
   query: string | null;
-  onAction: Action;
   filtered?: boolean;
   onNew?: () => void;
 }) {
@@ -410,7 +378,6 @@ export function InboxList({
                 )
             : undefined
         }
-        onAction={onAction}
       />
     );
   }

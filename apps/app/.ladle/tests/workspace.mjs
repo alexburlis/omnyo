@@ -159,6 +159,7 @@ export async function checkWorkspace(browser, url, expect) {
     const page = await browser.newPage({
       viewport: { width, height },
       hasTouch: width < 500,
+      colorScheme: "dark",
       reducedMotion: "reduce",
     });
 
@@ -174,10 +175,20 @@ export async function checkWorkspace(browser, url, expect) {
     if (scenario !== "inbox") target.searchParams.set("case", scenario);
 
     try {
+      if (id === "P16")
+        await page.addInitScript(() =>
+          localStorage.setItem("omnyo.chat.width", "full"),
+        );
       await page.goto(target.href);
       await page
         .locator("[data-app-content-shell]")
         .waitFor({ state: "visible" });
+
+      if (scenario !== "first")
+        await page
+          .locator("[data-workspace-footer]")
+          .first()
+          .waitFor({ state: "visible", timeout: 10000 });
       await page.evaluate(() => document.fonts.ready);
       await exercise(page);
       await page.evaluate(

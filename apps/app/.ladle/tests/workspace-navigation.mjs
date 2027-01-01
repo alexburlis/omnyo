@@ -10,7 +10,7 @@ export async function checkWorkspaceNavigation(run, expect) {
   const input = (p) => p.getByLabel("Ask a follow-up", { exact: true });
 
   const viewport = (p) =>
-    p.locator(".op-transcript[data-page-scroll-viewport]");
+    p.locator("[data-thread-window]:visible [data-page-scroll-viewport]");
 
   const archived = (p) =>
     p
@@ -21,8 +21,8 @@ export async function checkWorkspaceNavigation(run, expect) {
   const header = (p) => p.locator("h1").first();
 
   async function project(p) {
-    await p.locator("[data-scene-projects]").click();
-    await p.getByRole("menuitem", { name: "Studio" }).click();
+    await p.locator("[data-testid=sidebar-project-switcher]").click();
+    await p.getByRole("menuitem", { name: /Studio/ }).click();
     await expect(
       p.getByText("No chats in this project", { exact: false }),
     ).toBeVisible();
@@ -72,8 +72,10 @@ export async function checkWorkspaceNavigation(run, expect) {
   });
   await run("S14", async (p) => {
     await row(p, 17).click();
+    await active(p, 17);
+    await expect(header(p)).toHaveText("Map legend contrast");
     await input(p).fill("Keep this draft");
-    await btn(p, "Archive current chat").click();
+    await btn(p, "Archive chat").click();
     await btn(p, "Undo").click();
     await active(p, 17);
     await expect(input(p)).toHaveValue("Keep this draft");
@@ -90,18 +92,22 @@ export async function checkWorkspaceNavigation(run, expect) {
     await expect(p.locator(".nc-dialog")).toBeVisible();
   });
   await run("S17", async (p) => {
-    await btn(p, "Chat details").click();
-    const separator = p.getByRole("separator", { name: "Sidebar width" });
+    await btn(p, "Show right panel").click();
+    const separator = p.getByRole("separator", { name: "Resize sidebar" });
     await separator.hover();
     await p.mouse.down();
-    await p.mouse.move(420, 300, { steps: 5 });
+    const start = Number(await separator.getAttribute("aria-valuenow"));
+    const bounds = await separator.boundingBox();
+    await p.mouse.move(bounds.x + bounds.width / 2 + 420 - start, 300, {
+      steps: 5,
+    });
     await p.mouse.up();
     await expect(separator).toHaveAttribute("aria-valuenow", "420");
     await separator.press("ArrowLeft");
-    await expect(separator).toHaveAttribute("aria-valuenow", "410");
+    await expect(separator).toHaveAttribute("aria-valuenow", "408");
     await p.setViewportSize({ width: 955, height: 750 });
-    await btn(p, "Close details").click();
-    await expect(p.locator("[data-chat-details]")).toHaveCount(0);
+    await btn(p, "Hide right panel").click();
+    await expect(btn(p, "Show right panel")).toBeVisible();
   });
   await run("S18", async (p) => {
     await btn(p, "Open sidebar").click();
@@ -160,7 +166,7 @@ export async function checkWorkspaceNavigation(run, expect) {
   await run("S22", async (p) => {
     await input(p).fill("Check caption");
     await btn(p, "Hide sidebar").click();
-    await p.locator("[data-app-content-shell] [data-sidebar=trigger]").click();
+    await btn(p, "Show sidebar").click();
     await active(p, 2);
     await expect(input(p)).toHaveValue("Check caption");
   });
@@ -313,7 +319,7 @@ export async function checkWorkspaceNavigation(run, expect) {
 
   async function archiveRestore(p) {
     await row(p, 3).click({ button: "right" });
-    await p.getByRole("menuitem", { name: "Restore", exact: true }).click();
+    await p.getByRole("menuitem", { name: "Unarchive", exact: true }).click();
   }
 
   await run("E22", async (p) => {

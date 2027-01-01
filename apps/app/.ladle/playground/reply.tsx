@@ -19,7 +19,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
-import codex from "../../../../plugins/provider-codex/icons/codex.svg?inline";
+import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
+import { ReplyControls } from "./reply-controls";
 import type { Chat, FlowEvent, Setup } from "./inbox";
 import "./reply.css";
 
@@ -316,157 +317,6 @@ function Summaries({ chat, update, scenario, dispatch }: ReplyProps) {
   );
 }
 
-type Choice = {
-  label: string;
-  active?: boolean;
-  icon?: string;
-  select?: () => void;
-  options?: Choice[];
-};
-
-function ReplyTool({
-  label,
-  kind,
-  choices,
-  children,
-  restore,
-}: {
-  label: string;
-  kind: string;
-  choices: Choice[];
-  children: ReactNode;
-  restore: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [sub, setSub] = useState<string>();
-  const selected = choices.find((option) => option.label === sub);
-  const returnToEditor = useRef(false);
-  const panel = useRef<HTMLDivElement>(null);
-  const returnToChoice = useRef<string | undefined>(undefined);
-
-  function back() {
-    returnToChoice.current = sub;
-    setSub(undefined);
-  }
-
-  useLayoutEffect(() => {
-    const menu = panel.current;
-
-    if (!menu) return;
-
-    if (sub) {
-      const target =
-        menu.querySelector<HTMLButtonElement>(
-          "[data-choice][aria-pressed=true]",
-        ) ??
-        menu.querySelector<HTMLButtonElement>("[data-choice]") ??
-        menu.querySelector("button");
-
-      target?.focus({ preventScroll: true });
-    } else if (returnToChoice.current) {
-      const target = Array.from(
-        menu.querySelectorAll<HTMLButtonElement>("[data-choice]"),
-      ).find((button) => button.dataset.choice === returnToChoice.current);
-
-      target?.focus();
-      returnToChoice.current = undefined;
-    }
-  }, [sub]);
-
-  return (
-    <Popover
-      open={open}
-      presentation="floating"
-      onOpenChange={(next) => {
-        if (next) {
-          setSub(undefined);
-          returnToEditor.current = false;
-        }
-
-        setOpen(next);
-      }}
-    >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={label}
-          title={label}
-          data-tool={kind}
-          className={focus}
-        >
-          {children}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        ref={panel}
-        side="top"
-        align={kind === "model" || kind === "add" ? "start" : "end"}
-        aria-label={label}
-        className="op-reply-options w-60 p-1.5"
-        onEscapeKeyDown={(event) => {
-          if (selected) {
-            event.preventDefault();
-            back();
-          }
-        }}
-        onCloseAutoFocus={(event) => {
-          if (returnToEditor.current) {
-            event.preventDefault();
-            // INVARIANT: A newly opened menu owns focus even if its predecessor just unmounted.
-            const active = document.activeElement;
-
-            if (
-              active &&
-              active.closest(
-                '[role="dialog"], [role="menu"], [aria-expanded="true"]',
-              )
-            )
-              return;
-            restore();
-          }
-        }}
-      >
-        {selected && (
-          <button type="button" className={focus} onClick={back}>
-            <Icon name="ChevronLeft" />
-            {selected.label}
-          </button>
-        )}
-        {(selected?.options ?? choices).map(
-          ({ label: option, active, icon, select, options }) =>
-            select || options ? (
-              <button
-                type="button"
-                data-choice={option}
-                key={option}
-                className={focus}
-                aria-pressed={active}
-                onClick={() => {
-                  if (options) {
-                    setSub(option);
-
-                    return;
-                  }
-
-                  returnToEditor.current = true;
-                  select?.();
-                  setOpen(false);
-                }}
-              >
-                {icon && <Icon name={icon} />}
-                <span className="flex-1">{option}</span>
-                {active && <Icon name="Check" />}
-                {options && <Icon name="ChevronRight" />}
-              </button>
-            ) : (
-              <p key={option}>{option}</p>
-            ),
-        )}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 const defaults: Omit<Setup, "project"> = {
   machine: "Mac Pro",
   branch: "main",
@@ -484,10 +334,26 @@ export function Reply(props: ReplyProps) {
   const queueView = useRef<HTMLDivElement>(null);
   const working = chat.flow?.phase === "Working";
   const setup = chat.setup ?? { ...defaults, project: chat.project };
-  const { files, model, fast, machine, permissions, branch, mode } = setup;
+  const { files } = setup;
   const queue = chat.queue ?? [];
   const draft = chat.draft;
   const focusEditor = () => editor.current?.focus({ preventScroll: true });
+
+  useAppCommandHandler("composer.focus", ({ target }) => {
+    const node = editor.current;
+
+    if (!node || node.closest("[inert]")) return false;
+
+    if (
+      target instanceof Element &&
+      target.closest("[data-app-composer]") &&
+      !node.closest("[data-app-composer]")?.contains(target)
+    )
+      return false;
+    focusEditor();
+
+    return true;
+  });
 
   const change = (patch: Partial<Setup>) =>
     update({ setup: { ...setup, ...patch } });
@@ -524,8 +390,9 @@ export function Reply(props: ReplyProps) {
 
     update({ draft: before + right });
     requestAnimationFrame(() => {
-      if (editor.current === node)
-        node.setSelectionRange(before.length, before.length);
+      if (editor.current !== node) return;
+      node.setSelectionRange(before.length, before.length);
+      focusEditor();
     });
   }
 
@@ -543,114 +410,12 @@ export function Reply(props: ReplyProps) {
     focusEditor();
   }
 
-  function choices(
-    key: "model" | "mode" | "machine" | "branch" | "permissions",
-    labels: string[],
-    icon: string,
-  ): Choice[] {
-    return labels.map((label) => ({
-      label,
-      active: setup[key] === label,
-      icon,
-      select: () => change({ [key]: label }),
-    }));
-  }
-
-  const image = "recording-overlay.png";
-
-  const attachment: Choice[] = [
-    {
-      label: "Attach sample image",
-      active: files.includes(image),
-      icon: "Paperclip",
-      select: () => change({ files: [image] }),
-    },
-    {
-      label: "Insert sample text",
-      icon: "FileText",
-      select: () => insert("Compare the recording overlay at 390px and 768px."),
-    },
-  ];
-
-  const models = choices(
-    "model",
-    ["6.3-Astra High", "6.3-Astra Ultra", "6.3-Astra Medium"],
-    "Bot",
-  );
-
-  const machines = choices(
-    "machine",
-    ["Mac Pro", "Shilu Macbook Pro"],
-    "Laptop",
-  );
-
-  const workspaces = choices(
-    "branch",
-    ["main", "launcher/dock", "New worktree"],
-    "GitBranch",
-  );
-
-  const access = choices(
-    "permissions",
-    ["Ask for approval", "Read only"],
-    "ShieldCheck",
-  );
-
-  const voice = [
-    { label: "The microphone stays off in this example." },
-    {
-      label: "Insert sample transcript",
-      icon: "Mic",
-      select: () =>
-        insert("Try pausing the waveform when the microphone is muted."),
-    },
-  ];
-
-  const usage = [{ label: "29% used in this sample chat." }];
-  const toggleFast = () => change({ fast: !fast });
-
   const resize = () => {
     update({ expanded: !chat.expanded });
     focusEditor();
   };
 
   const resizeLabel = chat.expanded ? "Restore editor size" : "Expand editor";
-
-  const tools: Choice[] = [
-    { label: model, icon: "Bot", options: models },
-    {
-      label: mode + " mode",
-      icon: "MessageSquare",
-      options: choices("mode", ["Chat", "Plan"], "MessageSquare"),
-    },
-    { label: "Fast mode", icon: "Zap", active: fast, select: toggleFast },
-    { label: machine, icon: "Laptop", options: machines },
-    ...(branch
-      ? [{ label: branch, icon: "GitBranch", options: workspaces }]
-      : []),
-    { label: permissions, icon: "ShieldCheck", options: access },
-    { label: "Context · 29% used", icon: "Circle", options: usage },
-    { label: "Voice input", icon: "Mic", options: voice },
-    { label: resizeLabel, icon: "Maximize2", select: resize },
-  ];
-
-  function tool(
-    kind: string,
-    label: string,
-    options: Choice[],
-    children: ReactNode,
-  ) {
-    return (
-      <ReplyTool
-        kind={kind}
-        label={label}
-        choices={options}
-        restore={focusEditor}
-      >
-        {children}
-      </ReplyTool>
-    );
-  }
 
   return (
     <section
@@ -685,7 +450,11 @@ export function Reply(props: ReplyProps) {
           ))}
         </div>
       )}
-      <div className="op-reply-editor">
+      <div
+        className="op-reply-editor"
+        data-promptbox-shell=""
+        data-app-composer=""
+      >
         {files.map((file) => (
           <button
             type="button"
@@ -733,87 +502,16 @@ export function Reply(props: ReplyProps) {
             <Icon name={chat.expanded ? "Minimize2" : "Maximize2"} />
           </button>
         </div>
-        <div
-          role="group"
-          aria-label="Reply controls"
-          className="op-reply-tools"
+        <ReplyControls
           key={chat.id}
+          setup={setup}
+          change={change}
+          insert={insert}
+          attach={() => {
+            change({ files: ["recording-overlay.png"] });
+            requestAnimationFrame(focusEditor);
+          }}
         >
-          {tool("add", "Add context", attachment, <Icon name="Plus" />)}
-          {tool(
-            "model",
-            "Model and effort · " + model,
-            models,
-            <>
-              <img src={codex} width="17" height="17" alt="" />
-              <span className="truncate">{model}</span>
-              <span className="truncate op-abbr">
-                {model.replace("6.3-", "")}
-              </span>
-              <Icon name="ChevronDown" />
-            </>,
-          )}
-          <button
-            type="button"
-            className={focus}
-            data-tool="speed"
-            title="Fast mode"
-            aria-label="Fast mode"
-            aria-pressed={fast}
-            onClick={() => {
-              toggleFast();
-              focusEditor();
-            }}
-          >
-            <Icon name="Zap" />
-          </button>
-          {tool(
-            "settings",
-            "Composer settings",
-            tools,
-            <Icon name="SlidersHorizontal" />,
-          )}
-          <span className="flex-1" />
-          {tool(
-            "machine",
-            machine,
-            machines,
-            <>
-              <Icon name="Laptop" />
-              <span className="truncate">{machine}</span>
-              <Icon name="ChevronDown" />
-            </>,
-          )}
-          {branch &&
-            tool(
-              "branch",
-              branch,
-              workspaces,
-              <>
-                <Icon name="GitBranch" />
-                <span className="truncate">{branch}</span>
-                <Icon name="ChevronDown" />
-              </>,
-            )}
-          {tool(
-            "permissions",
-            "Permissions · " + permissions,
-            access,
-            <Icon name="ShieldCheck" />,
-          )}
-          {tool(
-            "context",
-            "Context · 29% used",
-            usage,
-            <i className="op-usage" />,
-          )}
-          {tool(
-            "more",
-            "More reply options",
-            tools,
-            <Icon name="MoreHorizontal" />,
-          )}
-          {tool("voice", "Voice input", voice, <Icon name="Mic" />)}
           <button
             type="button"
             className={"op-send " + focus}
@@ -847,7 +545,7 @@ export function Reply(props: ReplyProps) {
               <span />
             </button>
           )}
-        </div>
+        </ReplyControls>
       </div>
     </section>
   );
@@ -1075,30 +773,6 @@ export function Recording({ chat }: { chat: Chat }) {
             </DialogContent>
           </Dialog>
         </div>
-      </div>
-      <div
-        data-timeline-row-id="u-screen"
-        className="ml-auto w-fit rounded-2xl bg-foreground/10 px-4 py-2.5 text-sm"
-      >
-        What happens on smaller screens?
-      </div>
-      <div data-timeline-row-id="a-screen" className="space-y-3">
-        <details className="text-[13px] text-muted-foreground">
-          <summary className="cursor-pointer">Checked 3 window sizes</summary>
-          <p className="mt-1 border-l pl-3">
-            Desktop · 1440 × 900
-            <br />
-            Compact · 1024 × 768
-            <br />
-            Narrow · 390 × 844
-          </p>
-        </details>
-        <p>
-          <strong>The waveform shrinks first.</strong> The timer and both
-          buttons keep their size. At 390 px, the overlay still has 16 px of
-          clearance on each side.
-        </p>
-        <p>You can pause the preview to see how the waveform settles.</p>
       </div>
     </>
   );

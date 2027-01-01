@@ -203,7 +203,7 @@ export async function checkWorkspaceInbox(run, expect) {
     await expect(list.getByText("BOT", { exact: true })).toHaveCount(0);
   });
   await check("I08", async ({ row, tab, ids, editor }, page) => {
-    const projects = page.locator("[data-scene-projects]");
+    const projects = page.locator("[data-testid=sidebar-project-switcher]");
     await editor.fill("Preserve during project changes.");
     await projects.click();
     await page.getByRole("menuitem", { name: /\bAtlas\b/ }).click();
@@ -212,9 +212,7 @@ export async function checkWorkspaceInbox(run, expect) {
     await tab("Bots").click();
     assert.deepEqual(await ids(), [4]);
     await projects.click();
-    await page
-      .getByRole("menuitem", { name: "All projects", exact: true })
-      .click();
+    await page.getByRole("menuitem", { name: /^All projects/ }).click();
     await expect(row(5)).toBeVisible();
     await expect(row(sentry)).toHaveAttribute("aria-current", "page");
     await expect(editor).toHaveValue("Preserve during project changes.");
@@ -252,7 +250,7 @@ export async function checkWorkspaceInbox(run, expect) {
     const before = await ids();
     await row(7).click();
     await page
-      .getByRole("button", { name: "Archive current chat", exact: true })
+      .getByRole("button", { name: "Archive chat", exact: true })
       .click();
     await expect(row(7)).toHaveCount(0);
     await page

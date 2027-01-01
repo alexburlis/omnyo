@@ -38,22 +38,9 @@ type App = (typeof desktop)[number];
 
 type Route = { app: App["label"]; selected: number; scope: string };
 
-export function useSceneNavigation(
-  scope: string,
-  inbox?: {
-    first: number;
-    start?: "Chats" | "Inbox";
-    markRead: (id: number) => void;
-  },
-) {
+export function useSceneNavigation(scope: string) {
   const [history, setHistory] = useState<{ routes: Route[]; index: number }>({
-    routes: [
-      {
-        app: inbox ? (inbox.start ?? "Inbox") : "Chats",
-        selected: inbox?.first ?? 0,
-        scope,
-      },
-    ],
+    routes: [{ app: "Chats", selected: 0, scope }],
     index: 0,
   });
 
@@ -63,8 +50,6 @@ export function useSceneNavigation(
   function navigate(change: Partial<Route>) {
     browse(false);
     const next = { ...current, ...change };
-
-    if (change.selected !== undefined) inbox?.markRead(next.selected);
 
     if (
       next.app === current.app &&
@@ -79,11 +64,7 @@ export function useSceneNavigation(
   function step(direction: -1 | 1) {
     const index = history.index + direction;
 
-    const route = history.routes[index];
-
-    if (!route) return;
-
-    if (route.selected !== current.selected) inbox?.markRead(route.selected);
+    if (!history.routes[index]) return;
     browse(false);
     setHistory({ ...history, index });
   }

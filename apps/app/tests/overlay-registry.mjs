@@ -260,11 +260,9 @@ export const overlayRegistry = [
     kind: "flow",
     viewports: [[1120, 760, 1]],
     sites: [
-      "apps/app/.ladle/playground/inbox-list.tsx#Row ContextMenuContent",
       "apps/app/.ladle/playground/new-chat.tsx#NewChat DialogContent",
       "apps/app/.ladle/playground/new-chat.tsx#NewChat PopoverContent",
       "apps/app/.ladle/playground/reply.tsx#Recording DialogContent",
-      "apps/app/.ladle/playground/reply.tsx#ReplyTool PopoverContent",
       "apps/app/.ladle/playground/reply.tsx#Progress PopoverContent",
     ],
   },

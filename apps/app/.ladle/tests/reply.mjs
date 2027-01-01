@@ -4,7 +4,35 @@ const button = (page, name) => page.getByRole("button", { name, exact: true });
 
 const field = (page) => page.getByRole("textbox", { name: "Ask a follow-up" });
 
-const tool = (page, kind) => page.locator('[data-tool="' + kind + '"]');
+const tool = (page, name) =>
+  page.locator('[data-tool-id="' + name + '"] button').first();
+
+async function reveal(page, name) {
+  const trigger = tool(page, name);
+
+  if (!(await trigger.isVisible())) {
+    const more = tool(page, "More");
+
+    if ((await more.getAttribute("aria-expanded")) !== "true")
+      await more.click();
+    await trigger.waitFor({ state: "visible" });
+  }
+
+  return trigger;
+}
+
+async function pickEffort(page, effort) {
+  await tool(page, "Model").click();
+  await page.getByRole("grid", { name: "Models" }).waitFor();
+  const browse = page.getByText("All models", { exact: true });
+
+  if (await browse.isVisible()) await browse.click();
+  await page
+    .locator(
+      '[data-model-matrix-cell="' + effort + '"][aria-label*="6.3-Astra"]',
+    )
+    .click();
+}
 
 const summary = (page, label) => page.locator('[data-summary="' + label + '"]');
 
@@ -27,12 +55,10 @@ const details = (page) => page.locator(".op-progress-panel");
 const selection = (page) =>
   field(page).evaluate((node) => [node.selectionStart, node.selectionEnd]);
 
-const choose = (page, name) =>
-  button(page.locator(".op-reply-options"), name).click();
-
 async function attach(page) {
-  await tool(page, "add").click();
-  await choose(page, "Attach sample image");
+  await tool(page, "Add").click();
+  await page.getByText("Attach files", { exact: true }).click();
+  await button(page, "Remove sample image").waitFor();
 }
 
 async function enqueue(page, ...values) {
@@ -229,7 +255,7 @@ export async function checkReply(run, expect) {
         (node) => node.scrollHeight > node.clientHeight,
       ),
     );
-    await expect(tool(page, "more")).toBeInViewport();
+    await expect(tool(page, "More")).toBeInViewport();
   });
   await run("R02", async (page) => {
     const text = "\nCheck the timer";
@@ -237,8 +263,8 @@ export async function checkReply(run, expect) {
     await field(page).press("Shift+ArrowLeft");
     const before = await selection(page);
     await button(page, "Expand editor").click();
-    await tool(page, "model").click();
-    await choose(page, "6.3-Astra Ultra");
+    await pickEffort(page, "ultra");
+    await expect(tool(page, "Model")).toHaveAttribute("aria-label", /Ultra/);
     await expect(field(page)).toBeFocused();
     await expect(field(page)).toHaveValue(text);
     assert.deepEqual(await selection(page), before);
@@ -247,15 +273,9 @@ export async function checkReply(run, expect) {
     await field(page).fill("Use this screenshot");
     await attach(page);
 
-    if (await tool(page, "permissions").isVisible())
-      await tool(page, "permissions").click();
-    else {
-      await tool(page, "more").click();
-      await choose(page, "Ask for approval");
-    }
-
-    await choose(page, "Read only");
-    await expect(tool(page, "permissions")).toHaveAttribute(
+    await (await reveal(page, "Permissions")).click();
+    await page.getByRole("menuitem", { name: "Read only" }).click();
+    await expect(await reveal(page, "Permissions")).toHaveAttribute(
       "aria-label",
       /Read only/,
     );
@@ -265,35 +285,42 @@ export async function checkReply(run, expect) {
   await run("R04", async (page) => {
     await field(page).fill("Then review.");
     await field(page).evaluate((node) => node.setSelectionRange(0, 0));
-    await tool(page, "add").click();
-    await choose(page, "Insert sample text");
+    await tool(page, "Add").click();
+    await page.getByRole("menuitem", { name: "Plan", exact: true }).click();
     await expect(field(page)).toBeFocused();
-    await expect(field(page)).toHaveValue(
-      "Compare the recording overlay at 390px and 768px. Then review.",
-    );
+    await expect(field(page)).toHaveValue("/plan Then review.");
   });
   await run("R05", async (page) => {
-    await tool(page, "more").click();
-    const options = page.locator(".op-reply-options");
+    await tool(page, "More").click();
+    const options = button(page, "Customize toolbar…");
+    await expect(options).toBeInViewport();
 
     for (const name of [
       "Fast mode",
-      "Mac Pro",
-      "main",
-      "Ask for approval",
-      "Voice input",
+      "Machine",
+      "Branch",
+      "Permissions",
+      "Voice",
+      "Session options",
+      "Context",
     ])
-      await expect(button(options, name)).toBeVisible();
-    await expect(options).toBeInViewport();
+      await expect(tool(page, name)).toBeInViewport();
+    await expect(
+      page.locator('[role="dialog"] [data-tool-id="Machine"]'),
+    ).toBeVisible();
+    await options.click();
+    await expect(button(page, "Reset toolbar")).toBeVisible();
   });
   await run("R06", async (page) => {
-    await tool(page, "model").click();
-    await choose(page, "6.3-Astra Medium");
-    await tool(page, "speed").click();
+    await pickEffort(page, "medium");
+    await (await reveal(page, "Fast mode")).click();
     await row(page, 3).click();
     await row(page, 2).click();
-    await expect(tool(page, "model")).toHaveAttribute("aria-label", /Medium/);
-    await expect(tool(page, "speed")).toHaveAttribute("aria-pressed", "false");
+    await expect(tool(page, "Model")).toHaveAttribute("aria-label", /Medium/);
+    await expect(await reveal(page, "Fast mode")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
   await run("R07", async (page) => {
     await field(page).fill("   ");
@@ -313,26 +340,25 @@ export async function checkReply(run, expect) {
     await expect(stop(page)).toHaveCount(0);
   });
   await run("R09", async (page) => {
-    await tool(page, "machine").click();
-    await choose(page, "Shilu Macbook Pro");
-    await tool(page, "branch").click();
-    await choose(page, "launcher/dock");
-    await button(page, "Chat details").click();
-    const info = page.locator("[data-chat-details]");
+    await (await reveal(page, "Machine")).click();
+    await page.getByRole("option", { name: /Shilu Macbook Pro/ }).click();
+    await (await reveal(page, "Branch")).click();
+    await page.getByText("launcher/dock", { exact: true }).click();
+    await row(page, 3).click();
+    await expect(field(page)).toBeVisible();
+    await row(page, 2).click();
 
     for (const [kind, value] of [
-      ["machine", "Shilu Macbook Pro"],
-      ["branch", "launcher/dock"],
+      ["Machine", "Shilu Macbook Pro"],
+      ["Branch", "launcher/dock"],
     ]) {
-      await expect(info).toContainText(value);
-      await expect(tool(page, kind)).toContainText(value);
+      await expect(field(page)).toBeVisible();
+      await expect(await reveal(page, kind)).toContainText(value);
     }
   });
   await run("R10", async (page) => {
-    await tool(page, "context").click();
-    await expect(
-      page.getByText("29% used in this sample chat."),
-    ).toBeInViewport();
+    await (await reveal(page, "Context")).click();
+    await expect(page.getByText("29% used", { exact: true })).toBeInViewport();
   });
   await run("R11", async (page) => {
     await field(page).fill("Recording details");
@@ -351,12 +377,16 @@ export async function checkReply(run, expect) {
     "R12",
     async (page) => {
       await field(page).fill("LongToken".repeat(90));
-      await button(page, "Chat details").click();
-      const info = page.locator("[data-chat-details]");
+      await button(page, "Open sidebar").click();
+      const info = row(page, 2);
       await expect(info).toContainText("RecordingOverlay".repeat(12));
 
-      for (const item of [info, field(page)])
-        assert(await item.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
+      assert(await info.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
+      await info.tap();
+      await expect(field(page)).toHaveValue("LongToken".repeat(90));
+      assert(
+        await field(page).evaluate((n) => n.scrollWidth <= n.clientWidth + 1),
+      );
     },
     "long-title",
   );
@@ -365,7 +395,9 @@ export async function checkReply(run, expect) {
     await field(page).fill(literal);
     await field(page).press("Enter");
     await expect(
-      page.locator(".op-transcript").getByText(literal, { exact: true }),
+      page
+        .locator("[data-timeline-row-list=top-level]:visible")
+        .getByText(literal, { exact: true }),
     ).toBeVisible();
     await expect(page.locator("#sample-button")).toHaveCount(0);
   });
@@ -401,7 +433,9 @@ export async function checkReply(run, expect) {
     await finish(page);
     await expect(queue(page).locator("span")).toHaveText(["Then review"]);
     await expect(
-      page.locator(".op-transcript").getByText("Start here", { exact: true }),
+      page
+        .locator("[data-timeline-row-list=top-level]:visible")
+        .getByText("Start here", { exact: true }),
     ).toBeVisible();
     await expect(field(page)).toHaveValue("Leave this draft");
     await expect(stop(page)).toBeVisible();

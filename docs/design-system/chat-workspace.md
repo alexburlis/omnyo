@@ -2,6 +2,12 @@
 
 [Open the recording review](http://127.0.0.1:61019/?composer=inbox&case=pilot) in **Prototype**. Select **Inbox** and open the Omnyo Sentry question to exercise the other route through the same workspace. Sample actions live in memory. Selecting a different **Workspace state** resets the sample account. Clicking between **Current app** and **Prototype** keeps the two views mounted.
 
+## Shared app surfaces
+
+Both views use `SampleApp` and `AppRoutes`. Fixtures populate the query cache for the actual timeline, scrubber, secondary panel, navigation history and project chooser. The app supplies the menu rows, shortcuts, icons, account card and responsive drawers. The prototype supplies a local chat list, sample action handlers, the archive glyph and a compact reply area using the app toolbar. The New Chat popover and the simulation controls are design variations. The Studies tab keeps isolated examples separate from this route.
+
+To check a change to an existing menu, open it in both views with defaults selected. The browser check in `workspace-parity.mjs` opens the app picker, project switcher, account card, theme options, chat header and row menu. It compares common item order, icon sizes, padding, radius, gaps and text metrics. The app account and project actions that require a server have no live connection here.
+
 ## How to explore
 
 - Press **N** in the preview or choose **New chat**. Type before choosing a destination. Escape returns to the previous context. Reopen to finish the draft.
@@ -69,20 +75,20 @@ The final column marks the 27 cases that required a design correction during the
 | P13 | Expanded recording | 1100 × 730 | Pause and expand preserve the recording controls above the conversation. |  |
 | P14 | Close recording on a phone | 390 × 740 | Escape dismisses the enlarged preview and restores the recording. |  |
 | P15 | Activity details | 1200 × 800 | Expanding the check history shows the measured window sizes. |  |
-| P16 | Full-width editor on a large screen | 1920 × 1080 | The composer uses the available width with aligned summaries. |  |
+| P16 | Full-width editor on a large screen | 1920 × 1080 | With the app set to Full width, the composer and summaries fill the same column. |  |
 | R01 | Multiline follow-up | 1000 × 660 | A long draft scrolls while the toolbar stays reachable. |  |
 | R02 | Expand with a leading newline | 1250 × 830 | A leading blank line and selection survive expanding and changing models. | Yes |
 | R03 | Attachment and permissions | 1140 × 760 | Changing permissions keeps the sample file and reply. |  |
-| R04 | Insert sample context | 1280 × 810 | A sample line inserts at the caret and keeps focus. |  |
+| R04 | Insert plan command | 1280 × 810 | Choosing Plan inserts the command at the caret and keeps focus. |  |
 | R05 | More on a phone | 320 × 568 | Compact controls remain available through the overflow menu. |  |
 | R06 | Model and speed | 1260 × 790 | The selected model and speed survive a trip to another chat. |  |
 | R07 | Empty submission | 920 × 660 | Enter with only spaces leaves the idle reply unsent. |  |
 | R08 | Reply during composition | 390 × 770 | IME Enter never queues or sends a partially composed reply. |  |
-| R09 | Reply settings | 1440 × 880 | A machine and branch change shows in the inspector and toolbar. |  |
+| R09 | Reply settings | 1440 × 880 | The toolbar keeps the chosen machine and branch after switching chats. |  |
 | R10 | Context usage | 1210 × 760 | The context popover is attached to a usable trigger. |  |
 | R11 | Independent drafts | 1320 × 780 | Different chats keep their own text, attachment and expansion. |  |
-| R12 | Long unbroken content | 360 × 720 | A long title and a pasted token wrap in narrow details without side scrolling. | Yes |
-| R13 | Sample text that looks like markup | 1150 × 740 | Code and quotes display literally rather than becoming controls. |  |
+| R12 | Long unbroken content | 360 × 720 | The sidebar contains the long title and the editor wraps a pasted token without side scrolling. | Yes |
+| R13 | Sample text that looks like markup | 1150 × 740 | Code and quotes display as literal text. |  |
 | Q01 | Working | 1280 × 800 | Glance, queue affordance and Stop communicate the active run. |  |
 | Q02 | Queue several replies | 1200 × 720 | Queue rows scroll and display the newest addition without moving Send offscreen. | Yes |
 | Q03 | Remove a queued item | 1120 × 700 | Removing one queued reply keeps the others in order and returns to typing. |  |

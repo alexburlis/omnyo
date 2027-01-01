@@ -26,7 +26,9 @@ export function SidebarBottomBar({
 
 export function SidebarBottomActions({
   onNewChat,
+  onSearch,
 }: {
+  onSearch?: () => void;
   /** Absent where a chat cannot start, which gives Search the whole row. */
   onNewChat?: () => void;
 }) {
@@ -34,6 +36,7 @@ export function SidebarBottomActions({
   const closeOnMobile = useCloseMobileSidebar();
 
   const handleSearch = () => {
+    if (onSearch) return onSearch();
     closeOnMobile();
     commandRunner.dispatch("thread.search", null);
   };

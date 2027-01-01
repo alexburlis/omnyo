@@ -348,31 +348,42 @@ export async function checkNewChat(run, expect) {
     }
 
     await send(page, "Review the layout");
-    await expect(page.locator("[data-tool=permissions]")).toHaveAttribute(
-      "aria-label",
-      /Read only/,
-    );
-    await expect(page.locator("[data-tool=model]")).toHaveAttribute(
-      "aria-label",
-      /Medium/,
-    );
-    await expect(page.locator("[data-tool=speed]")).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
-    await expect(page.locator("[data-tool=machine]")).toHaveAttribute(
-      "aria-label",
-      "Shilu Macbook Pro",
-    );
-    await expect(page.locator("[data-tool=branch]")).toHaveAttribute(
-      "aria-label",
-      "launcher/dock",
-    );
+
+    const tool = (name) =>
+      page.locator('[data-tool-id="' + name + '"] button').first();
+
+    await expect(tool("Model")).toHaveAttribute("aria-label", /Medium/);
+
+    for (const [name, value] of [
+      ["Permissions", /Read only/],
+      ["Machine", /Shilu Macbook Pro/],
+      ["Branch", /launcher\/dock/],
+      ["Session options", /Plan/],
+      ["Fast mode", /false/],
+    ]) {
+      const trigger = tool(name);
+
+      if (
+        !(await trigger.isVisible()) &&
+        (await tool("More").getAttribute("aria-expanded")) !== "true"
+      )
+        await tool("More").click();
+
+      if (name === "Permissions")
+        await expect(trigger).toHaveAttribute("aria-label", value);
+      else if (name === "Fast mode")
+        await expect(trigger).toHaveAttribute("aria-pressed", value);
+      else await expect(trigger).toContainText(value);
+    }
   });
   await test("D13", async (page) => {
     await project(page, "No project").click();
     await send(page, "Start without scope");
-    await expect(page.locator("[data-tool=branch]")).toHaveCount(0);
+    await page.locator('[data-tool-id="More"] button').click();
+    await expect(
+      page.getByText("Customize toolbar…", { exact: true }),
+    ).toBeVisible();
+    await expect(page.locator('[data-tool-id="Branch"]')).toHaveCount(0);
   });
   await test("D14", async (page) => {
     await page.keyboard.press("Control+k");

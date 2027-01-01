@@ -35,17 +35,21 @@ snapshot without automatic updates.
   preview follows this checkout, including uncommitted changes saved to disk.
   It never updates Git or connects to a coordinator. Actions that need a
   real server and native desktop integrations are unavailable.
-- **[Prototype](http://127.0.0.1:61019/?composer=inbox&case=pilot)** keeps the experimental
-  icon rail, usage footer and design controls. Open the [chat workspace guide](chat-workspace.md) for all 128 interaction cases. Switch between views to compare
-  them. The controls below apply to this view. Saved scenario links still
-  open here. The same editor is in **Start here → Playground** in the
+- **[Prototype](http://127.0.0.1:61019/?composer=inbox&case=pilot)** runs
+  the same app routes and local shell as Current app. The experimental
+  chat list, new conversation menu, progress summaries and compact reply
+  field are enabled here. Choose a **Workspace state** under **Glass**.
+  See the [chat workspace guide](chat-workspace.md) for all 128 interaction cases.
+- **Studies** opens isolated examples for tuning glass, motion, typography,
+  queue and notification components. Saved component links keep their original
+  settings. These studies also run in **Start here → Playground** in the
   [component catalog](../../apps/app/.ladle/catalog/README.md).
 
 For changes to the current app, edit production components. Keep sample
 responses in the shared story fixtures. Use a prototype only for deliberate
 design variations.
 
-1. A fresh prototype opens with the Onyx glass composer over a transit map.
+1. Studies opens with the Onyx glass composer over a transit map.
    Scroll the chat to see the colours change beneath the composer or select
    **Latest** to reach the last message. Adjust composer blur, opacity and
    reflection, header blur, and the opacity and blur of menus and toasts.
@@ -95,8 +99,8 @@ controls native menu layout and timing.
 
 ### Inbox flows
 
-Open [Inbox flows](http://127.0.0.1:61019/?composer=inbox) or choose it
-under **Glass → Scenarios**. The conversation and sidebar share local sample
+Open [Inbox flows](http://127.0.0.1:61019/?composer=inbox) or choose **Prototype** and set
+**Glass → Workspace state** to **Inbox · Sentry question**. The conversation and sidebar share local sample
 data. Reload the page to start over. Nothing is sent to a bot or saved to a
 real chat.
 

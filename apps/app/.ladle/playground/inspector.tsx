@@ -326,10 +326,15 @@ export function Inspector({
           size="sm"
           onClick={() => {
             update(DEFAULTS);
-            onComposer("chat");
+
+            if (composer !== "inbox") onComposer("chat");
             onToast("clear");
           }}
-          disabled={!count && sample === "clear" && composer === "chat"}
+          disabled={
+            !count &&
+            sample === "clear" &&
+            (composer === "chat" || composer === "inbox")
+          }
         >
           <Icon name="RotateCcw" aria-hidden />
           Reset all
@@ -350,30 +355,33 @@ export function Inspector({
           <>
             {section === "Glass" && (
               <section className="lab-toasts" aria-label="Composer preview">
-                {[
-                  { title: "Scenarios", samples: STRESS_SAMPLES },
-                  { title: "Composer", samples: BASIC_SAMPLES },
-                ].map(({ title, samples }) => (
-                  <div key={title}>
-                    <h3>{title}</h3>
-                    <div className="lab-samples">
-                      {(Object.keys(samples) as ComposerSample[]).map((key) => (
-                        <Button
-                          key={key}
-                          size="sm"
-                          variant="outline"
-                          className={
-                            key === "review" ? "col-span-full" : undefined
-                          }
-                          aria-pressed={composer === key}
-                          onClick={() => onComposer(key)}
-                        >
-                          {COMPOSER_SAMPLES[key]}
-                        </Button>
-                      ))}
+                {composer !== "inbox" &&
+                  [
+                    { title: "Scenarios", samples: STRESS_SAMPLES },
+                    { title: "Composer", samples: BASIC_SAMPLES },
+                  ].map(({ title, samples }) => (
+                    <div key={title}>
+                      <h3>{title}</h3>
+                      <div className="lab-samples">
+                        {(Object.keys(samples) as ComposerSample[]).map(
+                          (key) => (
+                            <Button
+                              key={key}
+                              size="sm"
+                              variant="outline"
+                              className={
+                                key === "review" ? "col-span-full" : undefined
+                              }
+                              aria-pressed={composer === key}
+                              onClick={() => onComposer(key)}
+                            >
+                              {COMPOSER_SAMPLES[key]}
+                            </Button>
+                          ),
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
                 {composer === "inbox" && (
                   <label className="flex flex-col gap-1 text-xs text-muted-foreground">
                     Workspace state

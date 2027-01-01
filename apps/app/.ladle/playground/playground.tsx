@@ -401,19 +401,30 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
         </h1>
         {standalone && (
           <div className="lab-devices lab-views" role="group" aria-label="View">
-            {[true, false].map((live) => (
+            {(["Current app", "Prototype", "Studies"] as const).map((view) => (
               <Button
-                key={String(live)}
+                key={view}
                 variant="ghost"
                 size="sm"
-                aria-pressed={current === live}
+                aria-pressed={
+                  current
+                    ? view === "Current app"
+                    : view === (composer === "inbox" ? "Prototype" : "Studies")
+                }
                 onClick={() => {
+                  const live = view === "Current app";
+
+                  if (view === "Prototype") setComposer("inbox");
+
+                  if (view === "Studies" && composer === "inbox")
+                    setComposer("chat");
+
                   if (live !== current) setSwitched(true);
                   setCurrent(live);
                   notify({ kind: "idle" });
                 }}
               >
-                {live ? "Current app" : "Prototype"}
+                {view}
               </Button>
             ))}
           </div>
@@ -517,7 +528,9 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
                   variant="ghost"
                   aria-label="Original"
                   aria-pressed={original}
-                  disabled={!edited && composer === "chat"}
+                  disabled={
+                    !edited && (composer === "chat" || composer === "inbox")
+                  }
                   onClick={() => compare(!original)}
                 >
                   {original ? "Showing original" : "Original"}
@@ -537,7 +550,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
                   size="sm"
                   variant="outline"
                   aria-label="Toggle Glance"
-                  disabled={composer === "empty" || composer === "inbox"}
+                  disabled={composer === "empty"}
                   onClick={() => setGlanceToggle((v) => v + 1)}
                 >
                   <Icon name="ListTodo" aria-hidden />

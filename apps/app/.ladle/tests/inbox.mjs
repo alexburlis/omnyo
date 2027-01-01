@@ -58,7 +58,7 @@ export async function checkInbox(browser, url, expect) {
     await pilot.hover();
     await expect(pilot.getByText("1m")).toBeVisible();
     await pilot.click();
-    await button("Archive current chat").click();
+    await button("Archive chat").click();
     await expect(pilot).toHaveCount(0);
     await row(/^Archived/).click();
     await expect(pilot).toBeVisible();

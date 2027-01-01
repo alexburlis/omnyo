@@ -143,8 +143,52 @@ export async function WorkspaceOverlays() {
 }
 
 async function workspaceLayers(short) {
-  const { Scene } = await import("../.ladle/playground/scene");
-  const { DEFAULTS } = await import("../.ladle/playground/settings");
+  const { Reply, Recording } = await import("../.ladle/playground/reply");
+  const { NewChat } = await import("../.ladle/playground/new-chat");
+
+  const { workspaceChats, inboxProjects } =
+    await import("../.ladle/playground/inbox");
+
+  const { AppCommandProvider } =
+    await import("../src/components/commands/AppCommandProvider");
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, enabled: false } },
+  });
+
+  const chat = workspaceChats("pilot")[1];
+
+  function WorkspaceControls() {
+    const [open, setOpen] = useState(false);
+
+    return (
+      <QueryClientProvider client={client}>
+        <AppCommandProvider>
+          <button aria-label="New chat" onClick={() => setOpen(true)}>
+            New chat
+          </button>
+          <NewChat
+            open={open}
+            project="Omnyo"
+            projects={inboxProjects}
+            scenario="pilot"
+            onCreate={() => {}}
+            onClose={() => setOpen(false)}
+          />
+          <div className="op-reply-footer">
+            <Reply
+              chat={chat}
+              scenario="pilot"
+              dispatch={() => {}}
+              update={() => {}}
+            />
+          </div>
+          <Recording chat={chat} />
+        </AppCommandProvider>
+      </QueryClientProvider>
+    );
+  }
+
   const host = document.body.appendChild(document.createElement("div"));
   host.style.cssText = "position:fixed;inset:0";
   const root = createRoot(host);
@@ -189,15 +233,7 @@ async function workspaceLayers(short) {
   try {
     root.render(
       <TooltipProvider>
-        <Scene
-          settings={DEFAULTS}
-          composer="inbox"
-          example="pilot"
-          compactLayout
-          replay={0}
-          glanceToggle={0}
-          sidebarToggle={0}
-        />
+        <WorkspaceControls />
       </TooltipProvider>,
     );
     await settle();
@@ -211,23 +247,8 @@ async function workspaceLayers(short) {
       return samples;
     }
 
-    const row = host.querySelector('[data-sidebar-thread-id="2"]');
-    assertReachable(row);
-    const { x, y } = row.getBoundingClientRect();
-    row.dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        button: 2,
-        clientX: x + 24,
-        clientY: y + 8,
-      }),
-    );
-    await dismiss(await panel('[role="menu"]'));
-
     for (const selector of [
       '[data-summary="Goal"]',
-      'button[aria-label="Add context"]',
       'button[aria-label="Expand preview"]',
     ]) {
       const trigger = host.querySelector(selector);
