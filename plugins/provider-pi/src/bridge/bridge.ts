@@ -1032,8 +1032,8 @@ async function reconcileTurnOptions(
   const shellEnvOverrides =
     options.envVars && Object.keys(options.envVars).length > 0
       ? {
-          OMNYO_THREAD_ID: threadId,
           ...buildShellEnvOverrides(options.envVars),
+          OMNYO_THREAD_ID: threadId,
         }
       : undefined;
 

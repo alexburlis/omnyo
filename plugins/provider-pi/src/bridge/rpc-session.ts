@@ -330,10 +330,10 @@ export class PiRpcSession {
 
     const child = new PiRpcChild({
       cwd: this.options.cwd,
-      env: buildPiChildEnv({
-        ...(this.options.shellEnvOverrides ?? {}),
+      env: {
+        ...buildPiChildEnv(this.options.shellEnvOverrides ?? {}),
         PI_OMNYO_TOOLS_FILE: toolsFilePath,
-      }),
+      },
       args,
       onEvent: (event) => {
         if (child === this.child) this.handleEvent(event);

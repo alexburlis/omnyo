@@ -38,7 +38,7 @@ import {
   experimental_canonicalMcpUrlElicitationKey as canonicalMcpUrlElicitationKey,
   experimental_createBridgeRuntime,
   experimental_createMcpUrlElicitationCoordinator as createMcpUrlElicitationCoordinator,
-  experimental_filterBridgeChildEnvOverrides,
+  experimental_buildBridgeChildEnv,
   experimental_isPathWithinDirectory,
   experimental_mcpElicitationResponseSchema as mcpElicitationResponseSchema,
   experimental_normalizeMcpElicitation as normalizeMcpElicitation,
@@ -2273,9 +2273,18 @@ function buildSessionEnv(
   const hostEnv = withoutBridgeRuntimeEnv(process.env);
 
   return {
-    ...hostEnv,
+    ...experimental_buildBridgeChildEnv({
+      baseEnv: hostEnv,
+      envVars: envOverrides,
+      sessionThreadId: envOverrides.OMNYO_THREAD_ID,
+    }),
+    ...(hostEnv.OMNYO_CLAUDE_CODE_EXECUTABLE
+      ? { OMNYO_CLAUDE_CODE_EXECUTABLE: hostEnv.OMNYO_CLAUDE_CODE_EXECUTABLE }
+      : {}),
+    ...(envOverrides.OMNYO_CLAUDE_MODELS_URL
+      ? { OMNYO_CLAUDE_MODELS_URL: envOverrides.OMNYO_CLAUDE_MODELS_URL }
+      : {}),
     ...compactionTelemetry?.sessionEnv(hostEnv),
-    ...experimental_filterBridgeChildEnvOverrides(envOverrides),
   };
 }
 

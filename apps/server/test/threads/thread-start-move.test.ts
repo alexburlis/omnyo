@@ -25,9 +25,11 @@ import {
 } from "@omnyo/db";
 import {
   MACHINE_PING_MS,
+  turnScope,
   PERSONAL_PROJECT_ID,
   type MachineMetrics,
 } from "@omnyo/domain";
+import { appendThreadEvent } from "../../src/services/threads/thread-events.js";
 import * as pluginEvents from "../../src/services/plugins/plugin-thread-events.js";
 import {
   submissionContractSchema,
@@ -862,6 +864,72 @@ describe("moveWaitingThreadStart", () => {
           itemsPerTurn: [0],
           completeLastTurn: true,
         });
+
+        const previous = {
+          threadId: thread.id,
+          environmentId: environment.id,
+          scope: turnScope("turn-1"),
+        };
+
+        appendThreadEvent(h.deps, {
+          ...previous,
+          type: "system/git-activity",
+          data: {
+            workspacePath: source.path + "/nested",
+            activity: {
+              commits: [
+                {
+                  sha: "a".repeat(40),
+                  subject: "omitted subject",
+                  kind: "commit",
+                  branch: "main",
+                  replacedSha: null,
+                  committedAt: 1,
+                  remoteRefs: [],
+                },
+              ],
+              pushes: [],
+              remotes: [],
+            },
+          },
+        });
+        appendThreadEvent(h.deps, {
+          ...previous,
+          type: "system/userQuestion/lifecycle",
+          data: {
+            interactionId: "q1",
+            providerId: "codex",
+            providerRequestId: "request",
+            status: "resolved",
+            payload: {
+              kind: "user_question",
+              questions: [
+                {
+                  id: "q",
+                  prompt: "Which repo?",
+                  multiSelect: false,
+                  allowFreeText: true,
+                  options: [{ label: "Nested", value: "nested" }],
+                },
+              ],
+            },
+            resolution: {
+              kind: "user_answer",
+              answers: {
+                q: { selected: ["nested"], freeText: "private answer" },
+              },
+            },
+            statusReason: null,
+          },
+        });
+        appendThreadEvent(h.deps, {
+          ...previous,
+          type: "turn/plan/updated",
+          data: {
+            providerThreadId: "provider",
+            plan: [{ step: "Verify", status: "pending" }],
+          },
+        });
         seedQueuedMessage(h.deps, {
           threadId: thread.id,
           content: textInput("Next question"),
@@ -997,6 +1065,37 @@ describe("moveWaitingThreadStart", () => {
             { text: expect.stringContaining("User message 1") },
             { text: "Next question" },
           ],
+        });
+
+        if (
+          start.command.type !== "thread.start" ||
+          start.command.input[0]?.type !== "text"
+        )
+          throw new Error("Missing move history");
+        const history = start.command.input[0].text;
+        expect(history).not.toContain("omitted subject");
+        expect(history).not.toContain("private answer");
+        expect(JSON.parse(history.split("\n").at(-1)!)).toMatchObject({
+          handoff: {
+            version: 1,
+            origin: {
+              projectId: project.id,
+              hostId: ORIGIN,
+              environmentId: environment.id,
+              sourceId: source.id,
+              workspace: "folder",
+            },
+            task: {
+              plan: [{ step: "Verify", status: "pending" }],
+              userMessageSeqs: [expect.any(Number)],
+            },
+            decisions: [{ question: "Which repo?", choices: ["Nested"] }],
+            recentGitActivity: {
+              relativeDirectory: "nested",
+              commit: "a".repeat(40),
+              branch: "main",
+            },
+          },
         });
         expect(
           listQueuedThreadMessages(h.db, thread.id, { includeClaimed: true }),

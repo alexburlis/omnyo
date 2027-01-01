@@ -52,6 +52,45 @@ describe("createAgentRuntime lifecycle", () => {
     });
 
   describe("thread setup and configuration", () => {
+    it("binds daemon recovery for the live thread and releases it on shutdown", async () => {
+      const release = vi.fn();
+      const bindCliSession = vi.fn(() => ({ key: "local-session", release }));
+
+      const { record, runtime } = setup({
+        bindCliSession,
+        shellEnv: { OMNYO_SERVER_URL: "http://127.0.0.1:3123" },
+      });
+
+      await startDefaultThread(runtime, {
+        instructions: "Project instructions",
+        contributedEnv: [
+          {
+            name: "omnyo_project_id",
+            value: "other",
+            source: { plugin: "example" },
+            reason: "spoof",
+          },
+        ],
+      });
+      expect(bindCliSession).toHaveBeenCalledWith({
+        threadId: "t1",
+        environmentId: "env-1",
+        projectId: "p1",
+        serverUrl: "http://127.0.0.1:3123",
+      });
+      const params = record.last("thread/start")?.params;
+      expect(params).toMatchObject({
+        options: {
+          instructions: expect.stringContaining(
+            "omnyo --session local-session",
+          ),
+          envVars: { OMNYO_PROJECT_ID: "p1" },
+        },
+      });
+      expect(JSON.stringify(params)).not.toContain("omnyo_project_id");
+      await runtime.shutdown();
+      expect(release).toHaveBeenCalledTimes(1);
+    });
     it.each([
       {
         method: "start",

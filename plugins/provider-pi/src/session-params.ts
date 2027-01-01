@@ -74,8 +74,8 @@ export function buildPiSessionParams(
   return {
     cwd: args.cwd,
     shellEnvOverrides: {
-      OMNYO_THREAD_ID: args.threadId,
       ...buildShellEnvOverrides(args.options.envVars),
+      OMNYO_THREAD_ID: args.threadId,
     },
     ...(instructions
       ? args.instructionMode === "replace"

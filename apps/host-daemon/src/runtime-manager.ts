@@ -187,6 +187,7 @@ interface RefreshEnvironmentWorkspaceArgs {
 }
 
 export interface RuntimeManagerOptions {
+  bindCliSession?: AgentRuntimeOptions["bindCliSession"];
   hasPendingInteractiveRequest?: (threadId: string) => boolean;
   workspaceUnscopedWriterActivity?: () => number;
   workspaceIdentityDrainTimeoutMs?: number;
@@ -340,6 +341,7 @@ export class RuntimeManager {
 
     return new RuntimeManager({
       ...this.options,
+      bindCliSession: undefined,
       dataDir: args.dataDir,
       dataDirSkillsRootPath: null,
       hostWatcher: undefined,
@@ -1981,6 +1983,7 @@ export class RuntimeManager {
     const providerProcessEnv = providerProcessEnvFromShellEnv(shellEnv);
     runtime = this.createRuntime({
       workspacePath: workspace.path,
+      bindCliSession: this.options.bindCliSession,
       additionalWorkspaceWriteRoots,
       ...(args.skillConfig ? { skillRoots: args.skillConfig.skillRoots } : {}),
       ...(providerProcessEnv ? { env: providerProcessEnv } : {}),

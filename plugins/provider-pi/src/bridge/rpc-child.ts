@@ -2,14 +2,12 @@ import type { ChildProcess } from "node:child_process";
 import { PassThrough, Writable, type Readable } from "node:stream";
 import {
   experimental_createStderrTailCollector,
-  experimental_filterBridgeChildEnvOverrides,
+  experimental_buildBridgeChildEnv,
   experimental_isProviderBridgeRecording,
   experimental_killPortableProcess,
   experimental_readBoundedLines,
   experimental_recordProviderChildIo,
   experimental_spawnPortableProcess,
-  sanitizeInheritedChildProcessEnv,
-  withoutBridgeRuntimeEnv,
   type StderrTailCollector,
 } from "@omnyo/plugin-sdk/provider-bridge";
 
@@ -115,12 +113,10 @@ export function resolvePiProcessLaunch(
 export function buildPiChildEnv(
   overrides: Record<string, string>,
 ): NodeJS.ProcessEnv {
-  return {
-    ...withoutBridgeRuntimeEnv(
-      sanitizeInheritedChildProcessEnv({ env: process.env }),
-    ),
-    ...experimental_filterBridgeChildEnvOverrides(overrides),
-  };
+  return experimental_buildBridgeChildEnv({
+    envVars: overrides,
+    sessionThreadId: overrides.OMNYO_THREAD_ID,
+  });
 }
 
 type PiRpcChildPhase =
