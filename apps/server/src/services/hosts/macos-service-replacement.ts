@@ -22,7 +22,7 @@ import {
   reserveServerUpdateDrain,
 } from "../system/server-update-drain.js";
 import { countRunningThreadsForAppUpdate } from "../threads/thread-runtime-display.js";
-import { isMacosLaunchAgentRepairPending } from "./macos-permission-catcher.js";
+import { isMacosLaunchAgentRepairPending } from "./macos-launch-agent-repair.js";
 import { resolvePrimaryHostId } from "./primary-host.js";
 
 const bundle = "/Applications/Omnyo.app";

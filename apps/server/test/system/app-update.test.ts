@@ -13,7 +13,11 @@ import {
   type SourceUpdateCheck,
 } from "@omnyo/config/app-update";
 import { registerHostRpcResponder } from "../helpers/host-rpc.js";
-import { seedHostSession, seedPrimaryHost } from "../helpers/seed.js";
+import {
+  seedHostSession,
+  seedPrimaryHost,
+  seedThreadFixture,
+} from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 import {
   clearPendingMacosLaunchAgentRepair,
@@ -22,7 +26,12 @@ import {
   resumeMacosLaunchAgentRepair,
   scheduleMacosLaunchAgentRepairWhenIdle,
   stopMacosLaunchAgentRepairs,
-} from "../../src/services/hosts/macos-permission-catcher.js";
+} from "../../src/services/hosts/macos-launch-agent-repair.js";
+import {
+  isServerUpdateDraining,
+  reserveServerUpdateDrain,
+  updateDrainWait,
+} from "../../src/services/system/server-update-drain.js";
 import { ApiError } from "../../src/errors.js";
 import { createAppUpdateService } from "../../src/services/system/app-update.js";
 import type { PrivateDeliveryGuard } from "../../src/services/system/private-delivery-guard.js";
@@ -2264,7 +2273,7 @@ describe("public coordinator updates", () => {
     if (primary) seedPrimaryHost(harness.deps, host.id);
 
     const restarts: boolean[] = [];
-    const replies: Array<"held" | "configured"> = [];
+    const replies: Array<"held" | "configured" | "failed"> = [];
     registerHostRpcResponder(harness, {
       hostId: host.id,
       sessionId: session.id,
@@ -2273,6 +2282,14 @@ describe("public coordinator updates", () => {
           throw new Error(command.type);
         restarts.push(command.restart);
         const reply = replies.shift();
+
+        if (reply === "failed") {
+          return {
+            ok: false,
+            errorCode: "repair_failed",
+            errorMessage: "Cannot restart",
+          };
+        }
 
         if (reply === "held") {
           return {
@@ -2305,7 +2322,7 @@ describe("public coordinator updates", () => {
       hostId: host.id,
       restarts,
       replies,
-      request: (mode: "auto" | "now") =>
+      request: (mode: "auto" | "now" | "drain" | "cancel") =>
         harness.app.request(
           `/api/v1/hosts/${host.id}/macos-permissions/repair-launch-agent`,
           {
@@ -2334,6 +2351,124 @@ describe("public coordinator updates", () => {
 
     return { launcher, service };
   }
+
+  it("pauses new turns across machines only on request, and cancellation releases just its own hold", async () => {
+    await withTestHarness(async (harness) => {
+      const { deps } = harness;
+      const local = setupRepair(harness);
+
+      const { host: remote } = seedThreadFixture(harness, {
+        thread: { status: "active" },
+      });
+
+      try {
+        expect((await local.request("drain")).status).toBe(409);
+        expect(await (await local.request("auto")).json()).toMatchObject({
+          status: "scheduled_when_idle",
+          activeThreadCount: 1,
+        });
+        expect(isServerUpdateDraining(deps, remote.id)).toBe(false);
+
+        for (const attempt of [1, 2]) {
+          const response = await local.request("drain");
+          expect(response.status, String(attempt)).toBe(200);
+          expect(await response.json()).toMatchObject({
+            status: "draining",
+            launchAgentRepair: {
+              pendingWhenIdle: true,
+              activeThreadCount: 1,
+              queue: { scope: "coordinator", paused: true },
+            },
+          });
+          expect(isServerUpdateDraining(deps, remote.id)).toBe(true);
+          expect(updateDrainWait(deps.db)).toEqual({
+            kind: "server-update",
+            serviceRestart: true,
+          });
+        }
+
+        expect(
+          await maybeRunPendingMacosLaunchAgentRepair(deps, local.hostId),
+        ).toBe(false);
+        const release = reserveServerUpdateDrain(deps.db);
+
+        try {
+          expect(await (await local.request("cancel")).json()).toEqual({
+            status: "cancelled",
+            launchAgentRepair: { pendingWhenIdle: false, activeThreadCount: 1 },
+          });
+          expect(isServerUpdateDraining(deps)).toBe(true);
+          expect(updateDrainWait(deps.db)).toEqual({ kind: "server-update" });
+        } finally {
+          release();
+        }
+
+        expect(isServerUpdateDraining(deps)).toBe(false);
+        expect(local.restarts).toEqual([false]);
+        resumeMacosLaunchAgentRepair(deps);
+        expect(isMacosLaunchAgentRepairPending(deps.db, local.hostId)).toBe(
+          false,
+        );
+      } finally {
+        stopMacosLaunchAgentRepairs(deps.db);
+      }
+    });
+  });
+
+  it("limits a worker drain to that worker and releases it on a no-op repair", async () => {
+    await withTestHarness(async (harness) => {
+      const { deps } = harness;
+      const local = setupRepair(harness);
+      const worker = setupRepair(harness, false);
+
+      try {
+        scheduleMacosLaunchAgentRepairWhenIdle(deps, worker.hostId);
+        expect((await worker.request("drain")).status).toBe(200);
+        expect(isServerUpdateDraining(deps, local.hostId)).toBe(false);
+        expect(isServerUpdateDraining(deps, worker.hostId)).toBe(true);
+        worker.replies.push("configured");
+        expect(
+          await maybeRunPendingMacosLaunchAgentRepair(deps, worker.hostId),
+        ).toBe(true);
+        expect(worker.restarts).toEqual([true]);
+        expect(isServerUpdateDraining(deps, worker.hostId)).toBe(false);
+      } finally {
+        stopMacosLaunchAgentRepairs(deps.db);
+      }
+    });
+  });
+
+  it.each(["disconnect", "failed"] as const)(
+    "releases a paused worker after %s",
+    async (failure) => {
+      await withTestHarness(async (harness) => {
+        const { deps, hub } = harness;
+        setupRepair(harness);
+        const worker = setupRepair(harness, false);
+
+        try {
+          scheduleMacosLaunchAgentRepairWhenIdle(deps, worker.hostId);
+          expect((await worker.request("drain")).status).toBe(200);
+
+          if (failure === "disconnect")
+            hub.unregisterDaemon(hub.getDaemonSessionIdForHost(worker.hostId)!);
+          else worker.replies.push(failure);
+          expect(
+            await maybeRunPendingMacosLaunchAgentRepair(deps, worker.hostId),
+          ).toBe(false);
+          expect(isServerUpdateDraining(deps, worker.hostId)).toBe(false);
+          expect(isMacosLaunchAgentRepairPending(deps.db, worker.hostId)).toBe(
+            false,
+          );
+          expect(worker.restarts).toEqual(
+            failure === "disconnect" ? [] : [true],
+          );
+        } finally {
+          stopMacosLaunchAgentRepairs(deps.db);
+        }
+      });
+    },
+  );
 
   it("keeps a queued Mac repair from restarting the coordinator while a public update waits for idle", async () => {
     const { launcher, service } = setupPublicUpdate();
@@ -2411,11 +2546,14 @@ describe("public coordinator updates", () => {
       try {
         expect((await local.request("now")).status).toBe(200);
         vi.advanceTimersByTime(36_000);
+        expect(isServerUpdateDraining(harness.deps)).toBe(true);
         expect((await local.request("now")).status).toBe(409);
         vi.advanceTimersByTime(24_000);
+        expect(isServerUpdateDraining(harness.deps)).toBe(false);
         expect((await local.request("now")).status).toBe(200);
         expect(local.restarts).toEqual([true, true]);
       } finally {
+        stopMacosLaunchAgentRepairs(harness.deps.db);
         vi.useRealTimers();
         service.dispose();
       }

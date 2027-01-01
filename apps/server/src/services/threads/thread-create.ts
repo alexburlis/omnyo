@@ -100,7 +100,7 @@ import {
 import { assertValidParentThread } from "./thread-parent.js";
 import { resolveNewThreadClaudeProfile } from "../providers/claude-profiles.js";
 import {
-  machineCameFromDefault,
+  requestedMachineChoice,
   type ThreadCreateServiceRequestInput,
   type ThreadCreateServiceRequest,
 } from "./thread-create-request.js";
@@ -539,6 +539,7 @@ function requireLiveSourceThread(
 
 type CreatePendingThreadArgs = CreateProvisioningThreadArgs & {
   environmentIntent: ThreadProvisionEnvironmentIntent;
+  queueOnPressure: boolean;
   sendAt: number | undefined;
 };
 
@@ -580,6 +581,7 @@ function preparePendingThreadStart(
     titleProvided:
       Boolean(args.request.title) || args.request.originKind === "handoff",
     machinePinned: args.request.machinePinned,
+    ...(args.queueOnPressure ? { queueOnPressure: true } : {}),
     ...(args.request.claudeProfile?.kind === "unprofiled"
       ? { unprofiled: true }
       : {}),
@@ -1214,6 +1216,8 @@ export async function createThreadFromRequest(
       );
   }
 
+  const machineChoice = requestedMachineChoice(requestInput.environment);
+
   const request: ThreadCreateServiceRequest = {
     ...requestRest,
     ownerUserId,
@@ -1233,7 +1237,7 @@ export async function createThreadFromRequest(
       requestInput.claudeProfile?.kind === "profile" ||
       getActiveCallerHostScope()?.source === "machine" ||
       hierarchyParentThreadId !== undefined ||
-      !machineCameFromDefault(requestInput.environment),
+      machineChoice !== "default",
     providerId,
     titleFallback: null,
   };
@@ -1324,18 +1328,28 @@ export async function createThreadFromRequest(
     );
   }
 
-  const deferPressure =
+  const canWaitForCapacity =
     childHostId !== null &&
-    !request.machinePinned &&
     !request.idle &&
     !sharedHost &&
-    options.providerInput === undefined &&
+    options.providerInput === undefined;
+
+  const queueOnPressure =
+    canWaitForCapacity &&
+    machineChoice === "explicit" &&
+    originKind === null &&
+    parentThread === null;
+
+  const deferForOverflow =
+    canWaitForCapacity &&
+    !request.machinePinned &&
     !request.input.some(referencesMachineFile) &&
     overflowHookActive() &&
     overflowRoute(deps.db, childHostId).kind === "explicit";
 
   if (childHostId !== null) {
-    if (!deferPressure) deps.hub.machineHealth.assertCanStart(childHostId);
+    if (!queueOnPressure && !deferForOverflow)
+      deps.hub.machineHealth.assertCanStart(childHostId);
     await ensureHostSessionReadyForWork(deps, { hostId: childHostId });
   }
 
@@ -1467,7 +1481,7 @@ export async function createThreadFromRequest(
   const placedHostId = hostIdForEnvironmentIntent(deps, environmentIntent);
 
   if (
-    deferPressure &&
+    deferForOverflow &&
     (!canRouteStart(deps.db, request.projectId, environmentIntent) ||
       childHostId !== placedHostId)
   ) {
@@ -1569,6 +1583,7 @@ export async function createThreadFromRequest(
   const createArgs = {
     environmentId,
     environmentIntent,
+    queueOnPressure,
     executionDefaults: applyNewThreadApprovalDefault(deps.providerRegistry, {
       settings: getAppSettings(deps.db),
       providerId: request.providerId,

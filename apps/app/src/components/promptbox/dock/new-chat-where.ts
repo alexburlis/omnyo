@@ -1,6 +1,7 @@
 import type { GitCheckoutRef, Host } from "@omnyo/domain";
 import type {
   CreateThreadEnvironmentArgs,
+  MachineChoice,
   WorkspaceArgs,
 } from "@omnyo/server-contract";
 import type { ExperimentalComposerSelection } from "@omnyo/plugin-sdk";
@@ -67,6 +68,17 @@ function workspaceOf(workspace: WorkspaceArgs): NewChatWorkspace {
 
 function defaultWorkspace(projectless: boolean): NewChatWorkspace {
   return projectless ? { kind: "personal" } : { kind: "checkout" };
+}
+
+export function supportsAutomaticMachine(
+  workspace: WorkspaceArgs,
+  checkoutPath?: string,
+): boolean {
+  return (
+    workspace.type !== "unmanaged" ||
+    (workspace.branch === undefined &&
+      (workspace.path === null || workspace.path === checkoutPath))
+  );
 }
 
 export function describeWhere(
@@ -186,6 +198,7 @@ export function wherePickSelection(
   where: NewChatWhere,
   pick: WherePick,
   defaultThreadMachineId: string | null,
+  machineChoice?: MachineChoice,
 ): ExperimentalComposerSelection | null {
   if (pick.kind === "hostless") {
     return {
@@ -220,9 +233,19 @@ export function wherePickSelection(
       ? where.machine.hostId
       : defaultThreadMachineId;
 
-  return hostId === null
-    ? null
-    : { environment: hostEnvironment(hostId, pick.workspace) };
+  if (hostId === null) return null;
+
+  const environment = hostEnvironment(hostId, pick.workspace);
+
+  if (
+    machineChoice === "default" &&
+    environment.type === "host" &&
+    supportsAutomaticMachine(environment.workspace)
+  ) {
+    environment.machineChoice = "default";
+  }
+
+  return { environment };
 }
 
 function offlineFor(lastSeenAt: number, now: number): string {
@@ -263,12 +286,14 @@ export function describeMachineSwitch({
   projectName,
   defaultHost,
   resolvedHostId,
+  automatic,
   hostsWithProject,
   now,
 }: {
   projectName: string;
   defaultHost: Host | null;
   resolvedHostId: string | null;
+  automatic?: boolean;
   hostsWithProject: readonly Host[];
   now: number;
 }): string | null {
@@ -285,7 +310,9 @@ export function describeMachineSwitch({
 
   if (resolved === undefined) return null;
 
-  const switched = `${projectName} isn't on the ${defaultHost.name}, so it runs on the ${resolved.name}.`;
+  const switched = automatic
+    ? `${projectName} isn't on the ${defaultHost.name}.`
+    : `${projectName} isn't on the ${defaultHost.name}, so it runs on the ${resolved.name}.`;
 
   const offlineOthers = hostsWithProject.filter(
     (host) => host.id !== resolved.id && host.status !== "connected",

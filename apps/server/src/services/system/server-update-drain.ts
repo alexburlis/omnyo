@@ -1,4 +1,5 @@
 import type { DbConnection } from "@omnyo/db";
+import type { QueuedMessageWaitingOn } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
 
 type UpdateAdmissionDeps = Pick<AppDeps, "db">;
@@ -6,6 +7,32 @@ type UpdateAdmissionDeps = Pick<AppDeps, "db">;
 const drainingOwners = new WeakMap<DbConnection, Set<string | symbol>>();
 
 const drainingHosts = new WeakMap<DbConnection, Map<string, symbol>>();
+
+const serviceRestart = Symbol("macOS service restart");
+
+export function updateDrainWait(
+  db: DbConnection,
+  hostId: string | null = null,
+): QueuedMessageWaitingOn {
+  const restarting =
+    drainingOwners.get(db)?.has(serviceRestart) ||
+    (hostId !== null && drainingHosts.get(db)?.get(hostId) === serviceRestart);
+
+  return restarting
+    ? { kind: "server-update", serviceRestart: true }
+    : { kind: "server-update" };
+}
+
+export function reserveServiceRestartDrain(
+  db: DbConnection,
+  hostId: string | null,
+): () => void {
+  if (hostId !== null)
+    return reserveHostUpdateDrain(db, hostId, serviceRestart);
+  setServerUpdateDraining(db, true, serviceRestart);
+
+  return () => setServerUpdateDraining(db, false, serviceRestart);
+}
 
 const startingHosts = new WeakMap<DbConnection, Set<string>>();
 
@@ -41,13 +68,13 @@ export function reserveHostStartupDrain(
 export function reserveHostUpdateDrain(
   db: DbConnection,
   hostId: string,
+  owner = Symbol(hostId),
 ): () => void {
   const hosts = drainingHosts.get(db) ?? new Map<string, symbol>();
   drainingHosts.set(db, hosts);
 
   if (hosts.has(hostId))
     throw new Error("The machine already has an update in progress");
-  const owner = Symbol(hostId);
   hosts.set(hostId, owner);
 
   return () => {

@@ -10,6 +10,7 @@ import type {
   CreateThreadEnvironmentArgs,
   CreateThreadRequest,
   EnvironmentArgs,
+  MachineChoice,
   ProviderEnvironmentArgs,
 } from "@omnyo/server-contract";
 import type { InboxActor } from "../inbox/actor.js";
@@ -64,23 +65,27 @@ export interface ThreadCreateServiceRequest extends Omit<
   visibility: ThreadVisibility;
 }
 
-export function machineCameFromDefault(
+export function requestedMachineChoice(
   environment: CreateThreadEnvironmentArgs,
-): boolean {
+): MachineChoice | "fixed" {
   switch (environment.type) {
     case "project-default":
-      return true;
+      return "default";
+    case "reuse":
+      return "fixed";
     case "host":
-      return (
-        environment.hostId === undefined ||
-        environment.machineChoice === "default"
-      );
+      if (environment.hostId === undefined) return "default";
+      break;
     case "provider":
-      return (
+      if (
         environment.machine === undefined ||
         environment.machineChoice === "default"
-      );
-    case "reuse":
-      return false;
+      )
+        return "default";
+
+      if (environment.machine.type === "new") return "fixed";
+      break;
   }
+
+  return environment.machineChoice ?? "fixed";
 }

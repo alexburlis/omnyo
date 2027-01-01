@@ -276,10 +276,13 @@ describe("NewThreadPromptBoxUI desktop composer", () => {
 });
 
 describe("NewThreadPromptBoxUI attachment submission", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it.each(["", "Review this image"])(
     "submits immediately while an image uploads with prompt %j",
     (value) => {
       const onSubmit = vi.fn();
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pending-upload");
       const file = new File(["image"], "screenshot.png", { type: "image/png" });
 
       render(

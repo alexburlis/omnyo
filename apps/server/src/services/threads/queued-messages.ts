@@ -744,8 +744,11 @@ function describeCoreWait(waitingOn: QueuedMessageWaitingOn | null): string {
     case "superseded":
       return "a newer message was sent after it";
     case "server-update":
-      return "an update is in progress";
+      return waitingOn.serviceRestart
+        ? "the service is restarting"
+        : "an update is in progress";
     case "time":
+      return waitingOn.reason ?? "the message is scheduled for later";
     case "thread-busy":
     case undefined:
       return "the thread is already running a turn";

@@ -49,9 +49,8 @@ export function resolveRootComposeThreadEnvironment(
       environmentProviderId: provider.id,
       ...(machine === null ? {} : { machine }),
       inputs,
-      ...(machine?.type === "existing" &&
-      args.providerMachineChoice === "default"
-        ? { machineChoice: "default" as const }
+      ...(machine?.type === "existing" && args.providerMachineChoice
+        ? { machineChoice: args.providerMachineChoice }
         : {}),
     };
   }
