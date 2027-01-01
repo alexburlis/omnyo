@@ -259,9 +259,22 @@ describe("chat startup", () => {
     expect(screen.queryByText("Provisioned thread")).toBeNull();
     expect(screen.queryByText(notice)).toBeNull();
     fireEvent.click(summary);
-    expect(await screen.findByText("Provisioned thread")).toBeTruthy();
-    expect(screen.getByText(notice)).toBeTruthy();
+
+    const setup = await screen.findByRole("button", {
+      name: "Chat setup complete",
+    });
+
+    const features = screen.getByRole("button", {
+      name: "Experimental features enabled",
+    });
+
     expect(screen.getByText("pnpm test")).toBeTruthy();
+    expect(screen.queryByText(notice)).toBeNull();
+    fireEvent.click(features);
+    expect(await screen.findByText(notice)).toBeTruthy();
+    fireEvent.click(setup);
+    expect(await screen.findByText(/Running setup/)).toBeTruthy();
+    expect(screen.getByText("Checks passed")).toBeTruthy();
   });
 
   it("keeps live setup, failures and actionable warnings visible in Minimalist", () => {

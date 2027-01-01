@@ -68,6 +68,25 @@ function routineMessage(row: Message): boolean {
   }
 }
 
+export function startupActivity(row: Row) {
+  if (
+    row.kind !== "system" ||
+    row.systemKind !== "operation" ||
+    row.status !== "completed"
+  )
+    return null;
+
+  if (row.operationKind === "thread-provisioning") return "setup";
+
+  if (
+    row.operationKind === "warning" &&
+    row.title.startsWith("Under-development features enabled:")
+  )
+    return "features";
+
+  return null;
+}
+
 function routine(row: Row): boolean {
   switch (row.kind) {
     case "conversation":
@@ -83,10 +102,8 @@ function routine(row: Row): boolean {
       if (row.status !== "completed") return false;
 
       return (
-        row.operationKind === "thread-provisioning" ||
+        startupActivity(row) !== null ||
         row.operationKind === "compaction" ||
-        (row.operationKind === "warning" &&
-          row.title.startsWith("Under-development features enabled:")) ||
         (row.operationKind === "generic" &&
           row.activityRef?.kind === "child" &&
           row.activityRef.state === "finished")
