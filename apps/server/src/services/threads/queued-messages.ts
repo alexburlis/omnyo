@@ -1,3 +1,4 @@
+import { getReturnedStart, acceptsReturnedStart } from "./overflow-recovery.js";
 import { assertIdlePlacement, assertIdleDraft } from "./idle-move-state.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
 import {
@@ -180,12 +181,15 @@ export function createAutomaticQueuedMessageGroupEligibility(
   const activeTurnId = getActiveTurnId(deps, args.thread.id);
   const paused = hasPausedQueue(deps.db, args.thread.id);
 
+  const returned = getReturnedStart(deps.db, args.thread.id);
+
   const startsOwnTurn =
     args.thread.status === "idle" ||
     args.thread.status === "pending" ||
     args.thread.status === "error";
 
   return (group) =>
+    acceptsReturnedStart(returned, group[0]?.id) &&
     (startsOwnTurn ||
       findWaitsByDispatchQueuedMessage(
         deps.db,
@@ -607,6 +611,14 @@ function claimQueuedThreadMessageForSend(
     throw new ApiError(404, "invalid_request", "Queued message not found");
   }
 
+  if (
+    !acceptsReturnedStart(
+      getReturnedStart(deps.db, args.threadId),
+      args.queuedMessageId,
+    )
+  )
+    return [];
+
   const claimedQueuedMessages = claimQueuedThreadMessageGroup(
     deps.db,
     deps.hub,
@@ -870,6 +882,23 @@ export async function sendQueuedMessageNow(
   assertOrdinaryThread(deps.db, args.threadId);
   const row = getQueuedThreadMessage(deps.db, args.queuedMessageId);
 
+  if (row?.threadId === args.threadId) {
+    const returned = getReturnedStart(deps.db, args.threadId);
+
+    if (
+      returned &&
+      (row.payloadKind === "retry" || !acceptsReturnedStart(returned, row.id))
+    ) {
+      if (acceptsReturnedStart(returned, row.id))
+        requestQueuedMessageDispatch(deps, {
+          kind: "thread-ready",
+          threadId: args.threadId,
+        });
+
+      return { delivery: "queued", queuedMessage: toThreadQueuedMessage(row) };
+    }
+  }
+
   if (
     args.overrideFailures &&
     row !== null &&
@@ -955,6 +984,7 @@ export function releaseFailurePauseForQueuedRecovery(
         row.threadId !== args.threadId ||
         row.claimedAt !== null ||
         row.claimToken !== null ||
+        !acceptsReturnedStart(getReturnedStart(tx, args.threadId), row.id) ||
         !isQueuedMessageHeldByFailurePause(tx, row)
       )
         return false;
@@ -1167,11 +1197,16 @@ export async function sendNextQueuedMessageIfPresent(
     return false;
   }
 
+  const returned = getReturnedStart(deps.db, args.threadId);
+
+  if (returned?.cleanup) return false;
+
   if (
-    (initialThread.status === "pending" &&
+    !returned &&
+    ((initialThread.status === "pending" &&
       !initialThread.originKind &&
       !initialThread.sourceThreadId) ||
-    initialThread.status === "idle"
+      initialThread.status === "idle")
   ) {
     if (await placeComposerStart(deps, initialThread)) return true;
     initialThread = getThread(deps.db, args.threadId);

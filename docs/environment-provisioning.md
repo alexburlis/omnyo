@@ -7,7 +7,7 @@ Placement validates the selected provider, reserves the environment, and asks th
 Creation adds five fields to `environments`:
 
 - `ownerThreadId` identifies the thread preparing the row before attachment. The engine sets `threads.environmentId` and clears the owner in one transaction. Cancellation before attachment and exclusive checkout admission exercise this ownership.
-- `attempt` identifies a create attempt. An explicit retry cleans the previous attempt and reuses the row with an incremented attempt. Tests cover restart with the same path key, explicit retry on the same row, and rejecting writes from an older attempt.
+- `attempt` identifies a create attempt. An explicit retry with the same provider cleans the previous attempt and reuses the row with an incremented attempt. Tests cover restart with the same path key, explicit retry on the same row, and rejecting writes from an older attempt.
 - `claimPath` reserves a path before the provider mutates it. Concurrent checkout tests prove that another thread cannot claim it and that failed cleanup retains the claim until removal succeeds.
 - `statusMessage` holds current progress or the terminal creation error.
 - `pendingLog` buffers provider output until it is appended to the thread transcript.
@@ -15,6 +15,18 @@ Creation adds five fields to `environments`:
 There is no parallel provisioning phase, attached flag, rejected-path flag, transient-failure counter, or automatic create retry ladder. A rejected foreign path records an error and completed teardown without handing that path to removal. Creation failures are terminal. Cleanup failures still use the existing teardown status, attempt, message, and retry deadline. Setup failure can be retried on the same environment without recreating its workspace.
 
 Cancellation waits for the active create to settle before removing its resources. After attachment, the engine cancels daemon setup. Shared environments remain until their last live thread leaves; retirement uses the provider's existing grace period. Provider ownership checks continue to protect cleanup, and pending cleanup survives provider unavailability and server restart.
+
+## Returning to the original machine
+
+If automatic placement fails before an agent accepts the input, the coordinator restores the original destination and saves one retry at the front of the queue. The same transaction records the retry ID and the failed workspace’s identity in the existing placement metadata. A return before reservation has no workspace dependency.
+
+The environment engine owns cleanup. Discovery registers due work with the existing operation registry and cleanup queue. Each host can make progress independently within the global limit. A cancellation waits for the captured attempt, and a late result cannot complete a different attempt. A stalled operation keeps its slot until it settles.
+
+The queue and the composer read the same dependency. Until cleanup settles, the returned message keeps its place without taking a start slot. The composer shows the machine, any scheduled retry time and when cleanup needs attention. Elapsed time can change the notice. It cannot authorize removal or another start. Settlement wakes normal admission, including capacity and scheduling checks.
+
+Changing providers requires a destroyed, removed preparation with no warning, outstanding claim, resource, retirement deadline or attachment. Reservation releases its owner and inserts a fresh row in one transaction. The old row retains its provider identity. A replacement plugin cannot claim an existing provider’s reservation.
+
+## Startup context
 
 The thread owns its startup request in `threads.startup_context`:
 

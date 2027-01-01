@@ -1,3 +1,7 @@
+import {
+  environmentAttemptSchema,
+  type EnvironmentAttempt,
+} from "../environments/environment-attempt.js";
 import { z } from "zod";
 import {
   createThreadProvisioningId,
@@ -137,6 +141,7 @@ type ThreadProvisionOperationPayload = z.infer<
 >;
 
 interface ThreadProvisioningState {
+  overflowReservation?: EnvironmentAttempt;
   environmentId: string | null;
   provisionEventSequence: number | null;
   provisioningId: string;
@@ -151,6 +156,7 @@ export interface ThreadProvisionContext {
 export const persistedThreadProvisionContextSchema = z.object({
   request: threadProvisionCommonPayloadSchema,
   state: z.object({
+    overflowReservation: environmentAttemptSchema.optional(),
     environmentId: z.string().nullable(),
     provisionEventSequence: z.number().nullable(),
     provisioningId: z.string(),

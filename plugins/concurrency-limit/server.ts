@@ -1769,6 +1769,7 @@ export default async function concurrencyLimitPlugin(
       userId: string | null;
       hostId: string | null;
       checkoutKey: string | null;
+      claimed: { id: string; updatedAt: number } | null;
       timer: ReturnType<typeof setTimeout>;
     }
   >();
@@ -2404,6 +2405,11 @@ export default async function concurrencyLimitPlugin(
   }
 
   api.events.on("message.queued", async ({ entry }) => {
+    const claimed = starts.get(entry.threadId)?.claimed;
+
+    if (claimed?.id === entry.id && entry.updatedAt <= claimed.updatedAt)
+      return;
+
     if (
       (entry.sendAt ?? 0) > Date.now() ||
       entry.waitingOn?.kind !== "plugin" ||
@@ -2565,7 +2571,7 @@ export default async function concurrencyLimitPlugin(
       threadId,
       host,
       occupied,
-      dispatch && { canOverflow },
+      dispatch && { canOverflow, entry: dispatch.queuedMessages[0] },
       checkoutKey,
     );
   }
@@ -2574,7 +2580,14 @@ export default async function concurrencyLimitPlugin(
     threadId: string,
     host: { id: string; name: string } | null,
     occupied: ReturnType<typeof occupiedSlots>,
-    dispatch: false | { canOverflow: boolean },
+    dispatch:
+      | false
+      | {
+          canOverflow: boolean;
+          entry:
+            | MessageDispatchHookContext["queuedMessages"][number]
+            | undefined;
+        },
     checkoutKey: string | null = null,
   ): DispatchReadiness {
     const team = api.experimental_team;
@@ -2721,15 +2734,25 @@ export default async function concurrencyLimitPlugin(
         checkoutKeyByThreadId.set(threadId, checkoutKey);
       }
 
+      const current = starts.get(threadId);
+      const { entry } = dispatch;
+
+      const claimed = entry
+        ? { id: entry.id, updatedAt: entry.updatedAt }
+        : null;
+
       if (
-        starts.get(threadId)?.hostId !== hostId ||
-        starts.get(threadId)?.checkoutKey !== checkoutKey
+        current?.hostId !== hostId ||
+        current?.checkoutKey !== checkoutKey ||
+        current?.claimed?.id !== claimed?.id ||
+        current?.claimed?.updatedAt !== claimed?.updatedAt
       ) {
         releaseStart(threadId);
 
         if (userId !== null) lastAdmission.set(userId, ++admissionOrder);
 
         const timer = setTimeout(() => {
+          if (starts.get(threadId)?.timer !== timer) return;
           releaseStart(threadId);
           void api.experimental_hooks
             .recheck("message.dispatch")
@@ -2741,7 +2764,7 @@ export default async function concurrencyLimitPlugin(
         }, RESERVATION_MS);
 
         timer.unref();
-        starts.set(threadId, { userId, hostId, checkoutKey, timer });
+        starts.set(threadId, { userId, hostId, checkoutKey, timer, claimed });
       }
     }
 

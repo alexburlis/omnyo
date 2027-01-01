@@ -1,3 +1,4 @@
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { createOmnyoSdk } from "@omnyo/sdk/core";
 import { createHttpTransport } from "@omnyo/sdk/node";
 import { appendThreadProvisioningEvent } from "../../../src/services/threads/thread-events.js";
@@ -1125,6 +1126,98 @@ describe("core environment orchestration", () => {
       expect(getThread(harness.db, fixture.thread.id)?.environmentId).toBe(
         target.id,
       );
+    }));
+
+  it.each(["removed", "failed"] as const)(
+    "ignores %s from a superseded teardown",
+    async (status) =>
+      withTestHarness(async (harness) => {
+        const gate = createDeferredPromise<void>();
+        const entered = createDeferredPromise<void>();
+
+        const fixture = setup(harness, {
+          policy: { retireGraceMs: 0 },
+          remove: async () => {
+            entered.resolve();
+            await gate.promise;
+
+            return status === "removed"
+              ? { status }
+              : { status, message: "old failure" };
+          },
+        });
+
+        fixture.ask();
+        await fixture.settled();
+        const id = fixture.attach();
+        const removing = sweepProviderEnvironment(harness.deps, id);
+
+        try {
+          await entered.promise;
+          harness.db
+            .update(environments)
+            .set({ teardownAttempt: 2, resource: { owner: "next" } })
+            .where(eq(environments.id, id))
+            .run();
+        } finally {
+          gate.resolve();
+          await removing;
+        }
+
+        expect(getEnvironment(harness.db, id)).toMatchObject({
+          teardownStatus: "running",
+          teardownAttempt: 2,
+          teardownMessage: null,
+          resource: { owner: "next" },
+        });
+      }),
+  );
+  it("discovers newly due work on another host while removal is stalled", async () =>
+    withTestHarness(async (harness) => {
+      const gate = createDeferredPromise<void>();
+      const calls: Array<string | null> = [];
+
+      const fixture = setup(harness, {
+        policy: { retireGraceMs: 0 },
+        remove: async ({ hostId }) => {
+          calls.push(hostId);
+
+          if (hostId === fixture.host.id) await gate.promise;
+
+          return { status: "removed" };
+        },
+      });
+
+      fixture.ask();
+      await fixture.settled();
+      const first = fixture.attach();
+
+      try {
+        await sweepProviderLifecycles(harness.deps, { background: true });
+        await expect.poll(() => calls).toEqual([fixture.host.id]);
+        const { host } = seedHostSession(harness.deps, { id: "host_next" });
+
+        const second = seedEnvironment(harness.deps, {
+          hostId: host.id,
+          projectId: fixture.context.project.id,
+          environmentProviderId: fixture.record.provider.id,
+          environmentProviderPluginId: fixture.record.pluginId,
+          providerOwnsPath: true,
+          path: "/tmp/next",
+        });
+
+        await sweepProviderLifecycles(harness.deps, { background: true });
+        await expect
+          .poll(() => getEnvironment(harness.db, second.id)?.teardownStatus)
+          .toBe("removed");
+        expect(calls).toEqual([fixture.host.id, host.id]);
+        expect(getEnvironment(harness.db, first)?.teardownStatus).toBe(
+          "running",
+        );
+      } finally {
+        gate.resolve();
+        await sweepProviderEnvironment(harness.deps, first);
+      }
     }));
 
   it.each(["removal", "cancellation"])(
@@ -3036,59 +3129,77 @@ describe("existing-path provider selection", () => {
       expect(remove).toHaveBeenCalledTimes(1);
     }));
 
-  it("keeps the existing cleanup metadata when creation races with another attachment", async () =>
-    withTestHarness(async (harness) => {
-      const remove = vi.fn<PluginEnvironmentProviderDeclaration["remove"]>(
-        async () => ({ status: "removed" }),
-      );
+  it.each([true, false])(
+    "adopts a competing attachment only with matching cleanup rights (ownsPath=%s)",
+    async (ownsPath) =>
+      withTestHarness(async (harness) => {
+        const remove = vi.fn<PluginEnvironmentProviderDeclaration["remove"]>(
+          async () => ({ status: "removed" }),
+        );
 
-      const fixture = setup(harness, {
-        create: async () => ({
-          status: "created",
+        const fixture = setup(harness, {
+          create: async () => ({
+            status: "created",
+            path: "/tmp/existing",
+            ownsPath,
+            resource: { adopted: true },
+          }),
+          remove,
+          policy: { retireGraceMs: 0 },
+        });
+
+        const existing = seedEnvironment(harness.deps, {
+          projectId: fixture.context.project.id,
+          hostId: fixture.host.id,
           path: "/tmp/existing",
-          ownsPath: false,
-          resource: { adopted: true },
-        }),
-        remove,
-        policy: { retireGraceMs: 0 },
-      });
+          providerOwnsPath: true,
+          environmentProviderId: fixture.record.provider.id,
+          environmentProviderPluginId: "test",
+          environmentProviderInstanceKey: "original-key",
+          mergeBaseBranch: "release",
+        });
 
-      const existing = seedEnvironment(harness.deps, {
-        projectId: fixture.context.project.id,
-        hostId: fixture.host.id,
-        path: "/tmp/existing",
-        providerOwnsPath: true,
-        environmentProviderId: fixture.record.provider.id,
-        environmentProviderPluginId: "test",
-        environmentProviderInstanceKey: "original-key",
-        mergeBaseBranch: "release",
-      });
+        harness.db
+          .update(environments)
+          .set({ resource: { original: true } })
+          .where(eq(environments.id, existing.id))
+          .run();
+        fixture.ask();
+        await fixture.settled();
 
-      harness.db
-        .update(environments)
-        .set({ resource: { original: true } })
-        .where(eq(environments.id, existing.id))
-        .run();
-      fixture.ask();
-      await fixture.settled();
-      expect(fixture.row()).toMatchObject({
-        id: existing.id,
-        providerOwnsPath: true,
-        resource: { original: true },
-        mergeBaseBranch: "release",
-        environmentProviderInstanceKey: "original-key",
-        environmentProviderSelection: existing.environmentProviderSelection,
-      });
-      fixture.attach();
-      await sweepProviderEnvironment(harness.deps, existing.id);
-      expect(remove).toHaveBeenCalledWith(
-        expect.objectContaining({
-          path: "/tmp/existing",
-          pathKey: "original-key",
+        if (!ownsPath) {
+          expect(fixture.row().statusMessage).toContain(
+            "different cleanup rights",
+          );
+          expect(getEnvironment(harness.db, existing.id)).toMatchObject({
+            providerOwnsPath: true,
+            resource: { original: true },
+            environmentProviderInstanceKey: "original-key",
+          });
+          expect(remove).not.toHaveBeenCalled();
+
+          return;
+        }
+
+        expect(fixture.row()).toMatchObject({
+          id: existing.id,
+          providerOwnsPath: true,
           resource: { original: true },
-        }),
-      );
-    }));
+          mergeBaseBranch: "release",
+          environmentProviderInstanceKey: "original-key",
+          environmentProviderSelection: existing.environmentProviderSelection,
+        });
+        fixture.attach();
+        await sweepProviderEnvironment(harness.deps, existing.id);
+        expect(remove).toHaveBeenCalledWith(
+          expect.objectContaining({
+            path: "/tmp/existing",
+            pathKey: "original-key",
+            resource: { original: true },
+          }),
+        );
+      }),
+  );
 });
 
 describe("worktree adoption cleanup", () => {

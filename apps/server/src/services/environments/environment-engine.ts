@@ -1,3 +1,6 @@
+import { sameEnvironmentAttempt } from "./environment-attempt.js";
+import { requestQueuedMessageDispatch } from "../threads/queued-message-dispatch.js";
+import { getReturnedStart } from "../threads/overflow-recovery.js";
 import { verifyProjectCheckout } from "../projects/project-source-setup.js";
 import { emitPluginEnvironmentRemoved } from "../plugins/plugin-thread-events.js";
 import {
@@ -166,6 +169,8 @@ interface ActiveOperation {
   controller: AbortController;
   done: Promise<void>;
   cancellation: Promise<void> | null;
+  removal?: Promise<void>;
+  staleAt?: number;
 }
 
 const resourceSchema = jsonValueSchema.refine(
@@ -773,15 +778,16 @@ async function runCreate(
               );
             }
 
-            if (
-              existing !== null &&
-              existing.teardownStatus !== "removed" &&
-              (existing.teardownStatus !== null ||
-                existing.providerOwnsPath !== producedOwnsPath)
-            )
-              throw new Error(
-                "This workspace has different cleanup rights or pending removal. Choose another checkout.",
-              );
+            if (existing && existing.teardownStatus !== "removed") {
+              if (existing.teardownStatus !== null)
+                throw new Error("Workspace cleanup is still pending");
+
+              if (existing.providerOwnsPath !== producedOwnsPath)
+                throw new Error(
+                  "This workspace has different cleanup rights. Choose another checkout.",
+                );
+            }
+
             existingProviderOwnsLifecycle =
               existing?.environmentProviderId != null;
             const reservedId = provisioning.id;
@@ -965,14 +971,13 @@ export async function cancelProviderEnvironmentCreation(
   }
 
   await sweepProviderEnvironment(deps, row.id);
-  let current = getPreparingEnvironment(deps.db, threadId);
+  const current = getEnvironment(deps.db, row.id);
 
-  if (current !== null && current.id !== row.id) {
-    await sweepProviderEnvironment(deps, current.id);
-    current = getPreparingEnvironment(deps.db, threadId);
-  }
-
-  if (current !== null && current.teardownStatus !== "removed")
+  if (
+    current?.ownerThreadId === threadId &&
+    current.attempt === row.attempt &&
+    current.teardownStatus !== "removed"
+  )
     throw new Error(
       current.teardownMessage ?? "Environment cleanup could not complete",
     );
@@ -1094,7 +1099,23 @@ async function runRemove(
     throw new Error(
       `Environment provider "${row.environmentProviderId}" is unavailable or belongs to another plugin`,
     );
+
+  const currentRemoval = () => {
+    const current = getEnvironment(deps.db, environmentId);
+
+    return (
+      current?.teardownStatus === "running" &&
+      sameEnvironmentAttempt(current, row) &&
+      current.teardownAttempt === attempt &&
+      current.ownerThreadId === row.ownerThreadId &&
+      getEnvironmentProvider(row.environmentProviderId!)?.pluginId ===
+        record.pluginId
+    );
+  };
+
   await withHostCleanup(deps, row.hostId, async () => {
+    if (!currentRemoval()) return;
+
     try {
       if (row.providerOwnsPath && row.hostId !== null && row.path !== null) {
         await runEnvironmentHook(deps, {
@@ -1116,6 +1137,8 @@ async function runRemove(
         });
       }
 
+      if (!currentRemoval()) return;
+
       const invocation = await invokeEnvironmentProvider(
         record,
         "environment remove",
@@ -1134,6 +1157,8 @@ async function runRemove(
             signal,
           }),
       );
+
+      if (!currentRemoval()) return;
 
       if (!invocation.ok) throw new Error(invocation.error);
 
@@ -1172,6 +1197,7 @@ async function runRemove(
         providerOwnedPath: row.providerOwnsPath,
       });
     } catch (error) {
+      if (!currentRemoval()) return;
       writeEnvironment(
         deps,
         environmentId,
@@ -1183,6 +1209,28 @@ async function runRemove(
   });
 }
 
+function publishCleanup(deps: Deps, row: EnvironmentRow) {
+  const threadId = row.ownerThreadId;
+
+  if (!threadId) return;
+  const returned = getReturnedStart(deps.db, threadId);
+
+  if (
+    returned?.workspace?.id !== row.id ||
+    returned.workspace.attempt !== row.attempt
+  )
+    return;
+
+  deps.hub.notifyThread(
+    threadId,
+    ["work-changed", "queue-changed"],
+    audienceForThread(deps.db, threadId),
+  );
+
+  if (!returned.cleanup)
+    requestQueuedMessageDispatch(deps, { kind: "thread-ready", threadId });
+}
+
 async function removeEnvironment(
   deps: Deps,
   environmentId: string,
@@ -1190,32 +1238,61 @@ async function removeEnvironment(
   const map = perDbRegistry(environmentOperations, deps.db);
   const active = map.get(environmentId);
 
-  if (active !== undefined) {
+  if (active?.kind === "remove") return active.done;
+
+  if (active?.removal) return active.removal;
+  const captured = getEnvironment(deps.db, environmentId);
+
+  if (!captured || captured.teardownStatus === "removed") return;
+
+  const sameAttempt = () => {
     const row = getEnvironment(deps.db, environmentId);
 
-    if (active.kind === "create" && row?.teardownStatus === "running")
+    return (
+      row !== null &&
+      sameEnvironmentAttempt(row, captured) &&
+      row.ownerThreadId === captured.ownerThreadId &&
+      row.teardownAttempt === captured.teardownAttempt
+    );
+  };
+
+  const start = () => {
+    if (!sameAttempt()) return;
+
+    return runTrackedOperation({
+      kind: "remove",
+      map,
+      key: environmentId,
+      run: (signal) =>
+        withEnvironmentCleanupSlot(deps.db, captured.hostId, async () => {
+          if (sameAttempt())
+            await sweepProviderEnvironmentInSlot(deps, environmentId, signal);
+        }),
+    }).done;
+  };
+
+  try {
+    if (!active) return await start();
+
+    active.removal = active.done.then(start);
+
+    if (active.kind === "create" && captured.teardownStatus === "running")
       active.controller.abort();
-    await active.done;
 
-    if (active.kind === "remove") return;
+    await active.removal;
+  } finally {
+    if (captured.ownerThreadId) {
+      const latest = getEnvironment(deps.db, environmentId);
+
+      if (
+        latest?.teardownAttempt !== captured.teardownAttempt ||
+        latest?.updatedAt !== captured.updatedAt ||
+        latest?.teardownStatus !== captured.teardownStatus ||
+        latest?.ownerThreadId !== captured.ownerThreadId
+      )
+        publishCleanup(deps, captured);
+    }
   }
-
-  const operation = runTrackedOperation({
-    kind: "remove",
-    map,
-    key: environmentId,
-    run: (signal) => {
-      const row = getEnvironment(deps.db, environmentId);
-
-      return row === null
-        ? Promise.resolve()
-        : withEnvironmentCleanupSlot(deps.db, row.hostId, () =>
-            sweepProviderEnvironmentInSlot(deps, environmentId, signal),
-          );
-    },
-  });
-
-  await operation.done;
 }
 
 async function sweepProviderEnvironmentInSlot(
@@ -1242,7 +1319,10 @@ async function sweepProviderEnvironmentInSlot(
     !machineRemoving &&
     row.ownerThreadId !== null &&
     row.teardownStatus !== null &&
-    (shared || (row.status === "ready" && row.path !== null))
+    (shared ||
+      (row.status === "ready" &&
+        row.path !== null &&
+        getReturnedStart(deps.db, row.ownerThreadId)?.workspace?.id !== row.id))
   ) {
     const released = {
       ownerThreadId: null,
@@ -1339,6 +1419,7 @@ async function sweepProviderEnvironmentInSlot(
     teardownAttempt: attempt,
     teardownMessage: null,
   });
+  publishCleanup(deps, row);
   await runRemove(
     deps,
     environmentId,
@@ -1382,7 +1463,10 @@ function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-export async function sweepProviderLifecycles(deps: Deps): Promise<void> {
+export async function sweepProviderLifecycles(
+  deps: Deps,
+  options: { background?: boolean } = {},
+): Promise<void> {
   const pending: Promise<void>[] = [];
 
   for (const record of listEnvironmentProviders()) {
@@ -1394,6 +1478,37 @@ export async function sweepProviderLifecycles(deps: Deps): Promise<void> {
         teardownMessage: PROVIDER_OWNER_MISMATCH_MESSAGE,
       },
     )) {
+      const active = perDbRegistry(environmentOperations, deps.db).get(row.id);
+
+      if (
+        options.background &&
+        (active?.kind === "remove" || active?.removal)
+      ) {
+        const staleAt =
+          Math.max(row.updatedAt, row.retireAt ?? 0) +
+          ENVIRONMENT_HOOK_TIMEOUT_MS;
+
+        if (
+          row.ownerThreadId &&
+          Date.now() >= staleAt &&
+          active.staleAt !== staleAt
+        ) {
+          active.staleAt = staleAt;
+          publishCleanup(deps, row);
+        }
+
+        continue;
+      }
+
+      if (
+        options.background &&
+        row.teardownStatus === "failed" &&
+        row.retireAt !== null &&
+        row.retireAt > Date.now() &&
+        row.environmentProviderPluginId === record.pluginId
+      )
+        continue;
+
       pending.push(
         sweepProviderEnvironment(deps, row.id).catch((error) => {
           deps.logger.warn(
@@ -1410,7 +1525,7 @@ export async function sweepProviderLifecycles(deps: Deps): Promise<void> {
     await yieldToEventLoop();
   }
 
-  await Promise.all(pending);
+  if (!options.background) await Promise.all(pending);
   releaseFinishedEnvironmentPreparationOwners(deps.db);
 }
 
@@ -1751,8 +1866,15 @@ function recordEnvironmentProvisioningFailureInTransaction(
   for (const thread of failureThreads) {
     clearThreadProvisionSchedule(thread.id);
 
-    if (requeueFailedOverflow(deps, thread.id, environment.id, true)) {
-      actions.push({ run: (next) => resumeReturnedOverflow(next, thread.id) });
+    const returned = requeueFailedOverflow(
+      deps,
+      thread.id,
+      environment.id,
+      true,
+    );
+
+    if (returned) {
+      actions.push({ run: (next) => resumeReturnedOverflow(next, returned) });
       continue;
     }
 

@@ -38,6 +38,7 @@ export interface InstallFakeEnvironmentProviderArgs {
     context: PluginEnvironmentProviderValidateContext,
   ) => PluginEnvironmentValidateDecision;
   availability?: () => PluginEnvironmentProviderAvailability;
+  remove?: NormalizedPluginEnvironmentProvider["remove"];
   decide: (context: TestEnvironmentProviderContext) => TestProviderDecision;
 }
 
@@ -139,6 +140,7 @@ export function installFakeEnvironmentProvider(
 
       return args.decide(context);
     }),
+    ...(args.remove ? { remove: args.remove } : {}),
   });
 
   const record: PluginEnvironmentProviderRecord = {
@@ -204,11 +206,13 @@ export function installFakePersonalWorkspaceProvider(
     action: "wait",
     reason: "Preparing personal workspace",
   }),
+  remove?: InstallFakeEnvironmentProviderArgs["remove"],
 ): FakeEnvironmentProvider {
   return installFakeEnvironmentProvider({
     id: DEFAULT_ENVIRONMENT_PROVIDER_ID.personalWorkspace,
     pluginId: "environment-personal-workspace",
     displayName: "Personal workspace",
+    ...(remove ? { remove } : {}),
     requires: {
       projectCheckout: false,
       gitCheckout: false,

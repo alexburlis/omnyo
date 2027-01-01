@@ -643,6 +643,30 @@ describe("message.dispatch", () => {
     await expect(attempt("next")).resolves.toMatchObject({ action: "proceed" });
   });
 
+  it("ignores delayed queue notifications for an already admitted message version", async () => {
+    const { hook, harness } = await setup({
+      configuration: { globalLimit: 1 },
+    });
+
+    const first = dispatchContext({ thread: { id: "first" } });
+    const second = dispatchContext({ thread: { id: "second" } });
+    const entry = makeQueueEntry({ threadId: first.thread.id, updatedAt: 20 });
+    first.queuedMessages = [entry];
+    await expect(hook(first)).resolves.toEqual({ action: "proceed" });
+
+    for (const updatedAt of [19, 20]) {
+      await harness.behavior.emitThreadEvent("message.queued", {
+        entry: { ...entry, updatedAt },
+      });
+      await expect(hook(second)).resolves.toMatchObject({ action: "wait" });
+    }
+
+    await harness.behavior.emitThreadEvent("message.queued", {
+      entry: { ...entry, updatedAt: 21 },
+    });
+    await expect(hook(second)).resolves.toEqual({ action: "proceed" });
+  });
+
   it("counts concurrent single-user starts once through admission and active readback", async () => {
     const active: RunningThread[] = [];
 

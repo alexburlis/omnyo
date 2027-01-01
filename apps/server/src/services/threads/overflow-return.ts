@@ -1,7 +1,16 @@
 import {
+  environmentAttemptSchema,
+  sameEnvironmentAttempt,
+  type EnvironmentAttempt,
+} from "../environments/environment-attempt.js";
+import {
   createEventId,
   createQueuedThreadMessageInTransaction,
+  environmentHasLiveThreads,
+  environments,
   getEnvironment,
+  getPreparingEnvironment,
+  updatePreparingEnvironment,
   getHost,
   getLastStoredTurnRequestEvent,
   getThread,
@@ -15,9 +24,10 @@ import {
   threadScope,
   type StartedOnBehalfOf,
 } from "@omnyo/domain";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { AppDeps } from "../../types.js";
 import { audienceForUser } from "../../ws/audience.js";
+import { applyLoggedEnvironmentLifecycleEventInTransaction } from "../environments/lifecycle-outcome.js";
 import { OVERFLOW_PLUGIN_ID } from "./automatic-overflow.js";
 import { applyLoggedThreadLifecycleEventInTransaction } from "./lifecycle-outcome.js";
 import {
@@ -73,11 +83,15 @@ export function pinReturnedFollowUp(
   db: DbTransaction,
   threadId: string,
   queuedMessageId: string,
+  workspace?: EnvironmentAttempt | null,
 ) {
   const result = patchThreadPluginMetadata(db, {
     threadId,
     pluginId: OVERFLOW_PLUGIN_ID,
-    set: { returnedMessageId: queuedMessageId },
+    set: {
+      returnedMessageId: queuedMessageId,
+      returnedWorkspace: workspace ?? null,
+    },
     remove: [],
   });
 
@@ -194,8 +208,73 @@ export function requeueFailedOverflow(
       .set({ environmentId: source.id, startupContext: null })
       .where(eq(threads.id, threadId))
       .run();
-    pinReturnedFollowUp(db, threadId, queued.id);
   }
+
+  const ref = context.state.overflowReservation;
+  let workspace = getPreparingEnvironment(db, threadId);
+  let dependency = workspace ? environmentAttemptSchema.parse(workspace) : null;
+
+  if (
+    !workspace &&
+    ref &&
+    thread.environmentId === ref.id &&
+    ref.id !== source?.id
+  ) {
+    const attached = getEnvironment(db, ref.id);
+
+    dependency = ref;
+
+    if (attached && sameEnvironmentAttempt(attached, ref)) {
+      if (
+        !attached.providerOwnsPath ||
+        environmentHasLiveThreads(db, attached.id)
+      )
+        dependency = null;
+      else if (
+        attached.ownerThreadId === null &&
+        attached.teardownStatus === null
+      ) {
+        workspace =
+          db
+            .update(environments)
+            .set({ ownerThreadId: threadId })
+            .where(
+              and(
+                eq(environments.id, attached.id),
+                eq(environments.attempt, attached.attempt),
+                isNull(environments.ownerThreadId),
+              ),
+            )
+            .returning()
+            .get() ?? null;
+
+        if (!workspace)
+          throw new Error("Workspace attachment changed before return");
+      }
+    }
+  }
+
+  if (
+    workspace?.teardownStatus === "removed" &&
+    workspace.status !== "destroyed"
+  )
+    applyLoggedEnvironmentLifecycleEventInTransaction(deps, {
+      environmentId: workspace.id,
+      event: { type: "destroy.recorded" },
+    });
+
+  if (
+    workspace &&
+    workspace.teardownStatus === null &&
+    !updatePreparingEnvironment(db, {
+      ...workspace,
+      teardownStatus: "running",
+      retireAt: Date.now(),
+    })
+  )
+    throw new Error("Workspace preparation changed before return");
+
+  pinReturnedFollowUp(db, threadId, queued.id, dependency);
 
   const origin =
     original.kind === "start" && original.intent.machine.type === "existing"
@@ -230,7 +309,7 @@ export function requeueFailedOverflow(
       operation: "machine_placement",
       operationId: createEventId(),
       status: "completed",
-      message: `Setup failed on the other machine. Queued on ${name || "the original machine"}.`,
+      message: `Setup failed on the other machine. Your message is saved for ${name || "the original machine"}.`,
     },
   });
 
@@ -249,5 +328,5 @@ export function requeueFailedOverflow(
     },
   );
 
-  return true;
+  return { queued, workspace };
 }

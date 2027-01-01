@@ -1,3 +1,9 @@
+import {
+  sweepProviderEnvironment,
+  cleanupEnvironment,
+} from "../../src/services/environments/environment-engine.js";
+import { ENVIRONMENT_HOOK_TIMEOUT_MS } from "../../src/services/environments/environment-hooks.js";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { registerHostRpcResponder } from "../helpers/host-rpc.js";
 import { healthAnswer } from "../helpers/provider-model-catalogs.js";
 import {
@@ -6,6 +12,9 @@ import {
 } from "../../src/services/threads/automatic-overflow.js";
 import {
   createProjectSource,
+  getEnvironment,
+  getPreparingEnvironment,
+  updatePreparingEnvironment,
   getThread,
   hosts,
   releaseQueuedThreadMessageEditHold,
@@ -61,11 +70,16 @@ import {
 } from "../../src/services/threads/existing-overflow.js";
 import { patchThreadPluginMetadata, listQueuedThreadMessages } from "@omnyo/db";
 import { installFakePersonalWorkspaceProvider } from "../helpers/environment-provider.js";
-import { installFakeEnvironmentProvider } from "../helpers/environment-provider.js";
+import { toThreadResponseFromThread } from "../../src/services/threads/thread-runtime-display.js";
+import {
+  installDefaultEnvironmentProviders,
+  installFakeEnvironmentProvider,
+} from "../helpers/environment-provider.js";
 import { z } from "zod";
 import { textInput } from "../helpers/prompt-input.js";
 import {
   reportNextEnvironmentAttachSuccess,
+  listQueuedThreadCommands,
   reportQueuedCommandError,
   waitForQueuedCommand,
   reportQueuedCommandSuccess,
@@ -1148,7 +1162,17 @@ describe("moveWaitingThreadStart", () => {
           startedOnBehalfOf: null,
         });
 
+        const held = fail && !prefer;
+        const gate = createDeferredPromise<void>();
+
+        const removing = vi.fn(async () => {
+          if (held) await gate.promise;
+
+          return { status: "removed" as const };
+        });
+
         installFakeEnvironmentProvider({
+          remove: removing,
           id: "temporary-copy",
           pluginId: "environment-temporary-copy",
           displayName: "Copy",
@@ -1190,6 +1214,107 @@ describe("moveWaitingThreadStart", () => {
         });
         expect(await move).toMatchObject({ kind: "moved" });
 
+        if (held) {
+          try {
+            await vi.waitFor(() => expect(removing).toHaveBeenCalledOnce());
+            const retry = listQueuedThreadMessages(h.db, thread.id)[0]!;
+
+            const later = seedQueuedMessage(h.deps, {
+              threadId: thread.id,
+              content: textInput("Follow up"),
+            });
+
+            const work = () =>
+              toThreadResponseFromThread(h.deps, {
+                thread: getThread(h.db, thread.id)!,
+              }).work;
+
+            expect(work()?.primary.label).toBe("waiting");
+            expect(work()?.notices).toMatchObject([
+              { code: "workspace-cleanup", title: "Cleaning up on Target" },
+            ]);
+
+            const clock = vi
+              .spyOn(Date, "now")
+              .mockReturnValue(Date.now() + ENVIRONMENT_HOOK_TIMEOUT_MS + 1);
+
+            try {
+              expect(work()?.notices).toMatchObject([
+                { title: "Cleanup needs attention", severity: "warning" },
+              ]);
+            } finally {
+              clock.mockRestore();
+            }
+
+            const hook = vi.fn(() => ({ action: "proceed" as const }));
+
+            installDispatchHook(hook);
+            await runQueuedMessageDispatch(h.deps, {
+              kind: "thread-ready",
+              threadId: thread.id,
+            });
+
+            for (const id of [retry.id, later.id]) {
+              expect(
+                await sendQueuedMessageNow(h.deps, {
+                  threadId: thread.id,
+                  queuedMessageId: id,
+                  overrideFailures: true,
+                  mode: "auto",
+                }),
+              ).toMatchObject({ delivery: "queued" });
+            }
+
+            expect(hook).not.toHaveBeenCalled();
+            expect(
+              listQueuedThreadMessages(h.db, thread.id).map((r) => r.id),
+            ).toEqual([retry.id, later.id]);
+            expect(removing).toHaveBeenCalledOnce();
+
+            const otherEnvironment = seedEnvironment(h.deps, {
+              projectId: project.id,
+              hostId: ORIGIN,
+              path: "/tmp/independent-checkout",
+            });
+
+            const other = seedThread(h.deps, {
+              projectId: project.id,
+              environmentId: otherEnvironment.id,
+              status: "idle",
+            });
+
+            seedQueuedMessage(h.deps, {
+              threadId: other.id,
+              content: textInput("Another request"),
+            });
+
+            const drain = runQueuedMessageDispatch(h.deps, {
+              kind: "thread-ready",
+              threadId: other.id,
+            });
+
+            const competitor = await waitForQueuedCommand(
+              h,
+              (q) =>
+                q.command.type === "thread.start" &&
+                q.command.threadId === other.id,
+              4000,
+            );
+
+            expect(competitor.row.hostId).toBe(ORIGIN);
+            expect(
+              listQueuedThreadCommands(h, "thread.start", thread.id),
+            ).toHaveLength(0);
+            await reportQueuedCommandSuccess(h, competitor, {
+              providerThreadId: "other-session",
+            });
+            await drain;
+          } finally {
+            holdStartsOn(ORIGIN);
+            gate.resolve();
+          }
+        }
+
         if (fail) {
           await vi.waitFor(
             () => {
@@ -1208,10 +1333,75 @@ describe("moveWaitingThreadStart", () => {
                   content: expect.stringContaining("Investigate the issue"),
                   waitingOn: expect.stringContaining("Origin"),
                 },
+                ...(held
+                  ? [{ content: expect.stringContaining("Follow up") }]
+                  : []),
               ]);
             },
             { timeout: 3000 },
           );
+
+          if (held) {
+            const retired = getPreparingEnvironment(h.db, thread.id)!;
+
+            expect(retired.teardownStatus).toBe("removed");
+            expect(
+              toThreadResponseFromThread(h.deps, {
+                thread: getThread(h.db, thread.id)!,
+              }).work?.notices,
+            ).toMatchObject([{ title: "Origin is full" }]);
+            installDefaultEnvironmentProviders();
+            registerHostRpcResponder(h, {
+              restoreCommandCaptureAfterResponse: true,
+              hostId: ORIGIN,
+              sessionId: h.hub.getDaemonSessionIdForHost(ORIGIN)!,
+              handle: ({ command }) => {
+                if (command.type !== "provider.health")
+                  throw new Error(command.type);
+
+                return healthAnswer("ready");
+              },
+            });
+            holdStartsOn();
+            await vi.waitFor(
+              () => expect(isDispatchRequeuedRecently(thread.id)).toBe(false),
+              { timeout: 2500 },
+            );
+            await runQueuedMessageDispatch(h.deps, { kind: "plugin-recheck" });
+            await reportNextEnvironmentAttachSuccess(h, thread.id);
+
+            const start = await waitForQueuedCommand(
+              h,
+              (q) => q.command.type === "thread.start",
+              4000,
+            );
+
+            expect(start.row.hostId).toBe(ORIGIN);
+            expect(start.command).toMatchObject({
+              threadId: thread.id,
+              input: [{ text: "Investigate the issue" }],
+            });
+            await reportQueuedCommandSuccess(h, start, {
+              providerThreadId: "recovered-session",
+            });
+            await runQueuedMessageDispatch(h.deps, {
+              kind: "thread-ready",
+              threadId: thread.id,
+            });
+            expect(
+              listQueuedThreadCommands(h, "thread.start", thread.id),
+            ).toHaveLength(0);
+            expect(getThread(h.db, thread.id)?.environmentId).not.toBe(
+              retired.id,
+            );
+            expect(getEnvironment(h.db, retired.id)).toMatchObject({
+              ownerThreadId: null,
+              teardownStatus: "removed",
+            });
+            expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+              { content: expect.stringContaining("Follow up") },
+            ]);
+          }
 
           return;
         }
@@ -1270,6 +1460,7 @@ describe("moveWaitingThreadStart", () => {
     h: TestAppHarness,
     ready = false,
     status: "idle" | "error" = "idle",
+    remove?: Parameters<typeof installFakePersonalWorkspaceProvider>[1],
   ) {
     seedMachines(h);
     installFakePersonalWorkspaceProvider(
@@ -1283,6 +1474,7 @@ describe("moveWaitingThreadStart", () => {
             },
           })
         : undefined,
+      remove,
     );
     holdStartsOn(ORIGIN);
     configureOverflow(h, true, "include-older");
@@ -1574,6 +1766,95 @@ describe("moveWaitingThreadStart", () => {
       ).not.toContain("User message 1");
       expect(existingCandidate(h.deps, thread, TARGET)).toBeNull();
       expect(readThreadProvisionContext(h.db, thread.id)).toBeNull();
+    });
+  });
+  it("retains a failed attachment until cleanup succeeds, including exhaustion and explicit recovery", async () => {
+    await withTestHarness(async (h) => {
+      let repaired = false;
+
+      const remove = vi.fn(async () =>
+        repaired
+          ? { status: "removed" as const }
+          : { status: "failed" as const, message: "Copy not verified" },
+      );
+
+      const { thread, args } = followUp(h, true, "idle", remove);
+      expect(
+        await moveWaitingThreadStart(h.deps, args, readyProbe),
+      ).toMatchObject({ kind: "moved" });
+
+      const attach = await waitForQueuedCommand(
+        h,
+        (q) => q.command.type === "environment.attach",
+        4000,
+      );
+
+      const id = getThread(h.db, thread.id)!.environmentId!;
+      expect(id).not.toBe(thread.environmentId);
+      expect(getPreparingEnvironment(h.db, thread.id)).toBeNull();
+
+      const work = () =>
+        toThreadResponseFromThread(h.deps, {
+          thread: getThread(h.db, thread.id)!,
+        }).work;
+
+      await reportQueuedCommandError(h, attach, {
+        errorCode: "host_offline",
+        errorMessage: "Host is not connected",
+      });
+      await vi.waitFor(() =>
+        expect(getEnvironment(h.db, id)).toMatchObject({
+          ownerThreadId: thread.id,
+          teardownStatus: "failed",
+        }),
+      );
+      const retry = listQueuedThreadMessages(h.db, thread.id)[0]!;
+
+      for (let attempt = 1; attempt < 5; attempt++) {
+        const row = getEnvironment(h.db, id)!;
+        expect(row.teardownAttempt).toBe(attempt);
+        expect(row.retireAt).toBeGreaterThan(Date.now());
+        expect(work()?.notices).toMatchObject([
+          { title: "Cleanup on Target failed", retryAt: row.retireAt },
+        ]);
+        await sweepProviderEnvironment(h.deps, id);
+        expect(remove).toHaveBeenCalledTimes(attempt);
+        expect(
+          updatePreparingEnvironment(h.db, {
+            ...row,
+            retireAt: Date.now() - 1,
+          }),
+        ).toBe(true);
+        await sweepProviderEnvironment(h.deps, id);
+      }
+
+      await sweepProviderEnvironment(h.deps, id);
+      expect(remove).toHaveBeenCalledTimes(5);
+      expect(work()?.notices).toMatchObject([
+        {
+          title: "Cleanup needs attention",
+          severity: "warning",
+          text: expect.stringContaining("5 attempts"),
+        },
+      ]);
+      expect(getThread(h.db, thread.id)?.environmentId).toBe(
+        thread.environmentId,
+      );
+      expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+        { id: retry.id, claimedAt: null },
+      ]);
+      repaired = true;
+      expect(cleanupEnvironment(h.deps, id, { hookStopped: false })).toBe(true);
+      await vi.waitFor(() =>
+        expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+          {
+            id: retry.id,
+            waitingOn: expect.stringContaining("Origin is full"),
+          },
+        ]),
+      );
+      expect(getEnvironment(h.db, id)?.teardownStatus).toBe("removed");
+      expect(remove).toHaveBeenCalledTimes(6);
     });
   });
   it("queues a follow-up on the original environment when attachment fails", async () => {

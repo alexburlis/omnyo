@@ -705,6 +705,37 @@ export function getPreparingEnvironment(
   );
 }
 
+export function isPreparationRetired(row: EnvironmentRow): boolean {
+  return (
+    row.status === "destroyed" &&
+    row.teardownStatus === "removed" &&
+    row.teardownMessage === null &&
+    row.retireAt === null &&
+    row.claimPath === null &&
+    row.resource === null
+  );
+}
+
+export function canReplacePreparation(
+  db: EnvironmentReadConnection,
+  row: EnvironmentRow,
+  providerId: string,
+  projectId: string,
+): boolean {
+  return (
+    row.environmentProviderId !== null &&
+    row.environmentProviderId !== providerId &&
+    row.environmentProviderPluginId !== null &&
+    row.projectId === projectId &&
+    isPreparationRetired(row) &&
+    !db
+      .select({ id: threads.id })
+      .from(threads)
+      .where(eq(threads.environmentId, row.id))
+      .get()
+  );
+}
+
 export function reserveEnvironment(
   db: EnvironmentWriteConnection,
   input: Omit<
@@ -718,7 +749,46 @@ export function reserveEnvironment(
     const existing = getPreparingEnvironment(tx, input.ownerThreadId);
     const now = Date.now();
 
-    if (existing !== null) {
+    if (
+      existing &&
+      existing.environmentProviderId !== input.environmentProviderId
+    ) {
+      if (
+        !input.environmentProviderId ||
+        !input.environmentProviderPluginId ||
+        !canReplacePreparation(
+          tx,
+          existing,
+          input.environmentProviderId,
+          input.projectId,
+        ) ||
+        input.attempt !== existing.attempt + 1
+      )
+        throw new Error("Cannot replace an unsettled workspace reservation");
+
+      const released = tx
+        .update(environments)
+        .set({ ownerThreadId: null, updatedAt: now })
+        .where(
+          and(
+            eq(environments.id, existing.id),
+            eq(environments.ownerThreadId, input.ownerThreadId),
+            eq(environments.attempt, existing.attempt),
+            eq(environments.teardownStatus, "removed"),
+          ),
+        )
+        .run();
+
+      if (released.changes !== 1)
+        throw new Error("Workspace reservation changed");
+    } else if (existing !== null) {
+      if (
+        existing.attempt > 0 &&
+        existing.environmentProviderPluginId !==
+          input.environmentProviderPluginId
+      )
+        throw new Error("Environment provider ownership changed");
+
       if (existing.teardownStatus !== "removed")
         throw new Error("Previous environment cleanup is incomplete");
 

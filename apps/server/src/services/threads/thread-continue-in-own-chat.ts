@@ -129,7 +129,9 @@ function previousContinuation(
       "This submission ID belongs to another source chat.",
     );
 
-  return { context, projectId: thread.projectId };
+  const { submissionId: _acceptedSubmission, ...original } = context;
+
+  return { context: original, projectId: thread.projectId };
 }
 
 export function readSharedThreadConversation(
