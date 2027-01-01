@@ -102,6 +102,18 @@ export const overlayRegistry = [
     sites: [shared + "/chart.tsx#ChartTooltip Tooltip"],
   },
   {
+    id: "ChatMarker",
+    kind: "flow",
+    viewports: [
+      [1024, 360, 1],
+      [1280, 480, 1.25],
+    ],
+    sites: [
+      components +
+        "/thread/toc/ThreadTableOfContents.tsx#PromptScrubber TooltipContent",
+    ],
+  },
+  {
     id: "ComposerStop",
     kind: "surface",
     sites: [

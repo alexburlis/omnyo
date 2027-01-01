@@ -99,9 +99,9 @@ html[data-self-improvement-picking]
   position: fixed;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   max-width: min(280px, calc(100vw - 16px));
-  padding: 2px 8px;
+  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2);
   border-radius: 6px;
   background: var(--primary);
   color: var(--primary-foreground);

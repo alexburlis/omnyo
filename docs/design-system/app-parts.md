@@ -466,9 +466,8 @@ meets it (`PageShellFooter` uses this over the content it covers), an inset
 solid at the left edge and `right` at the right edge.
 
 It sets `data-overflow-fade={placement}`, `data-overflow-fade-tone={tone}` and
-`data-overflow-fade-inset` when inset. 8 production files use it, among them
-`PageShellFooter`, `AppSidebar`, `SecondaryPanelTabStrip`, `StickyUserMessage`
-and `ToolsView`.
+`data-overflow-fade-inset` when inset. Examples include `PageShellFooter`, `AppSidebar`,
+`SecondaryPanelTabStrip` and `ToolsView`.
 
 Hand-written fades (`pointer-events-none absolute … bg-gradient-to-*`): 11 in 8
 files. Plugins: `plugins/docs/app.tsx:1322` (80 px, with a `via-background/95`
@@ -478,7 +477,7 @@ stop), `plugins/workflows/src/app.tsx:286` and `:293` (24 px),
 `standalone-plugins/workspace-github/components/inspector.tsx:327` (64 px).
 App: `TimelineDetailScroll.tsx:91` and `:98` (24 px), and three 32 px fades
 into `popover/90` with a `via-popover/60` stop that no tone covers
-(`ThreadTableOfContents.tsx:860` and `:866`, `PluginBrowseControls.tsx:598`).
+(`ThreadTableOfContents.tsx:770` and `:776`, `PluginBrowseControls.tsx:598`).
 The 64 and 80 px plugin fades fall between `size` steps; pick `lg` (96 px) or
 `default` (24 px).
 

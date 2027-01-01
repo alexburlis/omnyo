@@ -305,29 +305,6 @@ try {
       vp.dispatchEvent(new Event("scroll"));
     }
   });
-  await expect(
-    preview.locator(
-      '[data-sticky-user-message][data-state="open"] [data-sticky-user-strip]',
-    ),
-  ).toBeVisible();
-
-  const desktopStickyGeometry = await preview.locator("html").evaluate(() => {
-    const header = document.querySelector("header[data-app-page-header]");
-    const strip = document.querySelector("[data-sticky-user-strip]");
-
-    return {
-      headerHeight: header?.getBoundingClientRect().height ?? 0,
-      headerBottom: header?.getBoundingClientRect().bottom ?? 0,
-      stripTop: strip?.getBoundingClientRect().top ?? 0,
-    };
-  });
-
-  assert(
-    Math.abs(
-      desktopStickyGeometry.stripTop - desktopStickyGeometry.headerBottom,
-    ) <= 2,
-    `StickyUserMessage detached from header: ${JSON.stringify(desktopStickyGeometry)}`,
-  );
   await preview.getByRole("button", { name: "Jump to latest" }).click();
   await expect.poll(overlaps).toBe(false);
   const glance = preview.locator('[data-panel-toggle="Glance"]');

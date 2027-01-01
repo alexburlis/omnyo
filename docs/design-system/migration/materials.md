@@ -26,7 +26,7 @@ A `backdrop-blur-*` utility ignores Reduce Transparency and increased contrast, 
 | --- | --- | --- |
 | A. Raised material with its own blur | `bg-(--material-raised)` with `backdrop-blur-xl` instead of the filter token | `standalone-plugins/glance/components/card.tsx` 993, 1201, 1294; `standalone-plugins/glance/components/companion.tsx` 211, 409; `apps/app/src/components/new-chat-launcher/new-chat-launcher.ts:13` |
 | B. Hand-made frosted floating surface | A translucent fill (`bg-popover/90` to `/95`, `bg-background/90`, `/95`, `bg-surface-scrim/95`), a scale or literal shadow, a ring or border, and `backdrop-blur-*` | `apps/app/src/components/commands/AppCommandShortcutOverlay.tsx` 608, 668, 685, 983; `apps/app/src/components/ui/scroll-to-bottom-button.tsx:21`; `apps/app/src/components/ui/markdown-mermaid-diagram.tsx` 946, 951; `plugins/push-notifications/chat-notices.tsx` 249, 342; `standalone-plugins/report-bug/app.tsx:758` |
-| C. iOS bar glass | `color-mix(… var(--canvas) 80% …)` with `blur(20px) saturate(180%)`, or the iOS 26 glass circle | `apps/app/src/components/layout/AppPageHeader.tsx:145`, `AppPageHeader.css:29`–`30`, `apps/app/src/components/thread/timeline/StickyUserMessage.tsx:347`, `apps/app/src/components/native-shell/NativeShellPage.tsx:27`. No token yet: see [Build first](#build-first). |
+| C. iOS bar glass | `color-mix(… var(--canvas) 80% …)` with `blur(20px) saturate(180%)`, or the iOS 26 glass circle | `apps/app/src/components/layout/AppPageHeader.tsx:145`, `AppPageHeader.css:29`–`30`, `apps/app/src/components/native-shell/NativeShellPage.tsx:27`. No token yet: see [Build first](#build-first). |
 | D. Plugin CSS glass | `backdrop-filter: blur(Npx)` in a plugin stylesheet | `standalone-plugins/chat-topics/app.css:85`–`86` (`.ct-toolbar` inside the phone drawer), `standalone-plugins/skill-discovery/app.css:1503` (`.sd-modal-backdrop`) |
 
 Variant A, `standalone-plugins/glance/components/companion.tsx:211`:
@@ -45,12 +45,6 @@ Variant B, `plugins/push-notifications/chat-notices.tsx:342`:
 
 ```tsx
 `… rounded-2xl border border-foreground/10 bg-popover/92 … shadow-[0_14px_34px_-10px_var(--shadow-color),0_3px_8px_-2px_var(--shadow-color)] backdrop-blur-[18px] backdrop-saturate-[1.4] …`
-```
-
-Variant C, `apps/app/src/components/thread/timeline/StickyUserMessage.tsx:347`:
-
-```tsx
-'… [[data-native-platform="ios"]_&]:bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] [[data-native-platform="ios"]_&]:backdrop-blur-[20px] [[data-native-platform="ios"]_&]:backdrop-saturate-[180%]'
 ```
 
 Variant D, `standalone-plugins/chat-topics/app.css:83`:
@@ -140,8 +134,6 @@ backdrop-filter: var(--material-bar-filter);
 
 The class string and the CSS rule frost the same header under the same condition: `useToolbarScrollEdge` sets the `data-toolbar-scrolled` attribute and the context value that `AppPageHeader.tsx:144` reads in the same pass. `AppPageHeader.css` is unlayered, so its rule beats the Tailwind utilities and is the copy that paints, and only it has the Reduce Transparency fallback. Swap both so they stay equal. `AppPageHeader.test.tsx:235` checks the class string for `backdrop-blur-[20px]`; change it to `[backdrop-filter:var(--material-bar-filter)]`.
 
-`StickyUserMessage.tsx:347`: `[[data-native-platform="ios"]_&]:bg-(--material-bar) [[data-native-platform="ios"]_&]:[backdrop-filter:var(--material-bar-filter)]`.
-
 `NativeShellPage.tsx:27` (`GLASS_CLASS`, "the 44 pt glass circle and capsule of the iOS 26 navigation bar") has its own values: card 70%, 12 px blur, 150% saturation. Its comment names a `--ios-glass` token that exists nowhere in the repository. Leave it for now; see [Open questions](#open-questions).
 
 The border literal `border-b-[0.5px]` belongs to the [borders](borders.md) family; fix it on the same line if you touch it.
@@ -185,7 +177,7 @@ Run the tests for the files you changed, one queue job at a time:
 ```sh
 node scripts/build-queue.mjs --label materials -- pnpm --filter @omnyo/app test src/components/ui/theme.test.ts src/components/ui/text-tier-guard.test.ts
 node scripts/build-queue.mjs --label materials -- pnpm --filter @omnyo/app test src/components/ui/scroll-to-bottom-button.test.tsx src/components/commands/AppCommandShortcutOverlay.test.tsx src/components/new-chat-launcher/new-chat-launcher.test.ts src/components/new-chat-launcher/NewChatLauncherOverlay.test.tsx
-node scripts/build-queue.mjs --label materials -- pnpm --filter @omnyo/app test src/components/layout/AppPageHeader.test.tsx src/components/thread/timeline/StickyUserMessage.test.ts src/components/ui/markdown-mermaid-diagram.render.test.tsx
+node scripts/build-queue.mjs --label materials -- pnpm --filter @omnyo/app test src/components/layout/AppPageHeader.test.tsx src/components/ui/markdown-mermaid-diagram.render.test.tsx
 node scripts/build-queue.mjs --label materials -- pnpm --filter omnyo-plugin-glance test tests/card-actions.test.tsx
 node scripts/build-queue.mjs --label materials -- pnpm --filter omnyo-plugin-push-notifications test app.test.tsx
 ```
@@ -209,13 +201,13 @@ Look at each moved surface:
 
 Each token added here follows [Adding or removing a token](README.md#adding-or-removing-a-token).
 
-Variant C has no shared owner. Add a bar material to [`theme.css`](../../../apps/app/src/components/ui/theme.css), beside the other `--material-*` tokens, derived from the three bar sites (`AppPageHeader.css`, `AppPageHeader.tsx:145`, `StickyUserMessage.tsx:347`), which all use the same values.
+Variant C has no shared owner. Add a bar material to [`theme.css`](../../../apps/app/src/components/ui/theme.css), beside the other `--material-*` tokens, derived from `AppPageHeader.css` and `AppPageHeader.tsx:155`, which use the same values.
 
 [Color](../foundations/color.md) offers `bg-surface-scrim` or `bg-(--material-raised)` for the canvas 80% class. Both change the bar: the scrim is canvas 92% with no blur, and the raised material is popover 92% with a 30 px blur. Only these bar tokens keep today's look, so this family uses them.
 
 | Token | Light (`:root, .light`) | Dark (`.dark`) | `prefers-reduced-transparency: reduce` | `prefers-contrast: more` | Use for |
 | --- | --- | --- | --- | --- | --- |
-| `--material-bar` | `color-mix(in oklab, var(--canvas) 80%, transparent)` | the same | `var(--canvas)` (as `AppPageHeader.css` does today) | `var(--canvas)` | A bar that content scrolls under: the iOS page header and sticky message strip, the iOS 26 glass buttons |
+| `--material-bar` | `color-mix(in oklab, var(--canvas) 80%, transparent)` | the same | `var(--canvas)` (as `AppPageHeader.css` does today) | `var(--canvas)` | A bar that content scrolls under: the iOS page header and iOS 26 glass buttons |
 | `--material-bar-filter` | `blur(20px) saturate(180%)` | the same | `none` | `none` | Its backdrop filter |
 
 - Usage: `bg-(--material-bar) [backdrop-filter:var(--material-bar-filter)]`; plain CSS `background: var(--material-bar); backdrop-filter: var(--material-bar-filter);`.
@@ -253,7 +245,7 @@ Variant C has no shared owner. Add a bar material to [`theme.css`](../../../apps
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**27 matching lines in 15 files** (app 23 · standalone plugins 4).
+**27 matching lines in 15 files** (app 22 · standalone plugins 5).
 
 ### `backdrop-blur-utility` — 10 lines in 8 files
 
@@ -262,12 +254,12 @@ A Tailwind backdrop blur or saturate utility. Variants A, B and C.
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/app-update/DesktopUpdatePromptHost.tsx](../../../apps/app/src/components/app-update/DesktopUpdatePromptHost.tsx) | 191 |
-| [apps/app/src/components/layout/AppPageHeader.tsx](../../../apps/app/src/components/layout/AppPageHeader.tsx) | 153 |
+| [apps/app/src/components/layout/AppPageHeader.tsx](../../../apps/app/src/components/layout/AppPageHeader.tsx) | 155 |
 | [apps/app/src/components/native-shell/NativeShellPage.tsx](../../../apps/app/src/components/native-shell/NativeShellPage.tsx) | 27 |
-| [apps/app/src/components/thread/timeline/StickyUserMessage.tsx](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx) | 348 |
-| [apps/app/src/components/ui/markdown-mermaid-diagram.tsx](../../../apps/app/src/components/ui/markdown-mermaid-diagram.tsx) | 954, 959 |
-| [apps/app/src/components/ui/scroll-to-bottom-button.tsx](../../../apps/app/src/components/ui/scroll-to-bottom-button.tsx) | 63 |
-| [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 864, 1061 |
+| [apps/app/src/components/promptbox/mentions/MentionMenu.tsx](../../../apps/app/src/components/promptbox/mentions/MentionMenu.tsx) | 506 |
+| [apps/app/src/components/ui/markdown-mermaid-diagram.tsx](../../../apps/app/src/components/ui/markdown-mermaid-diagram.tsx) | 968, 973 |
+| [apps/app/src/components/ui/scroll-to-bottom-button.tsx](../../../apps/app/src/components/ui/scroll-to-bottom-button.tsx) | 28 |
+| [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 870, 1072 |
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 728 |
 
 ### `backdrop-filter-literal` — 17 lines in 7 files
@@ -276,13 +268,13 @@ A literal backdrop-filter in CSS (the -webkit- twin on the line above is not cou
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1186, 2415 |
-| [apps/app/src/components/layout/AppPageHeader.css](../../../apps/app/src/components/layout/AppPageHeader.css) | 16, 94, 165, 242 |
-| [apps/app/src/components/new-chat-launcher/new-chat.css](../../../apps/app/src/components/new-chat-launcher/new-chat.css) | 55, 75, 101 |
-| [apps/app/src/components/promptbox/composer-panels.css](../../../apps/app/src/components/promptbox/composer-panels.css) | 221 |
-| [apps/app/src/components/ui/glass-toast.css](../../../apps/app/src/components/ui/glass-toast.css) | 42, 57 |
-| [apps/app/src/components/ui/glass.css](../../../apps/app/src/components/ui/glass.css) | 54, 65, 78, 132 |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1498 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1435, 2787 |
+| [apps/app/src/components/layout/AppPageHeader.css](../../../apps/app/src/components/layout/AppPageHeader.css) | 16, 121, 184 |
+| [apps/app/src/components/new-chat-launcher/new-chat.css](../../../apps/app/src/components/new-chat-launcher/new-chat.css) | 87, 107 |
+| [apps/app/src/components/promptbox/composer-panels.css](../../../apps/app/src/components/promptbox/composer-panels.css) | 360, 609 |
+| [apps/app/src/components/ui/glass-toast.css](../../../apps/app/src/components/ui/glass-toast.css) | 49, 64 |
+| [apps/app/src/components/ui/glass.css](../../../apps/app/src/components/ui/glass.css) | 36, 47, 60, 114 |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1358, 1763 |
 
 <!-- inventory:end -->
 

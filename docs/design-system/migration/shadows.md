@@ -26,20 +26,12 @@ stories left out).
 
 | Variant | What it looks like | Lines | Example |
 | --- | --- | --- | --- |
-| A. Arbitrary Tailwind shadow | `shadow-[0_8px_20px_-12px_var(--shadow-color)]`, `shadow-[inset_0_1px_0_var(--border)]` | 3 | [`StickyUserMessage.tsx:363`](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx), [`GitDiffCardHeader.tsx:325`](../../../apps/app/src/components/git-diff/GitDiffCardHeader.tsx), [`AppCommandShortcutOverlay.tsx:221`](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) |
-| B. Scale shadow on a role surface | `shadow-md`, `shadow-lg`, `shadow-xl` on a hand-made popover, menu, floating panel, banner or modal | 24 | [`ThreadTableOfContents.tsx:1405`](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx), [`tasks-editor.tsx:612`](../../../plugins/tasks/editor/tasks-editor.tsx), [`AppUpdateHost.tsx:211`](../../../apps/app/src/components/app-update/AppUpdateHost.tsx), [`OnboardingStage.tsx:449`](../../../apps/app/src/components/onboarding/OnboardingStage.tsx) |
+| A. Arbitrary Tailwind shadow | `shadow-[inset_0_1px_0_var(--border)]` | 2 | [`GitDiffCardHeader.tsx:325`](../../../apps/app/src/components/git-diff/GitDiffCardHeader.tsx), [`AppCommandShortcutOverlay.tsx:221`](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) |
+| B. Scale shadow on a role surface | `shadow-md`, `shadow-lg`, `shadow-xl` on a hand-made popover, menu, floating panel, banner or modal | 24 | [`tasks-editor.tsx:612`](../../../plugins/tasks/editor/tasks-editor.tsx), [`AppUpdateHost.tsx:211`](../../../apps/app/src/components/app-update/AppUpdateHost.tsx), [`OnboardingStage.tsx:449`](../../../apps/app/src/components/onboarding/OnboardingStage.tsx) |
 | C. Drop shadow in plugin CSS or a style object | `box-shadow: 0 6px 32px rgb(0 0 0 / 18%)`, `0 1px 3px color-mix(in oklab, var(--foreground) 10%, transparent)`, `boxShadow: "0 6px 20px …"` | 14 | [`self-improvement/app.css:32`](../../../standalone-plugins/self-improvement/app.css), [`canvas/app.css:75`](../../../standalone-plugins/canvas/app.css), [`splitDragSession.ts:335`](../../../apps/app/src/lib/split-drag/splitDragSession.ts) |
 | D. Scale shadow in plugin CSS | `box-shadow: var(--shadow-md)` or `var(--shadow-lg)` on a floating panel, toast or dialog, alone or as the last layer after a halo | 13 | [`canvas/project.css:504`](../../../standalone-plugins/canvas/project.css), [`chat-topics/app.css:2172`](../../../standalone-plugins/chat-topics/app.css), [`sentry/src/ui/style.css:627`](../../../standalone-plugins/sentry/src/ui/style.css), [`callback-links-dom.ts:220`](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) |
 
 As they are in the code:
-
-```tsx
-// A: apps/app/src/components/thread/timeline/StickyUserMessage.tsx:363
-"group/sticky flex w-full cursor-pointer h-7 items-center gap-2 rounded-lg border border-border-seam bg-surface-recessed-solid px-2.5 text-left shadow-[0_8px_20px_-12px_var(--shadow-color)] …"
-
-// B: apps/app/src/components/thread/toc/ThreadTableOfContents.tsx:1405
-<div className="rounded-lg border border-border bg-popover p-1 shadow-lg">
-```
 
 ```css
 /* C: standalone-plugins/self-improvement/app.css:19 */
@@ -97,28 +89,19 @@ by how large the old shadow was.
 
 ### A. Arbitrary Tailwind shadows
 
-```tsx
-// Before (StickyUserMessage.tsx:363): a pill that floats over the transcript
-… bg-surface-recessed-solid px-2.5 text-left shadow-[0_8px_20px_-12px_var(--shadow-color)] …
-
-// After
-… bg-surface-recessed-solid px-2.5 text-left shadow-(--material-shadow-raised) …
-```
-
 | Site | Replace with |
 | --- | --- |
-| `StickyUserMessage.tsx:363` | `shadow-(--material-shadow-raised)` |
 | `GitDiffCardHeader.tsx:325` `shadow-[inset_0_1px_0_var(--border)]` on a stuck header | `border-t border-border-seam`; the border adds 1 px, so check the sticky offset |
 | `AppCommandShortcutOverlay.tsx:221` `shadow-[0_1px_0_var(--border)]` on a keycap | The shared `Kbd` ([keycaps](keycaps.md)) |
 
 ### B. Scale shadows on a role surface
 
 ```tsx
-// Before (ThreadTableOfContents.tsx:1405): a popover body
+// Previous chat outline
 <div className="rounded-lg border border-border bg-popover p-1 shadow-lg">
 
-// After
-<div className="omnyo-glass-popover rounded-lg p-1">
+// Current chat outline
+<div className={cn(MENU_CONTENT_BASE_CLASS, "flex min-h-0 flex-col")}>
 ```
 
 The material shadow draws its own 0.5 px edge (`inset 0 0 0 0.5px var(--material-line)`),
@@ -127,7 +110,7 @@ or build on `MENU_CONTENT_BASE_CLASS` ([menus-and-popovers](menus-and-popovers.m
 
 | Sites | Role | Replace with |
 | --- | --- | --- |
-| Table of contents, selection menu, context window, zoom controls, task mentions and Team Chat reactions | Floating | Shared component or `omnyo-glass-popover` on the outermost custom panel |
+| Selection menu, context window, zoom controls, task mentions and Team Chat reactions | Floating | Shared component or `omnyo-glass-popover` on the outermost custom panel |
 | `AppUpdateHost.tsx:211`, `ServerMoveOverlayView.tsx:123`, `OnboardingStage.tsx:449`, `AppShellFrame.tsx:35` (the skip link) | Taking over, or a floating prompt | `shadow-(--material-shadow-float)` with `bg-surface-elevated`; the skip link: raised |
 | `ArchiveStorageCleanupBannerHost.tsx:258` | A floating banner | `shadow-(--material-shadow-raised)` |
 | `team-chat/app/MessageComposer.tsx:913` | The composer | `shadow-(--material-shadow-raised)` (Elevation lists the composer as raised) |
@@ -280,7 +263,7 @@ are never right on a control.
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**38 matching lines in 24 files** (app 16 · plugins 7 · standalone plugins 15).
+**43 matching lines in 27 files** (app 20 · plugins 7 · standalone plugins 16).
 
 ### `tw-arbitrary-shadow` — 6 lines in 4 files
 
@@ -291,36 +274,39 @@ Variant A: `shadow-[…]`. Replace by role: raised material, a seam border, or t
 | [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 227 |
 | [apps/app/src/components/git-diff/GitDiffCardHeader.tsx](../../../apps/app/src/components/git-diff/GitDiffCardHeader.tsx) | 325 |
 | [apps/app/src/components/pickers/ProjectSelector.tsx](../../../apps/app/src/components/pickers/ProjectSelector.tsx) | 59, 62, 80 |
-| [apps/app/src/components/thread/timeline/StickyUserMessage.tsx](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx) | 364 |
+| [apps/app/src/components/promptbox/ComposerToolbar.tsx](../../../apps/app/src/components/promptbox/ComposerToolbar.tsx) | 850 |
 
-### `tw-scale-shadow` — 13 lines in 11 files
+### `tw-scale-shadow` — 14 lines in 12 files
 
 Variant B: a scale shadow on a floating, modal or dragged surface. Use the material shadow for its role, or the shared component.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/app-update/AppUpdateHost.tsx](../../../apps/app/src/components/app-update/AppUpdateHost.tsx) | 225 |
+| [apps/app/src/components/app-update/AppUpdateHost.tsx](../../../apps/app/src/components/app-update/AppUpdateHost.tsx) | 390 |
 | [apps/app/src/components/app-update/DesktopUpdatePromptHost.tsx](../../../apps/app/src/components/app-update/DesktopUpdatePromptHost.tsx) | 193 |
 | [apps/app/src/components/layout/AppShellFrame.tsx](../../../apps/app/src/components/layout/AppShellFrame.tsx) | 35 |
 | [apps/app/src/components/machines/ServerMoveOverlayView.tsx](../../../apps/app/src/components/machines/ServerMoveOverlayView.tsx) | 123 |
-| [apps/app/src/components/onboarding/OnboardingStage.tsx](../../../apps/app/src/components/onboarding/OnboardingStage.tsx) | 488 |
+| [apps/app/src/components/onboarding/OnboardingStage.tsx](../../../apps/app/src/components/onboarding/OnboardingStage.tsx) | 489 |
 | [apps/app/src/components/storage/ArchiveStorageCleanupBannerHost.tsx](../../../apps/app/src/components/storage/ArchiveStorageCleanupBannerHost.tsx) | 262 |
+| [apps/app/src/components/ui/scroll-to-bottom-button.tsx](../../../apps/app/src/components/ui/scroll-to-bottom-button.tsx) | 25 |
 | [plugins/agent-annotations/page-script.ts](../../../plugins/agent-annotations/page-script.ts) | 48 |
 | [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 131 |
 | [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | 414 |
 | [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 124, 126, 137 |
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 956 |
 
-### `css-drop-shadow` — 9 lines in 6 files
+### `css-drop-shadow` — 13 lines in 8 files
 
 Variant C: a shadow layer with a blur written out in CSS or a style object. Replace by role with `var(--shadow-card)`, `var(--shadow-control)`, `var(--material-shadow-raised)` or `var(--material-shadow-float)`.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1486, 1487 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1809, 1810, 1835 |
 | [apps/app/src/components/sidebar/glassy/app-picker.css](../../../apps/app/src/components/sidebar/glassy/app-picker.css) | 278 |
+| [apps/app/src/components/ui/glass-toast.css](../../../apps/app/src/components/ui/glass-toast.css) | 39, 40 |
 | [apps/app/src/lib/split-drag/splitDragSession.ts](../../../apps/app/src/lib/split-drag/splitDragSession.ts) | 335 |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 75, 933, 951 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 69, 925, 943 |
+| [standalone-plugins/self-improvement/app.css](../../../standalone-plugins/self-improvement/app.css) | 111 |
 | [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 256 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 34 |
 
@@ -330,9 +316,9 @@ Variant D: `var(--shadow-md)` or larger as a layer in plugin CSS, all on floatin
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 1121, 1167 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 1113, 1159 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 421, 869, 1214, 1342, 1563, 1573 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1656 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1724 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 598 |
 
 <!-- inventory:end -->

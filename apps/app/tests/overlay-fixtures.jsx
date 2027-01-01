@@ -49,6 +49,8 @@ import { useRenameController } from "@omnyo/shared-ui/inline-rename";
 import { PromptStopButton } from "../src/components/promptbox/PromptStopButton";
 import { RoomSkillPicker } from "../src/components/promptbox/RoomSkillPicker";
 import { ComposerPopupHost } from "../src/components/promptbox/ComposerPopupHost";
+import { ThreadTableOfContents } from "../src/components/thread/toc/ThreadTableOfContents";
+import { conversationRow } from "../src/test/fixtures/thread-timeline-rows";
 import { TimelineSelectionMenu } from "../src/components/thread/timeline/TimelineSelectionMenu";
 import { installPluginRuntime } from "../src/lib/plugin-frontend";
 import {
@@ -865,6 +867,82 @@ const strip = {
 
 export function Header() {
   return <ProjectHeader />;
+}
+
+function ChatMarkerRail() {
+  const [client] = useState(() => new QueryClient());
+
+  const rows = [
+    "Review the draft and check that all the decisions and action items are included before we finish.",
+    "Check the totals",
+    "Show the changes",
+  ].map((text, seq) =>
+    conversationRow({ id: `prompt-${seq}`, seq, role: "user", text }),
+  );
+
+  return (
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <div
+          data-scroll-overlay=""
+          className="fixed inset-0 flex items-center justify-end overflow-hidden p-3"
+        >
+          <ThreadTableOfContents
+            threadId=""
+            contextBoundarySeq={null}
+            timelineRows={rows}
+            hasOlderTimelineRows={false}
+            loadOlderTimelineRows={() => {}}
+          />
+        </div>
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+}
+
+export async function ChatMarker() {
+  const node = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(node);
+
+  try {
+    root.render(<ChatMarkerRail />);
+    await settle();
+
+    const slider = node.querySelector(
+      '[role="slider"][aria-label="Chat position"]',
+    );
+
+    assertReachable(slider);
+    slider.dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }),
+    );
+    await settle();
+
+    const tip = document.querySelector(
+      '[data-omnyo-portaled-overlay][data-side="left"]',
+    );
+
+    if (
+      !tip?.textContent.includes("Prompt 1 of 3") ||
+      !tip.textContent.includes("Review the draft") ||
+      node.contains(tip)
+    )
+      throw new Error("Missing portaled message preview");
+    const geometry = window.inspectGeometry(tip);
+    assertReachable(slider);
+    slider.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    await settle();
+
+    if (tip.isConnected && tip.dataset.state !== "closed")
+      throw new Error("Message preview stayed open after Escape");
+
+    return [geometry];
+  } finally {
+    root.unmount();
+    node.remove();
+  }
 }
 
 export function ComposerStop() {
