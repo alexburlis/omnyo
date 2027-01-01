@@ -45,8 +45,13 @@ import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 import { postDaemonEvents } from "../inbox/inbox-driver.js";
 import { seedSuspension } from "../inbox/explicit-driver.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
+import { listIdleMachines } from "../../src/services/threads/idle-move.js";
 import { pendingIdleHistory } from "../../src/services/threads/idle-move-state.js";
-import { getExplicitClaim } from "../../src/services/inbox/explicit-dispatch.js";
+import {
+  cancelExplicitWaitForStop,
+  getExplicitClaim,
+  getOpenExplicitWait,
+} from "../../src/services/inbox/explicit-dispatch.js";
 import { seedTimelineTurns } from "../helpers/timeline-scenario.js";
 
 const ready = { agentReady: async () => true, modelOffered: async () => true };
@@ -285,6 +290,36 @@ it("keeps a suspended chat on the worker for its automatic wake", async () => {
   });
 });
 
+it("refuses manual moves and returns while a chat is waiting for its wake", async () => {
+  await withTestHarness(async (h) => {
+    const f = setupTemporaryCopy(h, { includeLocalEdits: false });
+    const owner = { threadId: f.thread.id, ownerUserId: LOCAL_OWNER_USER_ID };
+    suspend(h, f, f.session.id, f.copyEnvironment.id);
+    expect(getExplicitClaim(h.db, f.thread.id)).toBeNull();
+
+    const conflict = { status: 409, body: { code: "placement_refused" } };
+    await expect(listIdleMachines(h.deps, owner)).rejects.toMatchObject(
+      conflict,
+    );
+
+    const refused = expect(
+      requestTemporaryCopyReturn(h.deps, owner, ready),
+    ).rejects.toMatchObject(conflict);
+
+    await f.respondWorkspaceStatus(false);
+    await refused;
+
+    expect(getOpenExplicitWait(h.db, f.thread.id)?.explicitPhase).toBe(
+      "waiting",
+    );
+    expect(getThread(h.db, f.thread.id)?.environmentId).toBe(
+      f.copyEnvironment.id,
+    );
+    expect(h.db.select().from(threadIdleMoves).all()).toHaveLength(0);
+    expect(f.removeCopy).not.toHaveBeenCalled();
+  });
+});
+
 it("starts a returned chat once with its history, wait context and queued owner reply", async () => {
   await withTestHarness(async (h) => {
     const f = setupTemporaryCopy(h, { includeLocalEdits: false });
@@ -454,7 +489,7 @@ it("keeps dirty, pinned, or unhealthy-origin overflow copies on the worker witho
   });
 });
 
-it("schedules return on an active chat, executes on idle with continuation, and handles idle immediate return", async () => {
+it("keeps a scheduled return pending until the idle chat's wait clears, then queues its continuation once", async () => {
   await withTestHarness(async (h) => {
     const f = setupTemporaryCopy(h, {
       status: "active",
@@ -508,6 +543,35 @@ it("schedules return on an active chat, executes on idle with continuation, and 
       .set({ status: "idle" })
       .where(eq(threads.id, f.thread.id))
       .run();
+
+    suspend(h, f, f.session.id, f.copyEnvironment.id);
+    expect(
+      await executePendingTemporaryCopyReturnIfPresent(
+        h.deps,
+        f.thread.id,
+        ready,
+      ),
+    ).toBe(false);
+    expect(
+      getThreadPluginMetadata(h.db, f.thread.id, "environment-temporary-copy")
+        .metadata.pendingReturn,
+    ).toMatchObject({ continuePrompt: "Run checks on origin" });
+    expect(h.db.select().from(threadIdleMoves).all()).toHaveLength(0);
+    expect(listQueuedThreadMessages(h.db, f.thread.id)).toHaveLength(0);
+    expect(f.removeCopy).not.toHaveBeenCalled();
+
+    cancelExplicitWaitForStop(h.db, { threadId: f.thread.id, now: Date.now() });
+
+    const dispatch = vi
+      .spyOn(h.deps.lifecycleDedupers.queuedMessageDispatch, "run")
+      .mockResolvedValueOnce(undefined);
+
+    await runAutoReturnOverflowCopiesSweep(h.deps, ready);
+    await vi.waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith(f.thread.id, expect.any(Function)),
+    );
+    dispatch.mockRestore();
+    expect(f.removeCopy).not.toHaveBeenCalled();
 
     const executing = executePendingTemporaryCopyReturnIfPresent(
       h.deps,

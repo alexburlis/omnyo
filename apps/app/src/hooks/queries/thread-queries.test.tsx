@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 
+import { useEnvironment } from "./environment-queries";
+import { markThreadReadOptimistically } from "../cache-owners/thread-read-queue";
+import { useLayoutEffect } from "react";
 import {
   act,
   cleanup,
@@ -46,6 +49,7 @@ import {
   hostsQueryKey,
   threadOpenRuntimeIdentityQueryKey,
   environmentWorkStatusQueryKey,
+  environmentQueryKey,
 } from "./query-keys";
 import { usePaletteRecentArchivedThreads } from "./palette-thread-queries";
 import {
@@ -127,6 +131,7 @@ vi.mock("@/hooks/useRealtimeSubscription", () => ({
   useThreadDetailRealtimeSubscription: vi.fn(),
   useThreadListRealtimeSubscription: vi.fn(),
   useEnvironmentListRealtimeSubscription: vi.fn(),
+  useEnvironmentDetailRealtimeSubscription: vi.fn(),
   useHostListRealtimeSubscription: vi.fn(),
   useProjectListRealtimeSubscription: vi.fn(),
 }));
@@ -1370,6 +1375,85 @@ describe("useThreadDetailBootstrap", () => {
       expect(result.result.current.isSuccess).toBe(true);
     });
     expect(sdk.threads.get).not.toHaveBeenCalled();
+  });
+
+  it("keeps a returned chat on its checkout through cleanup and a racing read receipt", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const previous = { ...THREAD_WITH_INCLUDES, environmentId: "copy" };
+    const key = threadQueryKey(previous.id);
+    queryClient.setQueryData(key, previous);
+
+    for (const id of ["copy", "checkout"]) {
+      queryClient.setQueryData(
+        environmentQueryKey(id),
+        makeEnvironment({ id, status: "ready" }),
+      );
+    }
+
+    const moved = makeThreadListEntry({
+      id: previous.id,
+      environmentId: "checkout",
+      updatedAt: previous.updatedAt + 1,
+    });
+
+    const refresh = createDeferredPromise<ThreadWithIncludesResponse>();
+    vi.mocked(sdk.threads.get).mockReturnValue(refresh.promise);
+    const effects = createRealtimeCacheEffects({ queryClient });
+    const commits: string[] = [];
+
+    const { result } = renderHook(
+      () => {
+        const { data, isFetching } = useThread(previous.id);
+        const environment = useEnvironment(data?.environmentId);
+        const location = environment.data?.id + "/" + environment.data?.status;
+        useLayoutEffect(() => {
+          commits.push(location);
+        });
+
+        return { location, isFetching };
+      },
+      { wrapper },
+    );
+
+    try {
+      expect(result.current.location).toBe("copy/ready");
+      act(() =>
+        effects.handleChanged({
+          type: "changed",
+          entity: "thread",
+          id: previous.id,
+          changes: ["events-appended", "environment-changed"],
+          metadata: { listEntry: moved },
+        }),
+      );
+      await waitFor(() => expect(result.current.isFetching).toBe(true));
+      const duringRefresh = result.current.location;
+      await act(async () => {
+        queryClient.setQueryData(
+          environmentQueryKey("copy"),
+          makeEnvironment({ id: "copy", status: "destroyed" }),
+        );
+        await markThreadReadOptimistically(queryClient, previous.id, {
+          force: true,
+          now: 105,
+          send: async () => ({ ...previous, lastReadAt: 105 }),
+        });
+        refresh.resolve({
+          ...previous,
+          environmentId: moved.environmentId,
+          updatedAt: moved.updatedAt,
+        });
+        await refresh.promise;
+      });
+      await waitFor(() => expect(result.current.isFetching).toBe(false));
+      expect(result.current.location).toBe("checkout/ready");
+      expect(duringRefresh).toBe("checkout/ready");
+      expect(
+        commits.slice(1).every((location) => location === "checkout/ready"),
+      ).toBe(true);
+    } finally {
+      effects.dispose();
+    }
   });
 
   it("refreshes a moved chat after invalidation even with a recent bootstrap", async () => {

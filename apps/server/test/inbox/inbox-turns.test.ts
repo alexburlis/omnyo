@@ -835,6 +835,73 @@ import { runInboxDueSweep } from "../../src/services/inbox/waits.js";
 import { getWait } from "../../src/services/inbox/store.js";
 
 describe("explicit yield transitions", () => {
+  it("shows a running command only while the exact terminal awaited by the chat is running", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-yield-running");
+      enableWaits(world);
+      const { id } = seedChat(world);
+      await ownerSend(world, id, "Inspect jobs");
+      const turn = await startSubmittedTurn(world, id);
+      const job = seedJob(world, id);
+
+      const answer = await yieldFor(world, turn, [
+        { kind: "terminal", id: job.id },
+      ]);
+
+      if (answer.kind !== "yielding") throw new Error("Missing proposal");
+      const row = async () => entryOf(await snapshot(world), id);
+      const label = "Background command running.";
+      expect(await row()).toMatchObject({
+        view: "running",
+        state: "working",
+        running: { label },
+      });
+
+      const response = await harness.app.request(`/api/v1/threads/${id}`);
+      expect(
+        threadResponseSchema.parse(await readJson(response)),
+      ).toMatchObject({
+        work: {
+          primary: { label: "working" },
+          activity: [{ kind: "command", label }],
+          waits: [{ id: answer.waitId }],
+        },
+      });
+
+      const { terminalSessions, hub } = harness.deps;
+      const changes: string[][] = [];
+
+      const unsubscribe = hub.onThreadChanged((threadId, kinds) => {
+        if (threadId === id && kinds.includes("work-changed"))
+          changes.push([...kinds]);
+      });
+
+      terminalSessions.handleDaemonSessionClosed({
+        sessionId: world.sessionId,
+      });
+      const unrelated = seedJob(world, id);
+      expect(await row()).toMatchObject({ view: "waiting", running: null });
+      terminalSessions.reconcileDisconnectedHostTerminals({
+        daemonSessionId: world.sessionId,
+        hostId: job.hostId,
+      });
+      expect((await row())?.running?.label).toBe(label);
+      unsubscribe();
+      expect(changes).toEqual([
+        expect.arrayContaining(["terminals-changed", "work-changed"]),
+        expect.arrayContaining(["terminals-changed", "work-changed"]),
+      ]);
+      expect(pendingSubmitCount(world, id)).toBe(0);
+      await finishJob(world, job);
+      expect(pendingSubmitCount(world, id)).toBe(1);
+      await endTurn(world, await startSubmittedTurn(world, id), "completed");
+      expect(getWait(harness.db, answer.waitId)?.explicitPhase).toBe("closed");
+      expect((await row())?.running?.label).not.toBe(label);
+      await finishJob(world, unrelated);
+      expect(pendingSubmitCount(world, id)).toBe(0);
+    });
+  });
+
   it("returns already-ready results inline, preserves request identity and rejects conflicting keys and repeated handles", async () => {
     await withTestHarness(async (harness) => {
       const world = seedInboxWorld(harness, "host-yield-inline");
