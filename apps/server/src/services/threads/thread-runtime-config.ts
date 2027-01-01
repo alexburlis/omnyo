@@ -156,6 +156,7 @@ export function truncatePluginInstructions(
 export function resolveThreadPluginInstructionContributions(args: {
   threadId: string;
   projectId: string;
+  environmentProviderPluginId?: string | null;
   logger: Pick<LoggedWorkSessionDeps["logger"], "warn">;
   providers?: ReturnType<typeof listPluginInstructionContributions>;
 }): readonly FrozenPluginInstruction[] {
@@ -169,6 +170,14 @@ export function resolveThreadPluginInstructionContributions(args: {
   const resolved: FrozenPluginInstruction[] = [];
 
   for (const contribution of providers) {
+    if (
+      args.environmentProviderPluginId !== undefined &&
+      contribution.pluginId === "environment-temporary-copy" &&
+      args.environmentProviderPluginId !== "environment-temporary-copy"
+    ) {
+      continue;
+    }
+
     let text: string | null;
 
     try {
@@ -947,6 +956,7 @@ export async function resolveThreadRuntimeCommandConfig(
   const staticInstructions = resolveThreadPluginInstructionContributions({
     threadId: args.thread.id,
     projectId: args.thread.projectId,
+    environmentProviderPluginId: environment.environmentProviderPluginId,
     logger: deps.logger,
   });
 

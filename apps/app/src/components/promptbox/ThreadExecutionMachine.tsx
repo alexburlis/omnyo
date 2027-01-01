@@ -258,15 +258,18 @@ function MoveControls({
         </p>
       ) : unavailable ? (
         <div className="px-1.5 text-muted-foreground">
-          {unavailable}{" "}
-          {(listing.isError || reason) && (
-            <button
-              type="button"
-              className="underline"
-              onClick={() => void (reason ? idle : listing).refetch()}
-            >
-              Retry
-            </button>
+          {unavailable}
+          {listing.isError && (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => void listing.refetch()}
+              >
+                Retry
+              </button>
+            </>
           )}
         </div>
       ) : (

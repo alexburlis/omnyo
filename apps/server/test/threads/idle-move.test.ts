@@ -34,17 +34,25 @@ import {
   PERSONAL_PROJECT_ID,
   managedFileKey,
 } from "@omnyo/domain";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { validatePluginEnvironmentProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
+import {
+  setPluginEnvironmentProviderBridge,
+  type PluginEnvironmentProviderRecord,
+} from "../../src/services/plugins/plugin-extension-bridge.js";
+import { clearAllThreadProvisionSchedules } from "../../src/services/threads/thread-startup-store.js";
+import {
+  clearThreadPluginInstructionSnapshots,
+  resolveThreadPluginInstructionContributions,
+} from "../../src/services/threads/thread-runtime-config.js";
+import { providerOperations } from "../helpers/provider-decisions.js";
 import {
   moveIdleThread,
   listIdleMachines,
   recoverIdleMoves,
 } from "../../src/services/threads/idle-move.js";
 import { pendingIdleHistory } from "../../src/services/threads/idle-move-state.js";
-import {
-  installFakeEnvironmentProvider,
-  installFakePersonalWorkspaceProvider,
-} from "../helpers/environment-provider.js";
+import { installFakePersonalWorkspaceProvider } from "../helpers/environment-provider.js";
 import {
   seedEnvironment,
   seedHostSession,
@@ -865,10 +873,12 @@ it("refuses a live machine-local history attachment, then allows a cleared chat"
   });
 });
 
-it("prepares a non-Git placeholder once, without an overflow grant", async () => {
+it("prepares a non-Git placeholder once, returns to Origin, and removes the temporary copy", async () => {
   await withTestHarness(async (h) => {
+    const third = "host-third";
     seedHostSession(h.deps, { id: from, name: "Origin" });
     seedHostSession(h.deps, { id: to, name: "Target" });
+    seedHostSession(h.deps, { id: third, name: "Third" });
     const { project, source } = seedProjectWithSource(h.deps, { hostId: from });
 
     const environment = seedEnvironment(h.deps, {
@@ -887,32 +897,81 @@ it("prepares a non-Git placeholder once, without an overflow grant", async () =>
     });
 
     const owner = { threadId: thread.id, ownerUserId: LOCAL_OWNER_USER_ID };
+    const copyContexts: unknown[] = [];
+    const removeCopy = vi.fn();
 
-    const provider = installFakeEnvironmentProvider({
-      id: "temporary-copy",
+    const copyRecord: PluginEnvironmentProviderRecord = {
       pluginId: "environment-temporary-copy",
-      displayName: "Copy",
-      requires: {
-        projectCheckout: false,
-        gitCheckout: false,
-        gitRemote: false,
-        projectless: false,
-      },
-      inputs: z.object({}).passthrough(),
-      decide: () => ({
-        action: "ready",
-        environment: {
-          type: "host",
-          hostId: to,
-          path: "/tmp/agent-workspace",
-          ownsPath: true,
+      provider: validatePluginEnvironmentProviderDeclaration({
+        id: "temporary-copy",
+        displayName: "Copy",
+        description: "Prepare a temporary copy.",
+        icon: "Copy",
+        requires: {
+          projectCheckout: false,
+          gitCheckout: false,
+          gitRemote: false,
+          projectless: false,
+        },
+        inputs: z.object({}).passthrough(),
+        ...providerOperations((context) => {
+          copyContexts.push(context);
+
+          return {
+            action: "ready",
+            environment: {
+              type: "host",
+              hostId: to,
+              path: "/tmp/agent-workspace",
+              ownsPath: true,
+            },
+          };
+        }),
+        remove: async () => {
+          removeCopy();
+
+          return { status: "removed" as const };
         },
       }),
+    };
+
+    const checkoutRecord: PluginEnvironmentProviderRecord = {
+      pluginId: "environment-project-checkout",
+      provider: validatePluginEnvironmentProviderDeclaration({
+        id: "project-checkout",
+        displayName: "Project checkout",
+        description: "Use the original checkout.",
+        icon: "Folder",
+        requires: { projectCheckout: true },
+        inputs: z.object({}).passthrough(),
+        ...providerOperations(() => ({
+          action: "ready",
+          environment: {
+            type: "host",
+            hostId: from,
+            path: source.path,
+            ownsPath: false,
+          },
+        })),
+      }),
+    };
+
+    const records = [copyRecord, checkoutRecord];
+    setPluginEnvironmentProviderBridge({
+      listEnvironmentProviders: () => records,
+      getEnvironmentProvider: (id) =>
+        records.find((record) => record.provider.id === id),
+      invokeProvider: (_pluginId, _label, run) => invokePluginInline(run),
+      decisionTimeoutMs: 10_000,
+    });
+    onTestFinished(() => {
+      clearAllThreadProvisionSchedules();
+      setPluginEnvironmentProviderBridge(undefined);
     });
 
     const listing = await listIdleMachines(h.deps, owner);
     expect(listing?.notice).toContain("Project files stay here");
-    expect(provider.contexts).toHaveLength(0);
+    expect(copyContexts).toHaveLength(0);
 
     const move = moveIdleThread(
       h.deps,
@@ -929,14 +988,345 @@ it("prepares a non-Git placeholder once, without an overflow grant", async () =>
       ready,
     );
 
-    expect(await provider.waitForProvision()).toMatchObject({
+    await vi.waitFor(() => {
+      expect(copyContexts.length).toBeGreaterThan(0);
+    });
+    expect(copyContexts[0]).toMatchObject({
       host: { id: to },
       inputs: { sourceHostId: from, folderSourceId: source.id },
     });
     await finishWorkspace(h);
     expect(await move).toMatchObject({ kind: "moved" });
-    await expect(listIdleMachines(h.deps, owner)).rejects.toThrow(
-      "Temporary copies cannot move again",
+
+    const onCopy = getThread(h.db, thread.id)!;
+    const returnListing = await listIdleMachines(h.deps, owner);
+    expect(returnListing?.notice).toContain(
+      "Return to the original folder on Origin.",
+    );
+    expect(
+      returnListing?.machines.find((machine) => machine.hostId === from),
+    ).toMatchObject({
+      eligible: true,
+      environmentProviderId: "project-checkout",
+    });
+    expect(
+      returnListing?.machines.find((machine) => machine.hostId === third),
+    ).toMatchObject({
+      eligible: false,
+      reason: expect.stringContaining(
+        "Temporary copies can only return to Origin.",
+      ),
+    });
+
+    const returnMove = moveIdleThread(
+      h.deps,
+      {
+        ...owner,
+        kind: "move",
+        moveId: randomUUID(),
+        hostId: from,
+        expectedHostId: to,
+        expectedEnvironmentId: onCopy.environmentId!,
+        expectedSequence: returnListing!.sequence,
+        includeLocalEdits: false,
+      },
+      ready,
+    );
+
+    expect(await returnMove).toMatchObject({ kind: "moved" });
+    expect(getThread(h.db, thread.id)?.environmentId).toBe(environment.id);
+    expect(
+      getThreadPluginMetadata(h.db, thread.id, "concurrency-limit").metadata
+        .machinePinned,
+    ).toBe(true);
+    expect(removeCopy).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("blocks returning a dirty Git temporary copy, then reuses the original checkout and clears stale instructions when clean", async () => {
+  await withTestHarness(async (h) => {
+    seedHostSession(h.deps, { id: from, name: "Origin" });
+    seedHostSession(h.deps, { id: to, name: "Target" });
+    const { project, source } = seedProjectWithSource(h.deps, { hostId: from });
+
+    const originEnvironment = seedEnvironment(h.deps, {
+      hostId: from,
+      projectId: project.id,
+      path: source.path,
+      isGitRepo: true,
+      environmentProviderId: "project-checkout",
+      environmentProviderPluginId: "environment-project-checkout",
+    });
+
+    const copyEnvironment = seedEnvironment(h.deps, {
+      hostId: to,
+      projectId: project.id,
+      path: "/tmp/git-copy",
+      isGitRepo: true,
+      providerOwnsPath: true,
+      environmentProviderId: "temporary-copy",
+      environmentProviderPluginId: "environment-temporary-copy",
+      environmentProviderSelection: {
+        machine: { type: "existing", hostId: to },
+        inputs: {
+          sourceHostId: from,
+          sourcePath: source.path,
+          includeLocalEdits: false,
+          worktree: { branch: { kind: "named", name: "HEAD" } },
+        },
+      },
+    });
+
+    const thread = seedThread(h.deps, {
+      projectId: project.id,
+      environmentId: copyEnvironment.id,
+      status: "idle",
+    });
+
+    const owner = { threadId: thread.id, ownerUserId: LOCAL_OWNER_USER_ID };
+    const removeCopy = vi.fn();
+
+    const copyRecord: PluginEnvironmentProviderRecord = {
+      pluginId: "environment-temporary-copy",
+      provider: validatePluginEnvironmentProviderDeclaration({
+        id: "temporary-copy",
+        displayName: "Copy",
+        description: "Prepare a temporary copy.",
+        icon: "Copy",
+        requires: {
+          projectCheckout: false,
+          gitCheckout: false,
+          gitRemote: false,
+          projectless: false,
+        },
+        inputs: z.object({}).passthrough(),
+        ...providerOperations(() => ({
+          action: "ready",
+          environment: {
+            type: "host",
+            hostId: to,
+            path: "/tmp/git-copy",
+            ownsPath: true,
+          },
+        })),
+        remove: async () => {
+          removeCopy();
+
+          return { status: "removed" as const };
+        },
+      }),
+    };
+
+    const checkoutRecord: PluginEnvironmentProviderRecord = {
+      pluginId: "environment-project-checkout",
+      provider: validatePluginEnvironmentProviderDeclaration({
+        id: "project-checkout",
+        displayName: "Project checkout",
+        description: "Use the original checkout.",
+        icon: "Folder",
+        requires: { projectCheckout: true },
+        inputs: z.object({}).passthrough(),
+        ...providerOperations(() => ({
+          action: "ready",
+          environment: {
+            type: "host",
+            hostId: from,
+            path: source.path,
+            ownsPath: false,
+          },
+        })),
+      }),
+    };
+
+    const records = [copyRecord, checkoutRecord];
+    setPluginEnvironmentProviderBridge({
+      listEnvironmentProviders: () => records,
+      getEnvironmentProvider: (id) =>
+        records.find((record) => record.provider.id === id),
+      invokeProvider: (_pluginId, _label, run) => invokePluginInline(run),
+      decisionTimeoutMs: 10_000,
+    });
+    onTestFinished(() => {
+      clearAllThreadProvisionSchedules();
+      clearThreadPluginInstructionSnapshots();
+      setPluginEnvironmentProviderBridge(undefined);
+    });
+
+    const instructionProviders = [
+      {
+        pluginId: "environment-temporary-copy",
+        provider: () => "This chat runs in a temporary copy.",
+      },
+      {
+        pluginId: "connect",
+        provider: () => "Use managed previews.",
+      },
+    ];
+
+    expect(
+      resolveThreadPluginInstructionContributions({
+        threadId: thread.id,
+        projectId: project.id,
+        environmentProviderPluginId: "environment-temporary-copy",
+        logger: h.deps.logger,
+        providers: instructionProviders,
+      }).map((entry) => entry.pluginId),
+    ).toEqual(["environment-temporary-copy", "connect"]);
+
+    const listing = await listIdleMachines(h.deps, owner);
+    expect(listing?.notice).toContain(
+      "Return to the original checkout on Origin. Commits copy back.",
+    );
+
+    const respondWorkspaceStatus = async (dirty: boolean) => {
+      const status = await waitForQueuedCommand(
+        h,
+        (q) => q.command.type === "workspace.status",
+        4000,
+      );
+
+      await reportQueuedCommandSuccess(h, status, {
+        outcome: "available",
+        workspaceStatus: {
+          workingTree: {
+            insertions: 0,
+            deletions: 0,
+            lineStatsComplete: true,
+            fileCount: 0,
+            files: [],
+            hasUncommittedChanges: dirty,
+            state: dirty ? "dirty_uncommitted" : "clean",
+          },
+          branch: { currentBranch: "main", defaultBranch: "main" },
+          checkout: { kind: "branch", branchName: "main", headSha: null },
+          mergeBase: null,
+        },
+      });
+    };
+
+    const dirtyMove = moveIdleThread(
+      h.deps,
+      {
+        ...owner,
+        kind: "move",
+        moveId: randomUUID(),
+        hostId: from,
+        expectedHostId: to,
+        expectedEnvironmentId: copyEnvironment.id,
+        expectedSequence: listing!.sequence,
+        includeLocalEdits: false,
+      },
+      ready,
+    );
+
+    await respondWorkspaceStatus(true);
+    expect(await dirtyMove).toMatchObject({
+      kind: "failed",
+      message:
+        "Commit or discard local edits in the temporary copy before returning.",
+    });
+    expect(getThread(h.db, thread.id)?.environmentId).toBe(copyEnvironment.id);
+    expect(removeCopy).not.toHaveBeenCalled();
+
+    const cleanMove = moveIdleThread(
+      h.deps,
+      {
+        ...owner,
+        kind: "move",
+        moveId: randomUUID(),
+        hostId: from,
+        expectedHostId: to,
+        expectedEnvironmentId: copyEnvironment.id,
+        expectedSequence: listing!.sequence,
+        includeLocalEdits: false,
+      },
+      ready,
+    );
+
+    await respondWorkspaceStatus(false);
+    await respondWorkspaceStatus(false);
+    expect(await cleanMove).toMatchObject({ kind: "moved" });
+    expect(getThread(h.db, thread.id)?.environmentId).toBe(
+      originEnvironment.id,
+    );
+    expect(
+      getThreadPluginMetadata(h.db, thread.id, "concurrency-limit").metadata
+        .machinePinned,
+    ).toBe(true);
+    expect(removeCopy).toHaveBeenCalledTimes(1);
+
+    expect(
+      resolveThreadPluginInstructionContributions({
+        threadId: thread.id,
+        projectId: project.id,
+        environmentProviderPluginId: "environment-project-checkout",
+        logger: h.deps.logger,
+        providers: instructionProviders,
+      }).map((entry) => entry.pluginId),
+    ).toEqual(["connect"]);
+  });
+});
+
+it("refuses moving a git-worktree or a temporary copy whose origin checkout changed", async () => {
+  await withTestHarness(async (h) => {
+    seedHostSession(h.deps, { id: from, name: "Origin" });
+    seedHostSession(h.deps, { id: to, name: "Target" });
+    const { project, source } = seedProjectWithSource(h.deps, { hostId: from });
+
+    const worktreeEnv = seedEnvironment(h.deps, {
+      hostId: from,
+      projectId: project.id,
+      path: "/tmp/worktree",
+      isGitRepo: true,
+      environmentProviderId: "git-worktree",
+      environmentProviderPluginId: "environment-git-worktree",
+    });
+
+    const worktreeThread = seedThread(h.deps, {
+      projectId: project.id,
+      environmentId: worktreeEnv.id,
+      status: "idle",
+    });
+
+    await expect(
+      listIdleMachines(h.deps, {
+        threadId: worktreeThread.id,
+        ownerUserId: LOCAL_OWNER_USER_ID,
+      }),
+    ).rejects.toThrow("This workspace cannot move to another machine.");
+
+    const staleCopyEnv = seedEnvironment(h.deps, {
+      hostId: to,
+      projectId: project.id,
+      path: "/tmp/stale-copy",
+      isGitRepo: true,
+      providerOwnsPath: true,
+      environmentProviderId: "temporary-copy",
+      environmentProviderPluginId: "environment-temporary-copy",
+      environmentProviderSelection: {
+        machine: { type: "existing", hostId: to },
+        inputs: {
+          sourceHostId: from,
+          sourcePath: `${source.path}-changed`,
+          includeLocalEdits: false,
+          worktree: { branch: { kind: "named", name: "HEAD" } },
+        },
+      },
+    });
+
+    const staleCopyThread = seedThread(h.deps, {
+      projectId: project.id,
+      environmentId: staleCopyEnv.id,
+      status: "idle",
+    });
+
+    await expect(
+      listIdleMachines(h.deps, {
+        threadId: staleCopyThread.id,
+        ownerUserId: LOCAL_OWNER_USER_ID,
+      }),
+    ).rejects.toThrow(
+      "The original checkout changed, so this temporary copy cannot return.",
     );
   });
 });
