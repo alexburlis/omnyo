@@ -749,7 +749,20 @@ export const managedHostDecisionSchema = z
         })
         .strict(),
       z.object({ action: z.literal("consumer-release") }).strict(),
-      z.object({ action: z.literal("owner-ended") }).strict(),
+      z
+        .object({
+          action: z.literal("owner-ended"),
+          retry: z
+            .object({
+              hostId: managedHostIdSchema,
+              projectId: managedProjectIdSchema.nullable(),
+              replacesProducer:
+                managedProducerProofSchema.shape.binding.optional(),
+            })
+            .strict()
+            .optional(),
+        })
+        .strict(),
       z
         .object({
           action: z.literal("owner-unarchived"),

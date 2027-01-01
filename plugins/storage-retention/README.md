@@ -255,6 +255,18 @@ machine** in managed cleanup. Preview and confirm the policy change. Each
 machine then has the full configured limit and checks its own inventory.
 Total quarantine across machines can exceed the previous shared limit.
 
+Housekeeping scans folders on the machine that triggered it. A chat event
+checks only folders that the chat owns or still uses. Shared quarantine
+budgets still require complete inventory from every participating machine.
+
+Concurrent requests for the same scheduled pass share one result. Large trees
+and timed-out scans wait behind queued work and get a separate five-minute
+deadline. The host still checks progress and enforces its own scan limits.
+After a timeout, the next automatic attempt waits at least 15 minutes, then
+one hour, then six hours for each subsequent timeout. The delay survives a
+restart. A new owner lifecycle or allocation revision clears the delay.
+A retry must verify the files again. A timeout never approves cleanup.
+
 Each pass gives up to eight early slots to due expiries and admissions that
 fit the remaining capacity. A rotating cursor keeps the regular backlog moving.
 Each move still requires fresh inventory, owner, consumer and filesystem checks.

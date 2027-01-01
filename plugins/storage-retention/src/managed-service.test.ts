@@ -7,7 +7,7 @@ import {
   makeHostResponse,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerManagedAgent } from "./managed-agent.js";
 import { createManagedHost } from "./managed-host.js";
 import { createManagedService } from "./managed-service.js";
@@ -21,6 +21,8 @@ import {
 } from "./managed-contract.js";
 
 const scratch = path.join(os.homedir(), "scratch", "omnyo");
+
+const largeTreeRoot = process.env.OMNYO_RETENTION_LARGE_TREE_ROOT;
 
 const directories: string[] = [];
 
@@ -36,15 +38,20 @@ const PROJECT = "proj_test";
 
 const HOST = "host_test";
 
-afterEach(async () => {
-  vi.restoreAllMocks();
-  await Promise.all(hosts.splice(0).map((host) => host.harness.dispose()));
+afterEach(
+  async () => {
+    vi.restoreAllMocks();
+    await Promise.all(hosts.splice(0).map((host) => host.harness.dispose()));
 
-  for (const directory of directories.splice(0)) {
-    await fs.rm(directory, { recursive: true });
-    await expect(fs.stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
-  }
-});
+    for (const directory of directories.splice(0)) {
+      await fs.rm(directory, { recursive: true });
+      await expect(fs.stat(directory)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
+  },
+  largeTreeRoot ? 60_000 : undefined,
+);
 
 function settledWork(
   overrides: Partial<ThreadWorkSummary> = {},
@@ -108,12 +115,16 @@ async function fixture(
     "fault" | "inspectProcesses"
   > & {
     omitInlineWork?: boolean;
+    scratchRoot?: string;
   } = {},
 ) {
-  await fs.mkdir(scratch, { recursive: true });
+  if (options.scratchRoot === undefined)
+    await fs.mkdir(scratch, { recursive: true });
+  else if (!path.isAbsolute(options.scratchRoot))
+    throw new Error("Provide an absolute managed scratch directory.");
 
   const directory = await fs.mkdtemp(
-    path.join(scratch, "managed-service-fixture-"),
+    path.join(options.scratchRoot ?? scratch, "managed-service-fixture-"),
   );
 
   directories.push(directory);
@@ -545,6 +556,195 @@ async function fixture(
     subscriptions,
   };
 }
+
+it("backs off a timed out scan across restarts without delaying another folder", async () => {
+  const f = await fixture();
+  const item = await f.allocate("disposable-when-owner-ends");
+  const owner = { ...f.threads.get(OWNER)!, archivedAt: 1000 };
+  f.threads.set(OWNER, owner);
+  const grant = vi.spyOn(f.native, "managedOwnerDecision");
+
+  const fail = () =>
+    grant.mockRejectedValueOnce(
+      new DOMException("Fixture host scan timed out", "TimeoutError"),
+    );
+
+  fail();
+  const failed = await f.service.lifecycle("thread.archived", owner);
+  expect(failed.failures[0]?.message).toContain("timeout");
+  expect(grant).toHaveBeenCalledTimes(1);
+  const other = await f.allocate("disposable-when-owner-ends", OTHER, "other");
+  f.threads.set(OTHER, { ...f.threads.get(OTHER)!, archivedAt: 1000 });
+  let current = 1000;
+
+  const delays = [15, 60, 360, 360];
+
+  for (const [index, delay] of delays.entries()) {
+    f.restart();
+    current += delay * 60_000;
+    f.setClock(current - 1);
+    f.calls.length = 0;
+    grant.mockClear();
+
+    const [state] = await Promise.all([
+      f.service.reconcile(),
+      f.service.reconcile(),
+    ]);
+
+    expect(f.calls.filter((name) => name === "managedList")).toHaveLength(1);
+    expect(state.allocations.find((a) => a.id === item.id)?.hold).toBeTruthy();
+    expect(state.allocations.find((a) => a.id === other.id)?.phase).toBe(
+      "proposed",
+    );
+    expect(grant.mock.calls.some(([input]) => input.id === item.id)).toBe(
+      false,
+    );
+    expect(f.calls.filter((name) => name === "managedInspect")).toHaveLength(
+      delay === 15 ? 1 : 0,
+    );
+    f.setClock(current);
+
+    if (index < delays.length - 1) fail();
+    grant.mockClear();
+    await f.service.reconcile();
+    expect(grant).toHaveBeenCalledTimes(1);
+  }
+
+  expect(
+    (await f.service.state()).allocations.find((a) => a.id === item.id)?.phase,
+  ).toBe("proposed");
+});
+
+it("permits a new owner end after reopening during backoff", async () => {
+  const f = await fixture();
+  const item = await f.allocate("disposable-when-owner-ends");
+  const owner = f.threads.get(OWNER)!;
+  const archived = { ...owner, archivedAt: 1000 };
+  f.threads.set(OWNER, archived);
+  const grant = vi.spyOn(f.native, "managedOwnerDecision");
+  grant.mockRejectedValueOnce(
+    new DOMException("Fixture timeout", "TimeoutError"),
+  );
+  await f.service.lifecycle("thread.archived", archived);
+  f.threads.set(OWNER, owner);
+  await f.service.lifecycle("thread.unarchived", owner);
+  const next = { ...owner, archivedAt: 2000 };
+  f.threads.set(OWNER, next);
+  f.setClock(2000);
+  const state = await f.service.lifecycle("thread.archived", next);
+  expect(state.allocations[0]).toMatchObject({
+    id: item.id,
+    phase: "proposed",
+  });
+});
+
+it("aborts a pending owner-end scan as soon as the owner reopens", async () => {
+  const f = await fixture();
+  const item = await f.allocate("disposable-when-owner-ends");
+  const original = f.threads.get(OWNER)!;
+  const archived = { ...original, archivedAt: 1000 };
+  f.threads.set(OWNER, archived);
+  f.failOwnerEnd("before");
+  await f.service.lifecycle("thread.archived", archived);
+  f.failOwnerEnd(null);
+  let start!: (signal: AbortSignal) => void;
+
+  const started = new Promise<AbortSignal>((resolve) => {
+    start = resolve;
+  });
+
+  vi.spyOn(f.native, "managedOwnerDecision").mockImplementationOnce(
+    async (_input, signal) => {
+      start(signal!);
+
+      return new Promise((_resolve, reject) => {
+        signal!.addEventListener("abort", () => reject(signal!.reason), {
+          once: true,
+        });
+      });
+    },
+  );
+  const pending = f.service.reconcile();
+  const signal = await started;
+  f.threads.set(OWNER, original);
+  const reopen = f.service.lifecycle("thread.unarchived", original);
+  expect(signal.aborted).toBe(true);
+  await Promise.all([pending, reopen]);
+  expect(f.calls).not.toContain("managedTransition");
+  expect((await f.native.managedList())[0]).toMatchObject({
+    id: item.id,
+    grant: null,
+  });
+  await expect(fs.stat(item.path)).resolves.toBeDefined();
+});
+
+it("gives a previously timed out scan a separate deadline and still cancels it at the limit", async () => {
+  const f = await fixture();
+  const item = await f.allocate("disposable-when-owner-ends");
+  const archived = { ...f.threads.get(OWNER)!, archivedAt: 1000 };
+  f.threads.set(OWNER, archived);
+  const inspect = vi.spyOn(f.native, "managedInspect");
+  inspect.mockRejectedValueOnce(
+    new DOMException("Fixture timeout", "TimeoutError"),
+  );
+  await f.service.lifecycle("thread.archived", archived);
+  f.restart();
+  await f.service.reconcile();
+  expect(inspect).toHaveBeenCalledTimes(1);
+  f.setClock(1000 + 15 * 60_000);
+  const schedule = new AbortController();
+  const worker = new AbortController();
+  const original = AbortSignal.timeout;
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+    ms === 30_000
+      ? schedule.signal
+      : ms === 300_000
+        ? worker.signal
+        : original(ms),
+  );
+  inspect.mockImplementationOnce(async (_input, signal) => {
+    schedule.abort();
+    expect(signal!.aborted).toBe(false);
+    worker.abort();
+    signal!.throwIfAborted();
+    throw new Error("Missing worker deadline");
+  });
+  const result = await f.service.reconcile();
+  expect(inspect).toHaveBeenCalledTimes(2);
+  expect(result.failures[0]?.message).toContain("reconciliation-deadline");
+  expect(result.allocations[0]).toMatchObject({ id: item.id, grant: null });
+  expect(f.calls).not.toContain("managedTransition");
+  await expect(fs.stat(item.path)).resolves.toBeDefined();
+});
+
+it("scopes scans to the triggering participant or host and retains shared capacity checks", async () => {
+  const f = await fixture();
+  const item = await f.allocate("disposable-when-owner-ends");
+  await f.allocate("keep-until-released", OTHER, "other");
+  const archived = { ...f.threads.get(OWNER)!, archivedAt: 1000 };
+  f.threads.set(OWNER, archived);
+  f.calls.length = 0;
+  await f.service.lifecycle("thread.archived", {
+    ...f.threads.get(OTHER)!,
+    archivedAt: 1000,
+  });
+  expect(f.calls).not.toContain("managedInspect");
+  await f.configure({
+    mode: "owner-approved",
+    budgetScope: "shared",
+    quarantineBudgetBytes: 100000,
+    automaticExpiry: false,
+  });
+  await f.peer(true);
+  await f.service.reconcile(undefined, "host_peer");
+  expect(f.calls).not.toContain("managedInspect");
+  await f.peer(false);
+  const result = await f.service.reconcile(undefined, HOST);
+  expect(
+    result.allocations.find((a) => a.id === item.id)?.hold?.message,
+  ).toContain("host_peer (offline)");
+  expect(f.calls).not.toContain("managedTransition");
+});
 
 async function legacyReceiptFixture(ownerEnded = false) {
   const f = await fixture();
@@ -2353,6 +2553,13 @@ it("persists the interrupted allocation cursor at the deadline and resumes safel
   ).toBe(`${HOST}/${item.id}`);
   await expect(fs.stat(item.path)).resolves.toBeDefined();
   f.resumeTransitions();
+  f.restart();
+  f.setClock(1000 + 15 * 60_000 - 1);
+  expect((await f.service.reconcile()).allocations[0]?.phase).toBe("approved");
+  expect(f.calls.filter((name) => name === "managedTransition")).toHaveLength(
+    1,
+  );
+  f.setClock(1000 + 15 * 60_000);
   const resumed = (await f.service.reconcile()).allocations[0]!;
   expect(resumed.id).toBe(item.id);
   expect(resumed.phase).toBe("quarantined");
@@ -2984,7 +3191,11 @@ it.each(["before", "after"] as const)(
 
     f.failOwnerEnd(null);
     f.restart();
+    const retryStart = f.calls.length;
     const item = (await f.service.reconcile()).allocations[0]!;
+    expect(
+      f.calls.slice(retryStart).filter((method) => method === "managedInspect"),
+    ).toHaveLength(stage === "before" ? 0 : 1);
     expect(item.id).toBe(allocation.id);
     expect(item.grant?.kind).toBe("owner-ended");
     expect(item.phase).toBe("quarantined");
@@ -3006,6 +3217,79 @@ it.each(["before", "after"] as const)(
     ).toHaveLength(1);
   },
 );
+
+it.each(["before", "after"] as const)(
+  "protects changed files after losing the owner-end response %s the host save",
+  async (stage) => {
+    const f = await fixture();
+    await f.configure({
+      mode: "owner-approved",
+      automaticExpiry: false,
+      quarantineBudgetBytes: 100000,
+    });
+    const allocation = await f.allocate("disposable-when-owner-ends");
+    const archived = { ...f.threads.get(OWNER)!, archivedAt: 1000 };
+    f.threads.set(OWNER, archived);
+    f.failOwnerEnd(stage);
+    expect((await f.service.reconcile()).failures).toHaveLength(1);
+
+    const artifact = path.join(allocation.path, "new-output");
+    await fs.writeFile(artifact, "keep");
+    f.failOwnerEnd(null);
+    f.restart();
+
+    for (let pass = 0; pass < 2; pass++) {
+      const result = await f.service.reconcile();
+      expect(result.failures).toEqual([]);
+      expect(result.allocations[0]).toMatchObject({
+        grant: null,
+        hold: { code: "coordinator-hold" },
+      });
+    }
+
+    expect(f.calls).not.toContain("managedReview");
+    expect(f.calls).not.toContain("managedTransition");
+    expect(await fs.readFile(artifact, "utf8")).toBe("keep");
+    expect(
+      await f.host.api.storage.kv.get(
+        "managed-cleanup.owner-end-intent.v1:" + allocation.id,
+      ),
+    ).toBeUndefined();
+  },
+);
+
+it("rejects a pending owner end if the project changed behind the listing", async () => {
+  const f = await fixture();
+  const allocation = await f.allocate("disposable-when-owner-ends");
+  f.threads.set(OWNER, { ...f.threads.get(OWNER)!, archivedAt: 1000 });
+  f.failOwnerEnd("before");
+  expect((await f.service.reconcile()).failures).toHaveLength(1);
+  f.failOwnerEnd(null);
+  f.restart();
+  f.overrideList(await f.native.managedList());
+
+  const file = path.join(
+    f.directory,
+    "data",
+    "managed-cleanup",
+    "allocations",
+    allocation.id + ".json",
+  );
+
+  const manifest = JSON.parse(await fs.readFile(file, "utf8"));
+  manifest.projectId = "proj_other";
+  await fs.writeFile(file, JSON.stringify(manifest));
+
+  const result = await f.service.reconcile();
+  expect(result.allocations[0]?.hold?.code).toBe("coordinator-hold");
+  expect((await f.native.managedList({ id: allocation.id }))[0]).toMatchObject({
+    projectId: "proj_other",
+    grant: null,
+    revision: manifest.revision,
+  });
+  expect(f.calls).not.toContain("managedReview");
+  expect(f.calls).not.toContain("managedTransition");
+});
 
 it.each(["reopened", "new-consumer"] as const)(
   "does not resume an interrupted owner end after %s",
@@ -4932,4 +5216,86 @@ it("passes five-minute RPC timeouts for large-tree inspection and review calls",
   expect(
     f.callTimeouts.filter((entry) => entry.method === "managedReview"),
   ).toEqual([{ method: "managedReview", timeoutMs: 5 * 60_000 }]);
+});
+
+describe("managed tree recovery", () => {
+  const entryCount = largeTreeRoot ? 137_508 : 130;
+
+  it(
+    `captures a pending owner end once across duplicate retries and holds changed files at expiry (${entryCount} entries)`,
+    largeTreeRoot ? { timeout: 5 * 60_000 } : {},
+    async () => {
+      const f = await fixture({ scratchRoot: largeTreeRoot });
+      await f.configure({
+        mode: "review",
+        automaticExpiry: true,
+        quarantineBudgetBytes: 1024 ** 3,
+      });
+      const allocation = await f.allocate("disposable-when-owner-ends");
+      await fs.writeFile(path.join(allocation.path, "output"), "original");
+
+      for (let offset = 2; offset < entryCount; offset += 128) {
+        const dir = path.join(allocation.path, String(offset));
+        await fs.mkdir(dir);
+        await Promise.all(
+          Array.from(
+            { length: Math.min(127, entryCount - offset - 1) },
+            (_, i) => fs.writeFile(path.join(dir, String(i)), ""),
+          ),
+        );
+      }
+
+      const archived = { ...f.threads.get(OWNER)!, archivedAt: 1000 };
+      f.threads.set(OWNER, archived);
+      f.failOwnerEnd("before");
+
+      const interrupted = await f.service.lifecycle(
+        "thread.archived",
+        archived,
+      );
+
+      expect(interrupted.failures[0]?.message).toContain("during owner-ended");
+      f.failOwnerEnd(null);
+      f.restart();
+
+      const opened = vi.spyOn(fs, "opendir");
+
+      const [retry, duplicate] = await Promise.all([
+        f.service.reconcile(),
+        f.service.reconcile(),
+      ]);
+
+      expect(retry.failures).toEqual([]);
+      expect(duplicate.failures).toEqual([]);
+      const proposed = retry.allocations[0]!;
+      expect(proposed).toMatchObject({
+        phase: "proposed",
+        grant: { kind: "owner-ended" },
+        snapshot: { entryCount },
+      });
+      expect(duplicate.allocations[0]?.revision).toBe(proposed.revision);
+      expect(
+        opened.mock.calls.filter(([dir]) => dir === allocation.path),
+      ).toHaveLength(1);
+      opened.mockRestore();
+
+      const reviewed = await f.service.request({
+        action: "review",
+        ...adminExact(proposed),
+      });
+
+      const sealed = reviewed.allocations[0]!;
+      expect(sealed.phase).toBe("quarantined");
+      const output = path.join(sealed.path, "output");
+      await fs.writeFile(output, "changed after review");
+      f.setClock(1000 + MANAGED_HOLDING_MS);
+      const expiry = await f.service.reconcile();
+      expect(expiry.allocations[0]).toMatchObject({
+        phase: "quarantined",
+        hold: { code: "snapshot-changed" },
+        removedLogicalBytes: 0,
+      });
+      expect(await fs.readFile(output, "utf8")).toBe("changed after review");
+    },
+  );
 });

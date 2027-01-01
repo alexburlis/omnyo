@@ -124,7 +124,9 @@ function errorMessage(error: unknown): string {
 export function createHousekeepingService(
   api: PluginApi,
   options: {
-    reconcileManaged: () => Promise<
+    reconcileManaged: (
+      hostId: string,
+    ) => Promise<
       Pick<ManagedState, "failures"> &
         Partial<Pick<ManagedState, "policy" | "allocations">>
     >;
@@ -321,7 +323,7 @@ export function createHousekeepingService(
               "Managed scratch is inspected through its existing managed status. Preview does not reconcile or remove it.",
             );
           else {
-            const managed = await options.reconcileManaged();
+            const managed = await options.reconcileManaged(item.hostId);
 
             const failures =
               managed.policy?.budgetScope === "machine"
@@ -839,7 +841,7 @@ export function createHousekeepingService(
 
         return refresh(hostId);
       }),
-    reconcile: () =>
+    reconcile: (selectedHost?: string) =>
       serial(async () => {
         let connected;
 
@@ -868,7 +870,11 @@ export function createHousekeepingService(
             .map((host) => host.id),
         );
 
+        const inScope = (hostId: string) =>
+          selectedHost === undefined || hostId === selectedHost;
+
         for (const hostId of online) {
+          if (!inScope(hostId)) continue;
           const item = await local(hostId);
 
           if (item.nextRunAt === null) {
@@ -880,6 +886,8 @@ export function createHousekeepingService(
         const stored = await records();
 
         for (const item of stored) {
+          if (!inScope(item.hostId)) continue;
+
           if (
             item.currentRun === null &&
             (item.nextRunAt === null || item.nextRunAt > now())

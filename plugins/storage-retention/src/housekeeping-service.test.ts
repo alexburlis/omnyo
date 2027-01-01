@@ -92,7 +92,7 @@ async function fixture(
   let unavailable = false;
   let recoveries = 0;
   let inspections = 0;
-  let managed = 0;
+  const managedHosts: string[] = [];
   let loseResponse = options.lostStartResponse ?? false;
   const calls: string[] = [];
 
@@ -255,8 +255,8 @@ async function fixture(
 
   await host.api.storage.kv.set("managed-cleanup.policy.v1", settings);
 
-  const reconcileManaged = async () => {
-    managed++;
+  const reconcileManaged = async (hostId: string) => {
+    managedHosts.push(hostId);
 
     if (options.slowManaged) clock += 20_000;
 
@@ -296,7 +296,8 @@ async function fixture(
     get service() {
       return service;
     },
-    counts: () => ({ recoveries, inspections, managed }),
+    managedHosts,
+    counts: () => ({ recoveries, inspections, managed: managedHosts.length }),
     unavailable: (value: boolean) => {
       unavailable = value;
     },
@@ -643,6 +644,24 @@ it("discovers a connected persistent host with an empty registry and runs only b
     f.settings,
   );
   await f.service.reconcile();
+  expect(
+    f.calls.filter((method) => method === "housekeepingHostStart"),
+  ).toHaveLength(1);
+});
+
+it("limits reconnect discovery and managed cleanup to the requested machine", async () => {
+  const f = await fixture({
+    hostsList: [
+      makeHostResponse({ id: "host_a", status: "connected" }),
+      makeHostResponse({ id: "host_b", status: "connected" }),
+    ],
+  });
+
+  await f.service.reconcile("host_b");
+  await f.closed;
+  await f.service.reconcile("host_b");
+
+  expect(f.managedHosts).toEqual(["host_b"]);
   expect(
     f.calls.filter((method) => method === "housekeepingHostStart"),
   ).toHaveLength(1);

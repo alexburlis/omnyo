@@ -1907,7 +1907,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     if (manifest.phase.kind === "removed") {
       await save(manifest);
 
-      return manifest;
+      return null;
     }
 
     if (manifest.phase.kind.endsWith("-intent")) {
@@ -1926,8 +1926,10 @@ export function createManagedHost(options: ManagedHostOptions) {
         await save(manifest);
       }
 
-      return manifest;
+      return null;
     }
+
+    let verified: Capture | null = null;
 
     const beforeState = JSON.stringify({
       revision: manifest.revision,
@@ -1963,6 +1965,8 @@ export function createManagedHost(options: ManagedHostOptions) {
 
       assertDeclaration(manifest, observed);
       manifest.hold = platformHold();
+
+      if (manifest.hold === null) verified = observed;
     } catch (error) {
       if (signal?.aborted) throw error;
 
@@ -1980,7 +1984,7 @@ export function createManagedHost(options: ManagedHostOptions) {
         manifest.reason = "Allocation payload no longer exists; pruned.";
         await save(manifest);
 
-        return manifest;
+        return null;
       }
 
       hold(manifest, error);
@@ -1996,7 +2000,7 @@ export function createManagedHost(options: ManagedHostOptions) {
 
     if (afterState !== beforeState) await save(manifest);
 
-    return manifest;
+    return verified;
   }
 
   async function allocate(raw: ManagedHostAllocate, signal?: AbortSignal) {
@@ -2167,10 +2171,10 @@ export function createManagedHost(options: ManagedHostOptions) {
     return serialize(async () => {
       const installation = await initialize();
 
-      return project(
-        await inspectUnlocked(await load(id), installation, signal),
-        installation,
-      );
+      const manifest = await load(id);
+      await inspectUnlocked(manifest, installation, signal);
+
+      return project(manifest, installation);
     });
   }
 
@@ -3212,6 +3216,27 @@ export function createManagedHost(options: ManagedHostOptions) {
         let heldDeterministically = false;
         const authority = phaseAuthority(manifest);
 
+        const retry =
+          decision.action === "owner-ended" ? decision.retry : undefined;
+
+        if (
+          retry &&
+          (manifest.hostId !== retry.hostId ||
+            manifest.projectId !== retry.projectId ||
+            (retry.replacesProducer === undefined
+              ? authority.grant !== null
+              : authority.grant?.kind !== "native-release" ||
+                authority.grant.producer?.binding !== retry.replacesProducer))
+        )
+          throw new Error("The pending owner-end allocation or grant changed.");
+
+        const inspected = retry
+          ? await inspectUnlocked(manifest, installation, signal)
+          : undefined;
+
+        if (inspected === null || manifest.revision !== input.revision)
+          return project(manifest, installation);
+
         const recovery =
           (decision.action === "release" ||
             !!manifest.closeout?.retainedOutputs.length) &&
@@ -3220,7 +3245,9 @@ export function createManagedHost(options: ManagedHostOptions) {
             authority.grant?.recovery === true);
 
         try {
-          const observed = await fresh(manifest, installation, signal);
+          const observed =
+            inspected ?? (await fresh(manifest, installation, signal));
+
           assertDeclaration(manifest, observed);
 
           if (decision.action === "release") {
@@ -3316,6 +3343,18 @@ export function createManagedHost(options: ManagedHostOptions) {
               ? decision.reason
               : "The disposable allocation owner ended authoritatively.";
         } catch (error) {
+          if (
+            decision.action === "owner-ended" &&
+            error instanceof Held &&
+            error.code === "inspection-bound" &&
+            !signal?.aborted
+          ) {
+            hold(manifest, error);
+            await save(manifest);
+
+            return project(manifest, installation);
+          }
+
           if (
             decision.action === "owner-ended" &&
             !signal?.aborted &&

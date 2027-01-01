@@ -22,7 +22,7 @@ const ARCHIVE_CLEANUP_INTERVAL_MS = 24 * 60 * 60_000;
 function registerRecoveryService(
   api: PluginApi,
   name: string,
-  recover: (signal: AbortSignal) => Promise<unknown>,
+  recover: (signal: AbortSignal, hostId?: string) => Promise<unknown>,
   onHostChanged?: (event: { id?: string; changes: readonly string[] }) => void,
 ) {
   api.background.service(name, {
@@ -37,7 +37,8 @@ function registerRecoveryService(
         callback: (event) => {
           if (onHostChanged) return onHostChanged(event);
 
-          if (event.changes.includes("host-connected")) return recover(signal);
+          if (event.changes.includes("host-connected"))
+            return recover(signal, event.id);
         },
       });
 
@@ -73,7 +74,7 @@ export default function plugin(api: PluginApi) {
   let worktreesRef: Worktrees | null = null;
 
   const housekeeping = createHousekeepingService(api, {
-    reconcileManaged: () => managed.reconcile(),
+    reconcileManaged: (hostId) => managed.reconcile(undefined, hostId),
     reconcileWorktrees: async (hostId, mode) => {
       if (worktreesRef === null) {
         return {
@@ -140,8 +141,8 @@ export default function plugin(api: PluginApi) {
   api.background.schedule("housekeeping", "* * * * *", () =>
     housekeeping.reconcile(),
   );
-  registerRecoveryService(api, "housekeeping-recovery", () =>
-    housekeeping.reconcile(),
+  registerRecoveryService(api, "housekeeping-recovery", (_signal, hostId) =>
+    housekeeping.reconcile(hostId),
   );
   api.rpc.register(managedRpc, {
     managedState: () => managed.state(),
@@ -161,10 +162,10 @@ export default function plugin(api: PluginApi) {
   api.background.schedule("managed-scratch-cleanup", "7 * * * *", async () => {
     await managed.reconcile();
   });
-  registerRecoveryService(api, "managed-scratch-recovery", (signal) => {
+  registerRecoveryService(api, "managed-scratch-recovery", (signal, hostId) => {
     managed.startParticipantMonitor(signal);
 
-    return managed.reconcile(signal);
+    return managed.reconcile(signal, hostId);
   });
 
   const devCleanupEnabled = async () =>

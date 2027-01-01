@@ -101,6 +101,63 @@ const RECONCILE_MS = 30_000;
 
 const START_WINDOW_MS = RECONCILE_MS - 5_000;
 
+const RETRIES_KEY = "managed-cleanup.scan-retries.v1";
+
+const RETRY_MINUTES = [15, 60, 360] as const;
+
+const LARGE_TREE_ENTRIES = 7_500;
+
+const retriesSchema = z.record(
+  z.string(),
+  z.object({
+    revision: z.number().int().positive(),
+    generation: z.string(),
+    step: z
+      .number()
+      .int()
+      .min(0)
+      .max(RETRY_MINUTES.length - 1),
+    until: z.number().int().nonnegative(),
+  }),
+);
+
+type ReconcileScope =
+  | { kind: "scheduled"; hostId?: string }
+  | { kind: "participant" | "idle"; threadId: string };
+
+type ScanPass =
+  | { kind: "schedule"; deferred: Set<string> }
+  | { kind: "large"; keys: Set<string> };
+
+function inScope(item: ManagedAllocation, scope: ReconcileScope) {
+  switch (scope.kind) {
+    case "scheduled":
+      return scope.hostId === undefined || item.hostId === scope.hostId;
+    case "participant":
+      return (
+        item.ownerThreadId === scope.threadId ||
+        item.consumers.some(
+          (c) => c.threadId === scope.threadId && c.releasedAt === null,
+        )
+      );
+    case "idle":
+      return (
+        item.ownerThreadId === scope.threadId &&
+        item.grant?.kind === "native-release" &&
+        (item.phase === "proposed" || item.phase === "approved")
+      );
+  }
+}
+
+function generation(proof?: EndProof) {
+  return JSON.stringify([
+    proof?.kind,
+    proof?.endAt,
+    proof?.lastUnarchiveSequence,
+    proof?.unarchiveRevision,
+  ]);
+}
+
 const endsSchema = z.record(
   z.string(),
   z
@@ -979,7 +1036,7 @@ export function createManagedService(
     signal: AbortSignal = disposal.signal,
     includePreviousFailures = true,
     lookup: { id: string } | "recovery-preview" | null = null,
-    selectedHost?: string,
+    target?: { kind: "preview" | "scheduled"; hostId: string },
   ): Promise<ManagedState> {
     active(signal);
 
@@ -991,9 +1048,20 @@ export function createManagedService(
 
     const knownHosts = new Set(z.array(z.string()).parse(saved ?? []));
 
-    if (selectedHost && !knownHosts.has(selectedHost))
-      throw new Error("This machine has no registered managed inventory.");
-    const hostIds = selectedHost ? [selectedHost] : [...knownHosts].sort();
+    let hostIds = [...knownHosts].sort();
+
+    if (target) {
+      if (!knownHosts.has(target.hostId)) {
+        if (target.kind === "preview")
+          throw new Error("This machine has no registered managed inventory.");
+        hostIds = [];
+      } else if (
+        target.kind === "preview" ||
+        current.budgetScope === "machine"
+      ) {
+        hostIds = [target.hostId];
+      }
+    }
 
     const hosts =
       hostIds.length === 0 ? [] : await api.sdk.hosts.list({ signal });
@@ -1260,6 +1328,25 @@ export function createManagedService(
 
     if (message !== null) return held(item, message);
 
+    function pending(allocation: ManagedAllocation) {
+      return (
+        matchesOwnerEndIntent(allocation, intent) &&
+        allocation.revision === intent.revision &&
+        (intent.replacesProducer === undefined
+          ? allocation.grant === null
+          : intent.token.kind === "deleted" &&
+            allocation.grant?.kind === "native-release" &&
+            allocation.grant.producer?.binding === intent.replacesProducer)
+      );
+    }
+
+    if (
+      (item.hold === null || item.hold.code === "inspection-bound") &&
+      pending(item) &&
+      !item.phase.endsWith("-intent")
+    )
+      return grantOwnerEnd(item, intent, signal, true);
+
     const observed = await read(item.hostId, item.id, signal);
 
     if (observed.hold !== null) return observed;
@@ -1267,36 +1354,35 @@ export function createManagedService(
     if (ownerEndApplied(observed, intent))
       return settleOwnerEnd(observed, intent);
 
-    if (
-      !matchesOwnerEndIntent(observed, intent) ||
-      observed.revision !== intent.revision ||
-      (intent.replacesProducer === undefined
-        ? observed.grant !== null
-        : intent.token.kind !== "deleted" ||
-          observed.grant?.kind !== "native-release" ||
-          observed.grant.producer?.binding !== intent.replacesProducer)
-    ) {
-      const current =
-        observed.grant?.kind === "owner-ended"
-          ? await revokeGrant(observed, "allocation-changed", signal)
-          : observed;
-
-      await consumeOwnerEnd(current, intent.token);
-      await api.storage.kv.delete(OWNER_END_INTENT_KEY + current.id);
-
-      return held(
-        current,
-        "The allocation changed while its owner-end decision was pending. A fresh native release or a new authoritative owner end is required.",
-      );
-    }
+    if (!pending(observed)) return discardOwnerEnd(observed, intent, signal);
 
     return grantOwnerEnd(observed, intent, signal);
+  }
+
+  async function discardOwnerEnd(
+    item: ManagedAllocation,
+    intent: OwnerEndIntent,
+    signal?: AbortSignal,
+  ) {
+    const current =
+      item.grant?.kind === "owner-ended"
+        ? await revokeGrant(item, "allocation-changed", signal)
+        : item;
+
+    await consumeOwnerEnd(current, intent.token);
+    await api.storage.kv.delete(OWNER_END_INTENT_KEY + current.id);
+
+    return held(
+      current,
+      "The allocation changed while its owner-end decision was pending. A fresh native release or a new authoritative owner end is required.",
+    );
   }
 
   async function grantOwnerEnd(
     item: ManagedAllocation,
     intent: OwnerEndIntent,
     signal?: AbortSignal,
+    retry = false,
   ): Promise<ManagedAllocation> {
     active(signal);
 
@@ -1312,7 +1398,18 @@ export function createManagedService(
         {
           ...exact(item),
           actorThreadId: item.ownerThreadId,
-          decision: { action: "owner-ended" },
+          decision: {
+            action: "owner-ended",
+            ...(retry && {
+              retry: {
+                hostId: item.hostId,
+                projectId: item.projectId,
+                ...(intent.replacesProducer !== undefined && {
+                  replacesProducer: intent.replacesProducer,
+                }),
+              },
+            }),
+          },
         },
         {
           hostId: item.hostId,
@@ -1323,6 +1420,26 @@ export function createManagedService(
       .catch((error: unknown) => {
         throw new OwnerDecisionFailure("owner-ended", error);
       });
+
+    if (ownerBinding(granted) !== intent.ownerBinding)
+      throw new Error("The owner-end allocation identity changed.");
+
+    if (
+      granted.revision === intent.revision &&
+      granted.hold !== null &&
+      (retry || granted.hold.code === "inspection-bound")
+    )
+      return granted;
+
+    if (
+      retry &&
+      granted.grant === null &&
+      granted.revision === intent.revision + 1 &&
+      granted.snapshot?.digest !== intent.snapshotDigest
+    )
+      return granted.hold !== null
+        ? granted
+        : discardOwnerEnd(granted, intent, signal);
 
     if (
       granted.hold !== null &&
@@ -1992,9 +2109,10 @@ export function createManagedService(
     state: ManagedState,
     signal: AbortSignal,
     caller: AbortSignal,
+    eligible: (item: ManagedAllocation) => boolean,
   ) {
     const candidates = state.allocations
-      .filter(needsRecovery)
+      .filter((item) => eligible(item) && needsRecovery(item))
       .sort((left, right) =>
         allocationKey(left).localeCompare(allocationKey(right)),
       );
@@ -2249,7 +2367,9 @@ export function createManagedService(
       signal,
       false,
       "recovery-preview",
-      hosts.size === 1 ? parsed.items[0]!.hostId : undefined,
+      hosts.size === 1
+        ? { kind: "preview", hostId: parsed.items[0]!.hostId }
+        : undefined,
     );
 
     const byId = new Map(
@@ -2436,7 +2556,14 @@ export function createManagedService(
         return receiptRequest(parsed, signal);
 
       if (parsed.action === "recovery-preview")
-        return collect(signal, false, "recovery-preview", parsed.hostId);
+        return collect(
+          signal,
+          false,
+          "recovery-preview",
+          parsed.hostId === undefined
+            ? undefined
+            : { kind: "preview", hostId: parsed.hostId },
+        );
 
       if (
         parsed.action === "investigate" ||
@@ -3036,35 +3163,119 @@ export function createManagedService(
     });
   }
 
+  async function scheduled(
+    scope: ReconcileScope,
+    signal: AbortSignal,
+    run: (scan: () => Promise<ManagedState>) => Promise<ManagedState>,
+  ) {
+    const deferred = new Set<string>();
+
+    const first = await serial(() =>
+      run(() =>
+        reconcileUnlocked(signal, scope, { kind: "schedule", deferred }),
+      ),
+    );
+
+    if (deferred.size === 0) return first;
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    return serial(async () => {
+      const state = await reconcileUnlocked(signal, scope, {
+        kind: "large",
+        keys: deferred,
+      });
+
+      await rememberOutcome(state, true);
+      api.realtime.publish("managed-changed", null);
+
+      return state;
+    });
+  }
+
   async function reconcileUnlocked(
-    signal?: AbortSignal,
-    idleOwner?: string,
+    callerSignal: AbortSignal,
+    scope: ReconcileScope,
+    pass: ScanPass,
   ): Promise<ManagedState> {
-    const callerSignal = operationSignal(signal);
+    active(callerSignal);
     const startUntil = performance.now() + START_WINDOW_MS;
-    const deadline = AbortSignal.timeout(RECONCILE_MS);
-    const boundedSignal = AbortSignal.any([callerSignal, deadline]);
-    const state = await collect(boundedSignal, false);
+
+    const deadline = AbortSignal.timeout(
+      pass.kind === "large" ? LARGE_TREE_RPC_TIMEOUT_MS : RECONCILE_MS,
+    );
+
+    const passSignal = AbortSignal.any([callerSignal, deadline]);
+    const host = scope.kind === "scheduled" ? scope.hostId : undefined;
+
+    const [state, savedRetries, proofs] = await Promise.all([
+      collect(
+        passSignal,
+        false,
+        null,
+        host === undefined ? undefined : { kind: "scheduled", hostId: host },
+      ),
+      api.storage.kv.get(RETRIES_KEY),
+      ends(),
+    ]);
+
     const inventoryFailures = [...state.failures];
+    const retries = retriesSchema.parse(savedRetries ?? {});
+    let retriesChanged = false;
+    const passAt = now();
+    const waiting = new Set<string>();
+    const results = new Map<string, ManagedAllocation>();
+
+    for (const item of state.allocations) {
+      const key = allocationKey(item);
+      const retry = retries[key];
+
+      if (!retry || !inScope(item, scope)) continue;
+
+      if (
+        item.phase === "removed" ||
+        item.phase.endsWith("-intent") ||
+        item.revision !== retry.revision ||
+        generation(proofs[item.ownerThreadId]) !== retry.generation
+      ) {
+        delete retries[key];
+        retriesChanged = true;
+      } else if (passAt < retry.until) {
+        waiting.add(key);
+
+        if (!item.hold)
+          item.hold = held(
+            item,
+            "The previous scan timed out. Cleanup is waiting to retry.",
+          ).hold;
+      }
+    }
+
+    const eligible = (item: ManagedAllocation) =>
+      inScope(item, scope) &&
+      !waiting.has(allocationKey(item)) &&
+      (pass.kind === "schedule" || pass.keys.has(allocationKey(item)));
 
     const candidates = state.allocations
       .filter(
         (item) =>
           item.phase !== "removed" &&
           !missingQuarantine(item) &&
-          (idleOwner === undefined ||
-            (item.ownerThreadId === idleOwner &&
-              item.grant?.kind === "native-release" &&
-              (item.phase === "proposed" || item.phase === "approved"))),
+          eligible(item),
       )
       .sort((a, b) =>
         `${a.hostId}/${a.id}`.localeCompare(`${b.hostId}/${b.id}`),
       );
 
+    const cursorKey =
+      CURSOR_KEY +
+      (host === undefined ? "" : ":" + host) +
+      (pass.kind === "large" ? ":large" : "");
+
     const storedCursor = z
       .string()
       .nullable()
-      .parse((await api.storage.kv.get(CURSOR_KEY)) ?? null);
+      .parse((await api.storage.kv.get(cursorKey)) ?? null);
 
     const next =
       storedCursor === null
@@ -3079,8 +3290,6 @@ export function createManagedService(
       ...candidates.slice(start),
       ...candidates.slice(0, start),
     ];
-
-    const passAt = now();
 
     const dueForExpiry = (item: ManagedAllocation) =>
       item.phase === "quarantined" &&
@@ -3131,7 +3340,6 @@ export function createManagedService(
     selected.unshift(...expiryPriority);
     selected.length = Math.min(selected.length, LIMIT);
 
-    const results = new Map<string, ManagedAllocation>();
     let lastKey: string | null = null;
     let lastRotationKey: string | null = null;
 
@@ -3142,7 +3350,7 @@ export function createManagedService(
         state.failures.push({
           hostId: initial.hostId,
           message:
-            "Managed reconciliation reached its 30-second bound (reconciliation-deadline). Remaining allocations stay held for a later pass.",
+            "Managed reconciliation reached its time bound (reconciliation-deadline). Remaining allocations stay held for a later pass.",
         });
         break;
       }
@@ -3153,17 +3361,39 @@ export function createManagedService(
       if (!priority.has(initial)) lastRotationKey = key;
       lastKey = lastRotationKey ?? key;
 
+      const retry = retries[key];
+
+      if (
+        pass.kind === "schedule" &&
+        (retry ||
+          (initial.snapshot?.entryCount ?? 0) >= LARGE_TREE_ENTRIES ||
+          initial.hold?.code === "inspection-bound")
+      ) {
+        pass.deferred.add(key);
+        continue;
+      }
+
       let item =
         initial.hold?.code === "coordinator-hold"
           ? { ...initial, hold: null }
           : initial;
 
       let operation = "advance";
+      let timedOut = false;
+      const watch = watchParticipants(item, passSignal);
+      const boundedSignal = watch?.signal ?? passSignal;
 
       try {
         item = await advance(item, boundedSignal);
+        active(boundedSignal);
 
-        if (item.hold?.code === "coordinator-hold") {
+        if (
+          item.hold?.code === "coordinator-hold" ||
+          (item.hold?.code === "inspection-bound" &&
+            (item.grant === null ||
+              (await api.storage.kv.get(OWNER_END_INTENT_KEY + item.id)) !=
+                null))
+        ) {
           results.set(key, item);
           continue;
         }
@@ -3211,6 +3441,7 @@ export function createManagedService(
           item = await worker.call("managedReview", exact(item), {
             hostId: item.hostId,
             signal: boundedSignal,
+            timeoutMs: LARGE_TREE_RPC_TIMEOUT_MS,
           });
 
           if (item.hold !== null) {
@@ -3259,8 +3490,10 @@ export function createManagedService(
       } catch (error) {
         active(callerSignal);
 
-        if (error instanceof ParticipantChanged) {
-          results.set(key, held(item, error.message));
+        const cancellation = boundedSignal.reason ?? error;
+
+        if (cancellation instanceof ParticipantChanged) {
+          results.set(key, held(item, cancellation.message));
           continue;
         }
 
@@ -3274,6 +3507,8 @@ export function createManagedService(
           error instanceof OwnerDecisionFailure ? error.cause : error,
         );
 
+        timedOut =
+          deadline.aborted || code === "timeout" || code === "ETIMEDOUT";
         const detail = `${reason} during ${operation} (${code}, ${item.phase}, revision ${item.revision})`;
         api.log.warn(
           `Managed reconciliation ${initial.hostId}/${initial.id} ${detail}`,
@@ -3292,11 +3527,46 @@ export function createManagedService(
         );
 
         if (deadline.aborted) break;
+      } finally {
+        watch?.stop();
+
+        if (
+          timedOut ||
+          item.hold?.code === "inspection-bound" ||
+          (deadline.aborted && item.hold !== null)
+        ) {
+          const [currentEnds, pendingIntent] = await Promise.all([
+            ends(),
+            operation === "owner-ended"
+              ? api.storage.kv.get(OWNER_END_INTENT_KEY + item.id)
+              : null,
+          ]);
+
+          const intent = ownerEndIntentSchema.nullish().parse(pendingIntent);
+
+          const step = Math.min(
+            (retry?.step ?? -1) + 1,
+            RETRY_MINUTES.length - 1,
+          );
+
+          retries[key] = {
+            revision: intent?.revision ?? item.revision,
+            generation: generation(currentEnds[item.ownerThreadId]),
+            step,
+            until: now() + RETRY_MINUTES[step]! * 60_000,
+          };
+          retriesChanged = true;
+        } else if (retry) {
+          delete retries[key];
+          retriesChanged = true;
+        }
       }
     }
 
-    if (idleOwner === undefined && lastKey !== null)
-      await api.storage.kv.set(CURSOR_KEY, lastKey);
+    if (retriesChanged) await api.storage.kv.set(RETRIES_KEY, retries);
+
+    if (scope.kind === "scheduled" && lastKey !== null)
+      await api.storage.kv.set(cursorKey, lastKey);
 
     const previous = await observations();
 
@@ -3308,8 +3578,12 @@ export function createManagedService(
 
     const pending = previous.failures.filter(
       ({ hostId, allocationId }) =>
-        allocationId !== undefined &&
-        !resolved.has(allocationKey({ hostId, id: allocationId })),
+        (allocationId !== undefined &&
+          !resolved.has(allocationKey({ hostId, id: allocationId }))) ||
+        (allocationId === undefined &&
+          host !== undefined &&
+          hostId !== host &&
+          state.policy.budgetScope === "machine"),
     );
 
     const reconciled = {
@@ -3320,8 +3594,18 @@ export function createManagedService(
       failures: [...pending, ...state.failures],
     };
 
-    if (idleOwner === undefined && !boundedSignal.aborted)
-      await investigatePending(reconciled, boundedSignal, callerSignal);
+    if (scope.kind !== "idle" && !passSignal.aborted)
+      await investigatePending(
+        reconciled,
+        passSignal,
+        callerSignal,
+        (item) =>
+          eligible(item) &&
+          !(
+            pass.kind === "schedule" && pass.deferred.has(allocationKey(item))
+          ) &&
+          !retries[allocationKey(item)],
+      );
 
     return reconciled;
   }
@@ -3335,22 +3619,26 @@ export function createManagedService(
     thread: Thread,
   ) {
     if (event === "thread.idle")
-      return serial(async () => {
-        active();
+      return scheduled(
+        { kind: "idle", threadId: thread.id },
+        disposal.signal,
+        async (scan) => {
+          active();
 
-        if (!wakeOnIdle.delete(thread.id))
-          return {
-            policy: await policy(),
-            allocations: [],
-            failures: [],
-            preview: null,
-          };
-        const state = await reconcileUnlocked(disposal.signal, thread.id);
-        await rememberOutcome(state, true);
-        api.realtime.publish("managed-changed", null);
+          if (!wakeOnIdle.delete(thread.id))
+            return {
+              policy: await policy(),
+              allocations: [],
+              failures: [],
+              preview: null,
+            };
+          const state = await scan();
+          await rememberOutcome(state, true);
+          api.realtime.publish("managed-changed", null);
 
-        return state;
-      });
+          return state;
+        },
+      );
     wakeOnIdle.delete(thread.id);
 
     if (event === "thread.unarchived") forgetFreshNative(thread.id);
@@ -3362,106 +3650,110 @@ export function createManagedService(
 
     invalidate(thread.id);
 
-    return serial(async () => {
-      active();
+    return scheduled(
+      { kind: "participant", threadId: thread.id },
+      disposal.signal,
+      async (scan) => {
+        active();
 
-      const participants = z
-        .array(z.string())
-        .parse((await api.storage.kv.get(PARTICIPANTS_KEY)) ?? []);
+        const participants = z
+          .array(z.string())
+          .parse((await api.storage.kv.get(PARTICIPANTS_KEY)) ?? []);
 
-      if (!participants.includes(thread.id))
-        return {
-          policy: await policy(),
-          allocations: [],
-          failures: [],
-          preview: null,
+        if (!participants.includes(thread.id))
+          return {
+            policy: await policy(),
+            allocations: [],
+            failures: [],
+            preview: null,
+          };
+        const stored = await ends();
+        const previous = stored[thread.id];
+        const sequence = (previous?.sequence ?? 0) + 1;
+
+        const revision = thread.work?.unarchiveRevision;
+
+        const knownRevision =
+          previous?.unarchiveRevision === undefined
+            ? revision
+            : Math.max(previous.unarchiveRevision, revision ?? 0);
+
+        stored[thread.id] = {
+          kind:
+            event === "thread.deleted"
+              ? "deleted"
+              : event === "thread.archived"
+                ? "archived"
+                : "unarchived",
+          at: now(),
+          settled: workHold(thread, thread.work) === null,
+          sequence,
+          ...(knownRevision !== undefined && {
+            unarchiveRevision: knownRevision,
+          }),
+          endAt:
+            event === "thread.deleted"
+              ? thread.deletedAt
+              : event === "thread.archived"
+                ? thread.archivedAt
+                : null,
+          lastUnarchiveSequence:
+            event === "thread.unarchived" ||
+            (previous?.unarchiveRevision !== undefined &&
+              previous.unarchiveRevision !== knownRevision) ||
+            (event === "thread.archived" &&
+              archiveChanged(previous, thread.archivedAt))
+              ? sequence
+              : unarchiveSequence(previous),
         };
-      const stored = await ends();
-      const previous = stored[thread.id];
-      const sequence = (previous?.sequence ?? 0) + 1;
+        await api.storage.kv.set(ENDS_KEY, stored);
+        const failures: ManagedState["failures"] = [];
 
-      const revision = thread.work?.unarchiveRevision;
+        if (event === "thread.unarchived") {
+          const state = await collect(disposal.signal);
 
-      const knownRevision =
-        previous?.unarchiveRevision === undefined
-          ? revision
-          : Math.max(previous.unarchiveRevision, revision ?? 0);
-
-      stored[thread.id] = {
-        kind:
-          event === "thread.deleted"
-            ? "deleted"
-            : event === "thread.archived"
-              ? "archived"
-              : "unarchived",
-        at: now(),
-        settled: workHold(thread, thread.work) === null,
-        sequence,
-        ...(knownRevision !== undefined && {
-          unarchiveRevision: knownRevision,
-        }),
-        endAt:
-          event === "thread.deleted"
-            ? thread.deletedAt
-            : event === "thread.archived"
-              ? thread.archivedAt
-              : null,
-        lastUnarchiveSequence:
-          event === "thread.unarchived" ||
-          (previous?.unarchiveRevision !== undefined &&
-            previous.unarchiveRevision !== knownRevision) ||
-          (event === "thread.archived" &&
-            archiveChanged(previous, thread.archivedAt))
-            ? sequence
-            : unarchiveSequence(previous),
-      };
-      await api.storage.kv.set(ENDS_KEY, stored);
-      const failures: ManagedState["failures"] = [];
-
-      if (event === "thread.unarchived") {
-        const state = await collect(disposal.signal);
-
-        for (const item of state.allocations.filter(
-          (item) =>
-            item.ownerThreadId === thread.id &&
-            item.phase !== "removed" &&
-            item.grant !== null,
-        )) {
-          try {
-            active(disposal.signal);
-            await worker.call(
-              "managedOwnerDecision",
-              {
-                ...exact(item),
-                actorThreadId: thread.id,
-                decision: { action: "owner-unarchived" },
-              },
-              { hostId: item.hostId, signal: disposal.signal },
-            );
-          } catch (error) {
-            active(disposal.signal);
-            const message = `${item.id}: host-operation-failed during owner-unarchived (${failureCode(error)}, ${item.phase}, revision ${item.revision})`;
-            api.log.warn(`Managed reconciliation ${item.hostId}/${message}`);
-            failures.push({
-              hostId: item.hostId,
-              allocationId: item.id,
-              message,
-            });
+          for (const item of state.allocations.filter(
+            (item) =>
+              item.ownerThreadId === thread.id &&
+              item.phase !== "removed" &&
+              item.grant !== null,
+          )) {
+            try {
+              active(disposal.signal);
+              await worker.call(
+                "managedOwnerDecision",
+                {
+                  ...exact(item),
+                  actorThreadId: thread.id,
+                  decision: { action: "owner-unarchived" },
+                },
+                { hostId: item.hostId, signal: disposal.signal },
+              );
+            } catch (error) {
+              active(disposal.signal);
+              const message = `${item.id}: host-operation-failed during owner-unarchived (${failureCode(error)}, ${item.phase}, revision ${item.revision})`;
+              api.log.warn(`Managed reconciliation ${item.hostId}/${message}`);
+              failures.push({
+                hostId: item.hostId,
+                allocationId: item.id,
+                message,
+              });
+            }
           }
         }
-      }
 
-      const state = await reconcileUnlocked(disposal.signal);
+        const state = await scan();
 
-      const result = await rememberOutcome(
-        { ...state, failures: [...state.failures, ...failures] },
-        true,
-      );
+        const result = await rememberOutcome(
+          { ...state, failures: [...state.failures, ...failures] },
+          true,
+        );
 
-      api.realtime.publish("managed-changed", null);
+        api.realtime.publish("managed-changed", null);
 
-      return result;
-    }).finally(() => {
+        return result;
+      },
+    ).finally(() => {
       clearPending?.();
     });
   }
@@ -3522,6 +3814,30 @@ export function createManagedService(
     });
   }
 
+  const passes = new Map<string | undefined, Promise<ManagedState>>();
+
+  function reconcile(signal?: AbortSignal, hostId?: string) {
+    const pending = passes.get(hostId);
+
+    if (pending) return pending;
+
+    const pass = scheduled(
+      { kind: "scheduled", hostId },
+      operationSignal(signal),
+      async (scan) => {
+        const state = await scan();
+        await rememberOutcome(state, true);
+        api.realtime.publish("managed-changed", null);
+
+        return state;
+      },
+    ).finally(() => passes.delete(hostId));
+
+    passes.set(hostId, pass);
+
+    return pass;
+  }
+
   return {
     state: () => {
       pendingState ??= serial(() => collect()).finally(() => {
@@ -3535,14 +3851,7 @@ export function createManagedService(
     request,
     owner,
     lifecycle,
-    reconcile: (signal?: AbortSignal) =>
-      serial(async () => {
-        const state = await reconcileUnlocked(operationSignal(signal));
-        await rememberOutcome(state, true);
-        api.realtime.publish("managed-changed", null);
-
-        return state;
-      }),
+    reconcile,
   };
 }
 
