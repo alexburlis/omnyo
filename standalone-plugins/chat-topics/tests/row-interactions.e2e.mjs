@@ -5182,9 +5182,44 @@ try {
       "Project Working starts expanded",
     );
     await row("active").waitFor({ state: "visible" });
+    // Supply host motion tokens so an accidental chevron transition runs in the fixture.
+    await page.addStyleTag({
+      content: ":root { --motion-duration-fast: 150ms; --motion-ease-smooth: ease; }",
+    });
+
+    const checkInstantFold = async (toggle) => {
+      const frames = await toggle.evaluate(async (button) => {
+        const samples = [];
+
+        for (let i = 0; i < 4; i++) {
+          button.click();
+          await new Promise(requestAnimationFrame);
+          const list = button.closest(".ct-list");
+          samples.push({
+            expanded: button.getAttribute("aria-expanded"),
+            active: Boolean(list.querySelector('[data-sidebar-thread-id="active"]')),
+            layers: list.querySelectorAll(".ct-departure, .ct-highlight").length,
+            moving: list
+              .getAnimations({ subtree: true })
+              .filter((animation) =>
+                animation.effect.target.matches(".ct-section-fold, .ctf-row, .ctf-group, .ct-row"),
+              ).length,
+          });
+        }
+
+        return samples;
+      });
+
+      for (const [index, frame] of frames.entries()) {
+        const open = index % 2 === 1;
+        assert.deepEqual(frame, { expanded: String(open), active: open, layers: 0, moving: 0 });
+      }
+    };
+
+    await checkInstantFold(page.locator('.ct-section[data-section="run"]'));
     const runningIds = ["active", ...Array.from({ length: 6 }, (_, index) => `extra-${index}`)];
     await page.evaluate(() => globalThis.__rowInteractions.append(6));
-    await setScope({ kind: "inbox" }, null);
+    await setScope({ kind: "inbox" }, "active");
     await supplyInbox(
       fixtureInbox({
         running: runningIds.map((id) => inboxEntry(id, { title: id, view: "running", card: null })),
@@ -5214,6 +5249,11 @@ try {
     await assertAllRunning();
     assert.equal(await regular.isVisible(), true, "Working opens alongside the other groups");
     await page.locator('[data-feed-section="inbox"] [data-feed-row="human"]').waitFor();
+
+    await checkInstantFold(running);
+    checks.push(
+      "Project and Inbox folds settle on the first frame without selection or row motion",
+    );
 
     const motionKeys = await page
       .locator("[data-feed] [data-chat-motion-key]")

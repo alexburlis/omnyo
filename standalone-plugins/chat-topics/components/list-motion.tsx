@@ -3,6 +3,7 @@ import { Component, createRef, type ComponentPropsWithoutRef } from "react";
 interface ListMotionProps extends ComponentPropsWithoutRef<"div"> {
   activeId: string | null;
   scopeKey: string | null;
+  foldState: object;
   motionOrder?: string;
   orderFrozen?: boolean;
 }
@@ -35,6 +36,7 @@ export class ListMotion extends Component<ListMotionProps> {
   private lastObservedWidth = -1;
 
   private stopSelection: (() => void) | null = null;
+  private stopDeparture: (() => void) | null = null;
   private exiting: SelectionSnapshot | null = null;
   private departing: SelectionSnapshot | null = null;
 
@@ -69,6 +71,7 @@ export class ListMotion extends Component<ListMotionProps> {
   }
 
   componentWillUnmount() {
+    this.stopDeparture?.();
     this.stopSelection?.();
     this.resize?.disconnect();
 
@@ -189,6 +192,7 @@ export class ListMotion extends Component<ListMotionProps> {
       (previous.activeId === this.props.activeId &&
         previous.motionOrder === this.props.motionOrder) ||
       previous.scopeKey !== this.props.scopeKey ||
+      previous.foldState !== this.props.foldState ||
       this.direct() ||
       this.isHiddenOrClosing() ||
       window.matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active)").matches
@@ -219,7 +223,16 @@ export class ListMotion extends Component<ListMotionProps> {
     const root = this.root.current;
 
     if (!root || !snapshot) {
-      if (previous.scopeKey !== this.props.scopeKey || previous.activeId !== this.props.activeId) {
+      // Folding hides real rows in one commit. Never replay an archive exit over the next heading.
+      const folded = previous.foldState !== this.props.foldState;
+
+      if (folded) this.stopDeparture?.();
+
+      if (
+        folded ||
+        previous.scopeKey !== this.props.scopeKey ||
+        previous.activeId !== this.props.activeId
+      ) {
         this.stopSelection?.();
         this.departing = null;
         this.exiting = null;
@@ -271,11 +284,22 @@ export class ListMotion extends Component<ListMotionProps> {
           { duration: 150, easing: "ease-in" },
         );
 
+        this.stopDeparture?.();
         this.exiting = snapshot;
-        fold.onfinish = fold.oncancel = () => {
+
+        const clearExit = () => {
           exit.remove();
 
-          if (this.exiting === snapshot) this.exiting = null;
+          if (this.exiting === snapshot) {
+            this.exiting = null;
+            this.stopDeparture = null;
+          }
+        };
+
+        fold.onfinish = fold.oncancel = clearExit;
+        this.stopDeparture = () => {
+          fold.cancel();
+          clearExit();
         };
       }
     }
@@ -450,6 +474,7 @@ export class ListMotion extends Component<ListMotionProps> {
     const {
       activeId: _activeId,
       scopeKey: _scopeKey,
+      foldState: _foldState,
       motionOrder: _motionOrder,
       orderFrozen: _orderFrozen,
       ...props

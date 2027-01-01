@@ -532,7 +532,6 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   height: 15px;
   flex: none;
   color: var(--muted-foreground);
-  transition: transform var(--motion-duration-fast) var(--motion-ease-smooth);
 }
 .ct-section[aria-expanded="true"] .ct-section-fold {
   transform: rotate(90deg);
@@ -1026,9 +1025,6 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   color: var(--muted-foreground);
   border-radius: 6px;
 
-  > svg {
-    transition: transform 120ms ease;
-  }
   &[aria-expanded="true"] > svg {
     transform: rotate(90deg);
   }
@@ -1568,38 +1564,6 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   .ct-section {
     min-height: 40px;
   }
-}
-@keyframes ctf-arrive {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-}
-@keyframes ctf-arrive-fade {
-  from {
-    opacity: 0;
-  }
-}
-.ctf-section[data-arrive] > :is(.ctf-row, .ctf-group),
-.ctf-section[data-arrive] > [data-chat-row-menu] > .ctf-row {
-  animation: ctf-arrive var(--motion-duration-fast, 150ms)
-    var(--motion-ease-out, cubic-bezier(0, 0, 0.58, 1)) both;
-  animation-delay: calc(var(--motion-duration-stagger, 30ms) * var(--ctf-arrive-step, 0));
-}
-.ctf-section[data-arrive] > :nth-child(3) {
-  --ctf-arrive-step: 1;
-}
-.ctf-section[data-arrive] > :nth-child(4) {
-  --ctf-arrive-step: 2;
-}
-.ctf-section[data-arrive] > :nth-child(5) {
-  --ctf-arrive-step: 3;
-}
-.ctf-section[data-arrive] > :nth-child(6) {
-  --ctf-arrive-step: 4;
-}
-.ctf-section[data-arrive] > :nth-child(n + 7) {
-  --ctf-arrive-step: 5;
 }
 .ctf-button {
   display: inline-flex;
@@ -2437,21 +2401,12 @@ html[data-reduced-transparency="true"] .ct-list-frame::after {
   .ctf-wait-peek-btn,
   .ct-list-frame::before,
   .ct-list-frame::after,
-  .ct-hint,
-  .ct-section-fold {
+  .ct-hint {
     transition: none;
   }
   .ctf-wait-pulse {
     animation: none;
     opacity: 0.72;
-  }
-  .ctf-section[data-arrive] > :is(.ctf-row, .ctf-group),
-  .ctf-section[data-arrive] > [data-chat-row-menu] > .ctf-row {
-    animation-name: ctf-arrive-fade;
-  }
-  .ctf-section[data-arrive] > :is(.ctf-row, .ctf-group),
-  .ctf-section[data-arrive] > [data-chat-row-menu] > .ctf-row {
-    animation-delay: 0s;
   }
   .ctf-changed-flash {
     animation-duration: 0.01s;
