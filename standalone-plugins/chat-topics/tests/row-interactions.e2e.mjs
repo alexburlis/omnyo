@@ -1517,7 +1517,25 @@ try {
       }),
     );
     const feed = page.locator("[data-feed]");
+
+    const checkCounts = async (headers) => {
+      const first = headers.first();
+      const counts = headers.locator(".ct-count");
+      await page.mouse.move(900, 760);
+      assert.ok((await counts.count()) > 1);
+      assert.equal(await headers.locator(".ct-count:visible").count(), 0);
+      assert.match(await first.getAttribute("aria-label"), /\d+ chats?/);
+      const before = await first.locator(".ct-section-name").boundingBox();
+      await first.hover();
+      assert.equal(await headers.locator(".ct-count:visible").count(), 1);
+      assert.equal(await first.locator(".ct-count").isVisible(), true);
+      assert.deepEqual(await first.locator(".ct-section-name").boundingBox(), before);
+      await page.mouse.move(900, 760);
+      assert.equal(await headers.locator(".ct-count:visible").count(), 0);
+    };
+
     const headers = feed.locator(".ct-section");
+    await checkCounts(headers);
     const waiting = headers.filter({ hasText: "Waiting" });
     const hint = waiting.locator(".ctf-wait-whisper");
 
@@ -1618,7 +1636,7 @@ try {
           machines: measure(".ct-remote-machine", "right"),
           times: measure(".ct-age, .ctf-wait-time", "right"),
           labels: measure(".ct-section-name", "left"),
-          titles: measure(".ctf-title", "left"),
+          titles: measure(".ctf-title", "left").sort((a, b) => a - b),
           childTitles: measure(".ctf-kid-title", "left"),
           headings: measure(".ct-section"),
           rows: measure(".ctf-row-surface"),
@@ -1632,7 +1650,7 @@ try {
           machines: [16, 16, 16, 16],
           times: [16, 16, 16, 16],
           labels: [16, 16, 16, 16],
-          titles: [53, 53, 53, 53, 53, 53],
+          titles: [43, 43, 43, 43, 43, 53],
           childTitles: [79, 79],
           headings: [28, 28, 28, 28],
           rows: [34, 34, 34, 34, 34, 34],
@@ -1737,6 +1755,20 @@ try {
     const project = page.locator('[data-sidebar-thread-id="active"]');
 
     await project.locator(".ct-remote-machine").waitFor();
+    await checkCounts(page.locator(".ct-section"));
+
+    const titleInset = (id) =>
+      page
+        .locator(`[data-sidebar-thread-id="${id}"] .ct-row-title`)
+        .evaluate(
+          (title) =>
+            title.getBoundingClientRect().left -
+            title.closest(".ct-list").getBoundingClientRect().left,
+        );
+
+    assert.equal(await titleInset("extra-0"), 34);
+    assert.equal(await titleInset("human"), 16);
+    checks.push("Only the hovered category shows a count, and plain chats align with the heading");
 
     const inset = (item) =>
       item.evaluate(
