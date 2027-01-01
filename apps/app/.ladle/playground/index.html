@@ -35,14 +35,21 @@
           const frame = document.createElement("iframe");
           frame.id = "playground-sample";
           frame.title = "Omnyo preview";
-          frame.addEventListener(
-            "load",
-            () => {
-              if (window.parent !== window)
-                window.parent.postMessage({ type: "omnyo-preview:ready" }, "*");
-            },
-            { once: true },
-          );
+          function reveal() {
+            window.removeEventListener("message", onTranscript);
+            frame.removeEventListener("load", reveal);
+            if (window.parent !== window)
+              window.parent.postMessage({ type: "omnyo-preview:ready" }, "*");
+          }
+          function onTranscript(event) {
+            if (
+              event.source === frame.contentWindow &&
+              event.data === "playground-transcript"
+            )
+              reveal();
+          }
+          window.addEventListener("message", onTranscript);
+          frame.addEventListener("load", reveal, { once: true });
           frame.src = "./current.html";
           document.body.prepend(frame);
         });

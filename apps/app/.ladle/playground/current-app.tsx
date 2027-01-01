@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { sampleMessages } from "./sample-messages";
 import { Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { useLayoutEffect, useState, type ReactNode } from "react";
@@ -117,12 +118,7 @@ function SampleThreads({ children }: { children: ReactNode }) {
 
         const messages =
           id === SHELL_STORY_OPEN_THREAD_ID
-            ? [
-                "Can we split the sidebar work so the team can review it in parallel?",
-                "I split it into three tasks. Each one can be reviewed independently.\n\n- **Navigation** — Check the icon order and selected state.\n- **Footer** — Verify account usage and machine status.\n- **Documentation** — Capture keyboard and touch behavior.",
-                "What should we check on a smaller screen?",
-                "Start with the drawer closed. Open a chat, then bring the sidebar back. The same chat should still be selected and the composer should keep its draft.",
-              ]
+            ? sampleMessages
             : [
                 title ?? "Review the project",
                 "This is a sample conversation. Open another chat to explore the layout.",

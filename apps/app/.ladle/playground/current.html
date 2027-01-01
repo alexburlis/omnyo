@@ -9,6 +9,59 @@
       content="connect-src 'self' ws://127.0.0.1:61019 blob: data:; img-src 'self' data: blob:; frame-src 'none'; form-action 'none'"
     />
     <title>Current app · Omnyo</title>
+    <style>
+      #sample-transcript {
+        position: fixed;
+        inset: 0;
+        overflow: auto;
+        padding: clamp(24px, 15.5vh, 121px) 24px 24px;
+        background: light-dark(oklch(0.997 0.002 268), oklch(0.21 0.011 268));
+        color: light-dark(oklch(0.25 0.012 268), oklch(0.897 0.01 267));
+        font:
+          15px/24px -apple-system,
+          BlinkMacSystemFont,
+          system-ui,
+          sans-serif;
+        overflow-wrap: anywhere;
+      }
+      #sample-transcript ~ #root {
+        visibility: hidden;
+      }
+      #sample-transcript > div {
+        max-width: 804px;
+        margin: auto;
+      }
+      #sample-transcript article {
+        margin: 0 0 44px 16px;
+      }
+      #sample-transcript article:nth-child(odd) {
+        width: fit-content;
+        max-width: 70%;
+        box-sizing: border-box;
+        padding: 10px 16px;
+        margin: 0 0 28px auto;
+        background: color-mix(in oklab, currentColor 7%, transparent);
+        border: 1px solid color-mix(in oklab, currentColor 5%, transparent);
+        border-radius: 16px;
+      }
+      #sample-transcript p {
+        margin: 0;
+      }
+      #sample-transcript ul {
+        margin: 12px 0 0;
+        padding: 0 0 0 22px;
+        list-style: disc;
+      }
+      #sample-transcript footer {
+        font-size: 13px;
+        opacity: 0.7;
+      }
+      @media (min-width: 960px) {
+        #sample-transcript {
+          padding-left: 326px;
+        }
+      }
+    </style>
   </head>
   <body class="omnyo-app-shell">
     <div id="root">
@@ -19,6 +72,13 @@
         Opening sample chat…
       </p>
     </div>
+    <script>
+      if (
+        document.getElementById("sample-transcript") &&
+        window.parent !== window
+      )
+        window.parent.postMessage("playground-transcript", "*");
+    </script>
     <script type="module" src="./current-entry.ts"></script>
   </body>
 </html>

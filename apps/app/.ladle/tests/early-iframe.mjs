@@ -72,7 +72,10 @@ async function check(browser, server, analysis, mode) {
 
         if (command.path === "/current.html") frames++;
 
-        if (mode === "held" && /^\/index-[\w-]+\.js$/u.test(command.path)) {
+        if (
+          (mode === "held" && /^\/index-[\w-]+\.js$/u.test(command.path)) ||
+          (mode === "heldApp" && /^\/current-[\w-]+\.js$/u.test(command.path))
+        ) {
           blocked = true;
           await gate.promise;
         }
@@ -144,18 +147,54 @@ async function check(browser, server, analysis, mode) {
 
         if (window === window.top) {
           window.addEventListener("message", (event) => {
-            if (event.data !== "test:first-message") return;
+            if (
+              event.data !== "test:first-message" &&
+              event.data !== "test:transcript"
+            )
+              return;
+
+            const key =
+              event.data === "test:first-message"
+                ? "firstMessageMs"
+                : "transcriptMs";
 
             const visible = () => {
               if (document.getElementById("state")?.hidden)
-                window.firstMessageMs ??= performance.now();
+                window[key] ??= performance.now();
               else requestAnimationFrame(visible);
             };
 
             requestAnimationFrame(visible);
           });
         } else if (location.pathname.endsWith("/current.html")) {
+          function observeMessage(node, label) {
+            const seen = new IntersectionObserver((entries) => {
+              if (
+                entries.some((entry) => entry.intersectionRatio > 0) &&
+                node.checkVisibility()
+              ) {
+                seen.disconnect();
+                window.top.postMessage(label, "*");
+              }
+            });
+
+            seen.observe(node);
+          }
+
+          let transcript;
+
           const observer = new MutationObserver(() => {
+            if (!transcript) {
+              const first = document.querySelector(
+                "#sample-transcript article",
+              );
+
+              if (first?.textContent.includes(text)) {
+                transcript = first;
+                observeMessage(first, "test:transcript");
+              }
+            }
+
             const root = document.getElementById("root");
 
             if (
@@ -173,15 +212,7 @@ async function check(browser, server, analysis, mode) {
             if (!first) return;
             window.promptMounted = performance.now();
             observer.disconnect();
-
-            const seen = new IntersectionObserver((entries) => {
-              if (entries.some((entry) => entry.intersectionRatio > 0)) {
-                seen.disconnect();
-                window.top.postMessage("test:first-message", "*");
-              }
-            });
-
-            seen.observe(first);
+            observeMessage(first, "test:first-message");
           });
 
           observer.observe(document, { subtree: true, childList: true });
@@ -202,6 +233,48 @@ async function check(browser, server, analysis, mode) {
       await editor
         .getByRole("button", { name: "Current app", exact: true })
         .click();
+    }
+
+    const transcript = chat.locator("#sample-transcript");
+
+    if (mode === "heldApp") {
+      await page.waitForFunction(() => window.transcriptMs > 0);
+      assert(blocked);
+      assert.equal(
+        await chat.locator("#root [data-message-column]").count(),
+        0,
+      );
+      assert.equal(await transcript.locator("article").count(), 4);
+      assert.equal(await transcript.locator("li").count(), 3);
+      assert(await transcript.getByText(prompt, { exact: true }).isVisible());
+      await transcript.evaluate((node, text) => {
+        window.transcriptText = Array.from(
+          node.querySelectorAll("article"),
+          (n) => n.textContent.replace(/\s/g, ""),
+        );
+        window.handoffFailures = [];
+
+        const check = () => {
+          const columns = [
+            ...document.querySelectorAll(
+              "#sample-transcript article, #root [data-message-column]",
+            ),
+          ];
+
+          const visible = columns.filter(
+            (c) =>
+              c.textContent.includes(text) &&
+              c.checkVisibility({ visibilityProperty: true }),
+          );
+
+          if (visible.length !== 1) window.handoffFailures.push(visible.length);
+
+          if (node.isConnected) requestAnimationFrame(check);
+        };
+
+        check();
+      }, prompt);
+      gate.resolve();
     }
 
     await page
@@ -234,12 +307,39 @@ async function check(browser, server, analysis, mode) {
         throw error;
       });
 
-    const elapsed = await page.evaluate(() =>
-      Math.round(window.firstMessageMs),
-    );
+    const { elapsed, readable } = await page.evaluate(() => ({
+      elapsed: Math.round(window.firstMessageMs),
+      readable: Math.round(window.transcriptMs ?? window.firstMessageMs),
+    }));
+
+    assert.equal(await transcript.count(), 0);
 
     const message = chat.getByText(prompt, { exact: true }).first();
     assert(await message.isVisible());
+
+    if (mode === "heldApp") {
+      assert(readable < elapsed);
+      await chat.locator("#root [data-message-column]").nth(3).waitFor();
+
+      const { failures, contentMatches } = await message.evaluate(async () => {
+        await new Promise(requestAnimationFrame);
+
+        const live = Array.from(
+          document.querySelectorAll("#root [data-message-column]"),
+          (n) => n.textContent.replace(/\s/g, ""),
+        );
+
+        return {
+          failures: window.handoffFailures,
+          contentMatches: window.transcriptText.map((text, i) =>
+            live[i]?.includes(text),
+          ),
+        };
+      });
+
+      assert.deepEqual(failures, []);
+      assert.deepEqual(contentMatches, [true, true, true, true]);
+    }
 
     if (profile) {
       const start = await page.evaluate(() => performance.timeOrigin);
@@ -249,74 +349,19 @@ async function check(browser, server, analysis, mode) {
         const offset = performance.timeOrigin - origin;
         const ms = (time) => Math.round(offset + time);
 
-        const resources = performance
-          .getEntriesByType("resource")
-          .filter((entry) => /\.(js|css)$/.test(entry.name));
-
-        const latest = resources
-          .sort((a, b) => b.responseEnd - a.responseEnd)
-          .slice(0, 5);
-
         return {
           start: ms(0),
           html: ms(nav.responseEnd),
           entry: ms(nav.domContentLoadedEventEnd),
-          bundleEnd: ms(latest[0]?.responseEnd ?? 0),
           root: ms(window.rootChanged),
           prompt: ms(window.promptMounted),
-          last: latest.map((r) => [
-            r.name.split("/").pop(),
-            ms(r.startTime),
-            ms(r.responseEnd),
-          ]),
         };
       }, start);
 
-      if (process.argv.includes("--layout"))
-        console.log(
-          "layout",
-          JSON.stringify(
-            await message.evaluate((node) => {
-              const layout = [];
-
-              for (let child = node; child; child = child.parentElement) {
-                const { x, y, width, height } = child.getBoundingClientRect();
-                const style = getComputedStyle(child);
-
-                if (
-                  child === node ||
-                  style.backgroundColor !== "rgba(0, 0, 0, 0)" ||
-                  child.hasAttribute("data-message-column")
-                )
-                  layout.push([
-                    x,
-                    y,
-                    width,
-                    height,
-                    style.backgroundColor,
-                    style.color,
-                    style.fontSize,
-                    style.lineHeight,
-                    style.borderRadius,
-                  ]);
-              }
-
-              return [
-                innerWidth,
-                innerHeight,
-                layout,
-                Array.from(
-                  document.querySelectorAll("[data-message-column]"),
-                ).map((c) => {
-                  const b = c.getBoundingClientRect();
-
-                  return [b.x, b.y, b.width, b.height];
-                }),
-              ];
-            }),
-          ),
-        );
-      console.log("profile", JSON.stringify({ bytes, ...phases, elapsed }));
+      console.log(
+        "profile",
+        JSON.stringify({ bytes, ...phases, readable, elapsed }),
+      );
     }
 
     if (mode === "held") {
@@ -368,6 +413,7 @@ async function check(browser, server, analysis, mode) {
     console.log(
       JSON.stringify({
         mode,
+        readable,
         elapsed,
         requests,
         frames,
@@ -430,6 +476,7 @@ async function run() {
       return;
     }
 
+    await check(browser, server, analysis, "heldApp");
     await check(browser, server, analysis, "held");
     await check(browser, server, analysis, "prototype");
     const times = { serial: [], early: [] };
