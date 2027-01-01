@@ -41,7 +41,7 @@ import {
   SHELL_STORY_OPEN_THREAD_ID,
   SHELL_STORY_SCOPED_PROJECT_ID,
 } from "../sidebar-shell-fixtures";
-import "@/app-entry.css";
+import "./standalone.css";
 import "@/platform-behavior.css";
 
 initializePreferredTheme();

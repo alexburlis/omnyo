@@ -58,6 +58,7 @@ export default defineConfig({
             {
               name: "prototype",
               test: /playground\/preview\.tsx$/,
+              includeDependenciesRecursively: false,
               priority: 3,
             },
             {

@@ -1,3 +1,4 @@
 @import "../../src/app.css";
 @source ".";
 @source "../../src";
+@source not inline("container");

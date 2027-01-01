@@ -25,7 +25,11 @@ const outDir = resolve(root, "../../dist/playground-check");
 
 async function check(browser, server, analysis, mode) {
   const page = await browser.newPage({
-    viewport: { width: 1440, height: 910 },
+    viewport:
+      mode === "phone"
+        ? { width: 390, height: 844 }
+        : { width: 1440, height: 910 },
+    colorScheme: mode === "phone" ? "dark" : "light",
   });
 
   page.setDefaultTimeout(15000);
@@ -74,7 +78,8 @@ async function check(browser, server, analysis, mode) {
 
         if (
           (mode === "held" && /^\/index-[\w-]+\.js$/u.test(command.path)) ||
-          (mode === "heldApp" && /^\/current-[\w-]+\.js$/u.test(command.path))
+          ((mode === "heldApp" || mode === "phone") &&
+            /^\/current-[\w-]+\.js$/u.test(command.path))
         ) {
           blocked = true;
           await gate.promise;
@@ -110,6 +115,13 @@ async function check(browser, server, analysis, mode) {
       if (url.origin !== origin) {
         failures.push("External request");
 
+        return route.abort();
+      }
+
+      if (
+        mode === "failedImport" &&
+        /\/current-app-[\w-]+\.js$/u.test(url.pathname)
+      ) {
         return route.abort();
       }
 
@@ -171,7 +183,7 @@ async function check(browser, server, analysis, mode) {
             const seen = new IntersectionObserver((entries) => {
               if (
                 entries.some((entry) => entry.intersectionRatio > 0) &&
-                node.checkVisibility()
+                node.checkVisibility({ visibilityProperty: true })
               ) {
                 seen.disconnect();
                 window.top.postMessage(label, "*");
@@ -236,6 +248,40 @@ async function check(browser, server, analysis, mode) {
     }
 
     const transcript = chat.locator("#sample-transcript");
+
+    if (mode === "failedImport") {
+      await transcript
+        .getByText("Couldn’t load the sample app. Reload to try again.")
+        .waitFor();
+      assert(await transcript.getByText(prompt, { exact: true }).isVisible());
+      assert.equal(frames, 1);
+      assert(failures.every((f) => f === "TypeError" || f === "Error"));
+      console.log(
+        "Import failure leaves a readable transcript and reload guidance",
+      );
+
+      return;
+    }
+
+    if (mode === "phone") {
+      await page.waitForFunction(() => window.transcriptMs > 0);
+      assert(
+        await transcript.evaluate(
+          (node) => node.scrollWidth <= node.clientWidth,
+        ),
+      );
+      await transcript.getByText(prompt, { exact: true }).waitFor();
+      gate.resolve();
+      await transcript.waitFor({ state: "detached" });
+      await chat.locator("#root [data-message-column]").first().waitFor();
+      assert.deepEqual(failures, []);
+      assert.equal(frames, 1);
+      console.log(
+        "Narrow dark sample painted and handed off without horizontal overflow",
+      );
+
+      return;
+    }
 
     if (mode === "heldApp") {
       await page.waitForFunction(() => window.transcriptMs > 0);
@@ -431,7 +477,7 @@ async function check(browser, server, analysis, mode) {
         .join(","),
     );
 
-    return elapsed;
+    return { readable, live: elapsed };
   } finally {
     gate.resolve();
     await page.close();
@@ -477,6 +523,8 @@ async function run() {
     }
 
     await check(browser, server, analysis, "heldApp");
+    await check(browser, server, analysis, "failedImport");
+    await check(browser, server, analysis, "phone");
     await check(browser, server, analysis, "held");
     await check(browser, server, analysis, "prototype");
     const times = { serial: [], early: [] };
@@ -490,7 +538,13 @@ async function run() {
     }
 
     for (const [mode, values] of Object.entries(times))
-      console.log(mode, "median ms", values.sort((a, b) => a - b)[2]);
+      for (const field of ["readable", "live"])
+        console.log(
+          mode,
+          field,
+          "median ms",
+          values.map((v) => v[field]).sort((a, b) => a - b)[2],
+        );
   } finally {
     await browser?.close();
     server?.httpServer?.closeAllConnections?.();
