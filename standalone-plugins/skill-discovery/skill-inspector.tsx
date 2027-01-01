@@ -1,3 +1,4 @@
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@omnyo/shared-ui/tabs";
 import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { experimental_Icon as Icon, Markdown, useSdk } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
@@ -281,205 +282,207 @@ export function SkillInspector({
           </label>
         ))}
       </fieldset>
-      <div className="sd-tabs" aria-label="Skill views">
-        <button
-          type="button"
-          aria-pressed={tab === "overview"}
-          disabled={isEditingOrSaving}
-          onClick={() => setTab("overview")}
-        >
-          Overview
-        </button>
-        <button
-          type="button"
-          aria-pressed={tab === "files"}
-          disabled={mode.kind !== "viewing"}
-          onClick={() => setTab("files")}
-        >
-          Files
-        </button>
-      </div>
-      {tab === "files" &&
-        (packageFiles === null ? (
-          <p role="status" className="sd-muted">
-            Loading files…
-          </p>
-        ) : "error" in packageFiles ? (
-          <LoadIssue title="Files could not load" problem={packageFiles.error} retry={retry} />
-        ) : (
-          <div className="sd-file-picker">
-            <label>
-              Package file
-              <select value={file} onChange={(event) => setFile(event.target.value)}>
-                {packageFiles.value.files.map((path) => (
-                  <option key={path}>{path}</option>
-                ))}
-              </select>
-            </label>
-            {packageFiles.value.truncated ? (
-              <p className="sd-muted">Only the first files are shown.</p>
-            ) : null}
-          </div>
-        ))}
-      {mode.kind === "editing" || mode.kind === "saving" ? (
-        <form
-          className="sd-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void saveInstructions();
-          }}
-        >
-          <label>
-            Instructions
-            <textarea
-              autoFocus
-              rows={14}
-              maxLength={1_000_000 - mode.prefix.length}
-              disabled={mode.kind === "saving"}
-              value={mode.value}
-              onChange={(event) => dispatch({ type: "edit_value", value: event.target.value })}
-            />
-          </label>
-          {mode.kind === "editing" && mode.error && (
-            <Notice
-              tone="error"
-              role="alert"
-              className="sd-banner"
-              heading="Instructions were not saved"
-              meta="Copy your edit before reopening the latest instructions."
-            >
-              {mode.error}
-            </Notice>
-          )}
-          <div className="sd-actions">
-            <button
-              className="sd-button sd-primary"
-              disabled={mode.kind === "saving" || mode.value.trim() === ""}
-              type="submit"
-            >
-              {mode.kind === "saving" ? "Saving…" : "Save instructions"}
-            </button>
-            <button
-              className="sd-button"
-              disabled={mode.kind === "saving"}
-              type="button"
-              onClick={() => {
-                const hadError = mode.kind === "editing" && mode.error !== "";
-                dispatch({ type: "cancel_edit" });
-
-                if (hadError) retry();
-              }}
-            >
-              {mode.kind === "editing" && mode.error ? "Discard and reload" : "Cancel"}
-            </button>
-          </div>
-        </form>
-      ) : selectedContent === null ? (
-        <p className="sd-muted" role="status">
-          Loading instructions…
-        </p>
-      ) : "error" in selectedContent ? (
-        <LoadIssue
-          title="This source could not be read"
-          problem={selectedContent.error}
-          retry={retry}
-        />
-      ) : tab === "files" ? (
-        <pre className="sd-file-content">{selectedContent.value.content}</pre>
-      ) : (
-        <>
-          {mode.kind === "viewing" && mode.status && (
-            <p role="status" className="sd-muted">
-              {mode.status}
-            </p>
-          )}
-          {canEditSource(source) && (
-            <button
-              className="sd-button"
-              type="button"
-              disabled={mode.kind !== "viewing"}
-              onClick={() => {
-                const content = selectedContent.value.content;
-                const prefix = frontmatter.exec(content)?.[0] ?? "";
-                dispatch({
-                  type: "enter_edit",
-                  prefix,
-                  value: content.slice(prefix.length),
-                  revision: selectedContent.value.revision,
-                });
-              }}
-            >
-              <Icon name="Edit" aria-hidden="true" />
-              Edit instructions
-            </button>
-          )}
-          <button
-            className="sd-button sd-quiet"
-            type="button"
-            onClick={() => onSavePrompt(selectedContent.value.content.replace(frontmatter, ""))}
-          >
-            Save as prompt
-          </button>
-          <button
-            className="sd-button sd-quiet"
-            type="button"
-            onClick={() => {
-              const url = URL.createObjectURL(
-                new Blob([selectedContent.value.content], { type: "text/markdown;charset=utf-8" }),
-              );
-
-              const link = document.createElement("a");
-              link.href = url;
-              link.download = `${source.name.replace(/[^a-z0-9_-]+/giu, "-") || "skill"}.md`;
-              link.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
-            }}
-          >
-            <Icon name="Download" aria-hidden="true" /> Export Markdown
-          </button>
-          {canEditSource(source) &&
-            (mode.kind === "confirm_delete" || mode.kind === "deleting" ? (
-              <div className="sd-notice">
-                <p>Delete this skill and its package files from this workspace?</p>
-                <div className="sd-actions">
-                  <button
-                    className="sd-button sd-danger"
-                    type="button"
-                    disabled={mode.kind === "deleting"}
-                    onClick={() => void removeSkill()}
-                  >
-                    {mode.kind === "deleting" ? "Deleting…" : "Delete skill"}
-                  </button>
-                  <button
-                    className="sd-button"
-                    type="button"
-                    disabled={mode.kind === "deleting"}
-                    onClick={() => dispatch({ type: "cancel_delete" })}
-                  >
-                    Cancel
-                  </button>
-                </div>
-                {mode.kind === "confirm_delete" && mode.error && (
-                  <p role="alert" className="sd-notice-footer">
-                    {mode.error}
-                  </p>
-                )}
-              </div>
+      <Tabs
+        value={tab}
+        onValueChange={(value) => {
+          if (value === "overview" || value === "files") setTab(value);
+        }}
+        className="mt-3"
+      >
+        <TabsList aria-label="Skill views">
+          <TabsTrigger value="overview" disabled={isEditingOrSaving}>
+            Overview
+          </TabsTrigger>
+          <TabsTrigger value="files" disabled={mode.kind !== "viewing"}>
+            Files
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value={tab}>
+          {tab === "files" &&
+            (packageFiles === null ? (
+              <p role="status" className="sd-muted">
+                Loading files…
+              </p>
+            ) : "error" in packageFiles ? (
+              <LoadIssue title="Files could not load" problem={packageFiles.error} retry={retry} />
             ) : (
-              <button
-                className="sd-button sd-quiet"
-                type="button"
-                onClick={() => dispatch({ type: "prompt_delete" })}
-              >
-                Delete…
-              </button>
+              <div className="sd-file-picker">
+                <label>
+                  Package file
+                  <select value={file} onChange={(event) => setFile(event.target.value)}>
+                    {packageFiles.value.files.map((path) => (
+                      <option key={path}>{path}</option>
+                    ))}
+                  </select>
+                </label>
+                {packageFiles.value.truncated ? (
+                  <p className="sd-muted">Only the first files are shown.</p>
+                ) : null}
+              </div>
             ))}
-          <Markdown
-            content={selectedContent.value.content.replace(frontmatter, "")}
-            className="sd-markdown"
-          />
-        </>
-      )}
+          {mode.kind === "editing" || mode.kind === "saving" ? (
+            <form
+              className="sd-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveInstructions();
+              }}
+            >
+              <label>
+                Instructions
+                <textarea
+                  autoFocus
+                  rows={14}
+                  maxLength={1_000_000 - mode.prefix.length}
+                  disabled={mode.kind === "saving"}
+                  value={mode.value}
+                  onChange={(event) => dispatch({ type: "edit_value", value: event.target.value })}
+                />
+              </label>
+              {mode.kind === "editing" && mode.error && (
+                <Notice
+                  tone="error"
+                  role="alert"
+                  className="sd-banner"
+                  heading="Instructions were not saved"
+                  meta="Copy your edit before reopening the latest instructions."
+                >
+                  {mode.error}
+                </Notice>
+              )}
+              <div className="sd-actions">
+                <Button disabled={mode.kind === "saving" || mode.value.trim() === ""} type="submit">
+                  {mode.kind === "saving" ? "Saving…" : "Save instructions"}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={mode.kind === "saving"}
+                  type="button"
+                  onClick={() => {
+                    const hadError = mode.kind === "editing" && mode.error !== "";
+                    dispatch({ type: "cancel_edit" });
+
+                    if (hadError) retry();
+                  }}
+                >
+                  {mode.kind === "editing" && mode.error ? "Discard and reload" : "Cancel"}
+                </Button>
+              </div>
+            </form>
+          ) : selectedContent === null ? (
+            <p className="sd-muted" role="status">
+              Loading instructions…
+            </p>
+          ) : "error" in selectedContent ? (
+            <LoadIssue
+              title="This source could not be read"
+              problem={selectedContent.error}
+              retry={retry}
+            />
+          ) : tab === "files" ? (
+            <pre className="sd-file-content">{selectedContent.value.content}</pre>
+          ) : (
+            <>
+              {mode.kind === "viewing" && mode.status && (
+                <p role="status" className="sd-muted">
+                  {mode.status}
+                </p>
+              )}
+              <div className="sd-actions">
+                {canEditSource(source) && (
+                  <Button
+                    variant="outline"
+                    type="button"
+                    disabled={mode.kind !== "viewing"}
+                    onClick={() => {
+                      const content = selectedContent.value.content;
+                      const prefix = frontmatter.exec(content)?.[0] ?? "";
+                      dispatch({
+                        type: "enter_edit",
+                        prefix,
+                        value: content.slice(prefix.length),
+                        revision: selectedContent.value.revision,
+                      });
+                    }}
+                  >
+                    <Icon name="Edit" aria-hidden="true" />
+                    Edit instructions
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  type="button"
+                  onClick={() =>
+                    onSavePrompt(selectedContent.value.content.replace(frontmatter, ""))
+                  }
+                >
+                  Save as prompt
+                </Button>
+                <Button
+                  variant="ghost"
+                  type="button"
+                  onClick={() => {
+                    const url = URL.createObjectURL(
+                      new Blob([selectedContent.value.content], {
+                        type: "text/markdown;charset=utf-8",
+                      }),
+                    );
+
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = `${source.name.replace(/[^a-z0-9_-]+/giu, "-") || "skill"}.md`;
+                    link.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  }}
+                >
+                  <Icon name="Download" aria-hidden="true" /> Export Markdown
+                </Button>
+                {canEditSource(source) &&
+                  (mode.kind === "confirm_delete" || mode.kind === "deleting" ? (
+                    <div className="sd-notice">
+                      <p>Delete this skill and its package files from this workspace?</p>
+                      <div className="sd-actions">
+                        <Button
+                          variant="destructive"
+                          type="button"
+                          disabled={mode.kind === "deleting"}
+                          onClick={() => void removeSkill()}
+                        >
+                          {mode.kind === "deleting" ? "Deleting…" : "Delete skill"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          type="button"
+                          disabled={mode.kind === "deleting"}
+                          onClick={() => dispatch({ type: "cancel_delete" })}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                      {mode.kind === "confirm_delete" && mode.error && (
+                        <p role="alert" className="sd-notice-footer">
+                          {mode.error}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      type="button"
+                      onClick={() => dispatch({ type: "prompt_delete" })}
+                    >
+                      Delete…
+                    </Button>
+                  ))}
+              </div>
+              <Markdown
+                content={selectedContent.value.content.replace(frontmatter, "")}
+                className="sd-markdown"
+              />
+            </>
+          )}
+        </TabsContent>
+      </Tabs>
     </>
   );
 }
