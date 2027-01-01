@@ -176,11 +176,13 @@ export function TimelineTurnActivityLine({
       data-timeline-turn-activity=""
       data-turn-outcome={outcome}
     >
-      <Icon
-        name={glyph.icon}
-        aria-hidden="true"
-        className={`size-3.5 shrink-0 self-center ${glyph.className}`}
-      />
+      {minimalist && outcome === "clean" && warningCount === 0 ? null : (
+        <Icon
+          name={glyph.icon}
+          aria-hidden="true"
+          className={`size-3.5 shrink-0 self-center ${glyph.className}`}
+        />
+      )}
       {parts.map((part, index) => (
         <Fragment key={part.key}>
           {index > 0 ? " " : null}

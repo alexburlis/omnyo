@@ -22,6 +22,7 @@ import {
   commandRow,
   conversationRow,
   fileChangeRow,
+  systemRow,
   toolRow,
   turnRow,
 } from "@/test/fixtures/thread-timeline-rows";
@@ -173,6 +174,129 @@ describe("timeline ledger summaries", () => {
     );
 
     expect(figure?.textContent).toBe("4.6s");
+  });
+});
+
+describe("chat startup", () => {
+  it.each([
+    ["was full.", "Mac Pro had no free chat slots"],
+    ["could not run this chat (high utilization).", "Mac Pro was busy"],
+    [
+      "could not run this chat (high memory pressure).",
+      "Mac Pro was low on memory",
+    ],
+    [
+      "could not run this chat (requires Linux).",
+      "Mac Pro couldn’t run this chat (requires Linux)",
+    ],
+  ])(
+    "explains the destination and reason when the original machine %s",
+    (reason, explanation) => {
+      renderRows([
+        systemRow({
+          title: "Started on MacBook Air because Mac Pro " + reason,
+          detail: null,
+        }),
+      ]);
+
+      expect(screen.getByText("MacBook Air")).toBeTruthy();
+      expect(screen.getByText(explanation)).toBeTruthy();
+    },
+  );
+
+  it("preserves other machine messages and errors", () => {
+    const message = "Setup failed on the other machine. Queued on Mac Pro.";
+    const error = "Started on Air because Studio was full.";
+    renderRows([
+      systemRow({ id: "queued", title: message, detail: null }),
+      systemRow({ id: "error", status: "error", title: error, detail: null }),
+    ]);
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.getByText(error)).toBeTruthy();
+  });
+
+  it("folds successful setup and feature notices into the same Minimalist activity as the work", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    const notice =
+      "Under-development features enabled: step_model_switching. These features may change.";
+
+    const rows = [
+      conversationRow({
+        id: "request",
+        role: "user",
+        text: "Check it",
+        seq: 1,
+      }),
+      systemRow({ id: "setup", operationKind: "thread-provisioning", seq: 2 }),
+      systemRow({
+        id: "features",
+        operationKind: "warning",
+        title: notice,
+        detail: null,
+        seq: 3,
+      }),
+      commandRow({ id: "test", command: "pnpm test", seq: 4 }),
+      conversationRow({
+        id: "reply",
+        role: "assistant",
+        phase: "final_answer",
+        text: "Checks passed",
+        seq: 5,
+      }),
+    ];
+
+    const { rerender } = render(
+      <Provider>{rowsView(rows.slice(0, -1), "active")}</Provider>,
+    );
+
+    const working = screen.getByRole("button", { name: /Working/ });
+    rerender(<Provider>{rowsView(rows)}</Provider>);
+    const summary = screen.getByRole("button", { name: /^Activity/ });
+    expect(summary).toBe(working);
+    expect(summary.querySelector('[data-icon="CircleCheck"]')).toBeNull();
+    expect(screen.getByText("Checks passed")).toBeTruthy();
+    expect(screen.queryByText("Provisioned thread")).toBeNull();
+    expect(screen.queryByText(notice)).toBeNull();
+    fireEvent.click(summary);
+
+    const setup = await screen.findByRole("button", {
+      name: "Chat setup complete",
+    });
+
+    const features = screen.getByRole("button", {
+      name: "Experimental features enabled",
+    });
+
+    expect(screen.getByText("pnpm test")).toBeTruthy();
+    expect(screen.queryByText(notice)).toBeNull();
+    fireEvent.click(features);
+    expect(await screen.findByText(notice)).toBeTruthy();
+    fireEvent.click(setup);
+    expect(await screen.findByText(/Running setup/)).toBeTruthy();
+    expect(screen.getByText("Checks passed")).toBeTruthy();
+  });
+
+  it("keeps live setup, failures and actionable warnings visible in Minimalist", () => {
+    const rows = buildTimelineViewRows([
+      systemRow({
+        id: "setup",
+        operationKind: "thread-provisioning",
+        status: "pending",
+      }),
+      systemRow({
+        id: "failed",
+        operationKind: "thread-provisioning",
+        status: "error",
+      }),
+      systemRow({
+        id: "quota",
+        operationKind: "warning",
+        title: "Almost out of credits",
+      }),
+    ]);
+
+    expect(minimalistActivityRows(rows, false, null)).toEqual(rows);
   });
 });
 
