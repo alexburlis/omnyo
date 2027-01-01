@@ -75,16 +75,21 @@ function routine(row: Row): boolean {
     case "turn":
       return row.status === "completed";
     case "system":
+      if (row.systemKind !== "operation") return false;
+
+      if (row.operationKind === "reasoning")
+        return row.status !== "error" && row.status !== "interrupted";
+
+      if (row.status !== "completed") return false;
+
       return (
-        row.systemKind === "operation" &&
-        row.status !== "error" &&
-        row.status !== "interrupted" &&
-        (row.operationKind === "reasoning" ||
-          (row.status === "completed" &&
-            (row.operationKind === "compaction" ||
-              (row.operationKind === "generic" &&
-                row.activityRef?.kind === "child" &&
-                row.activityRef.state === "finished"))))
+        row.operationKind === "thread-provisioning" ||
+        row.operationKind === "compaction" ||
+        (row.operationKind === "warning" &&
+          row.title.startsWith("Under-development features enabled:")) ||
+        (row.operationKind === "generic" &&
+          row.activityRef?.kind === "child" &&
+          row.activityRef.state === "finished")
       );
     case "work":
       return (

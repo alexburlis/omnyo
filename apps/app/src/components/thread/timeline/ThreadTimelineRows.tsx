@@ -21,6 +21,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
+import {
+  parseMachineStart,
+  TimelineMachineStart,
+} from "./TimelineMachineStart";
 import { TimelineImageGallery } from "./TimelineImageGallery";
 import { TimelineImagePriorityContext } from "./timeline-image-priority";
 import {
@@ -2609,6 +2613,20 @@ function TimelineRowView({
         showAssistantMessageActions={showAssistantMessageActions}
       />
     );
+  }
+
+  if (
+    row.kind === "system" &&
+    row.systemKind === "operation" &&
+    row.operationKind === "generic" &&
+    row.status === "completed" &&
+    !row.detail &&
+    !row.activityRef &&
+    !row.contentDeferred
+  ) {
+    const start = parseMachineStart(row.title);
+
+    if (start) return <TimelineMachineStart {...start} />;
   }
 
   if (
