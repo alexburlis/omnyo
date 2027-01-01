@@ -50,7 +50,9 @@ it("bundles startup roots while preserving deferred execution and heavy feature 
       }),
       "node_modules/lazy-math/package.json":
         '{"name":"lazy-math","type":"module","exports":"./index.js","sideEffects":false}',
-      "node_modules/lazy-math/index.js": "export const heavyMath = 4;",
+      // INVARIANT: A literal export can be inlined, eliminating the very deferred module this test inspects.
+      "node_modules/lazy-math/index.js":
+        "export const heavyMath = globalThis.lazyMathValue;",
       "src/math-barrel.ts":
         'export const math = 0; export { heavyMath } from "lazy-math";',
       "src/main.ts": [
@@ -192,6 +194,7 @@ it("bundles startup roots while preserving deferred execution and heavy feature 
       "const thread = await workspace.thread(); snapshots.push(globalThis.startupProbe.slice());",
       "const compose = await workspace.compose();",
       "const plugin = await app.plugin(); snapshots.push(globalThis.startupProbe.slice());",
+      "globalThis.lazyMathValue = 4;",
       "const heavy = await thread.heavy(); snapshots.push(globalThis.startupProbe.slice());",
       "console.log(JSON.stringify({snapshots, values: [main.value, app.value, workspace.value, thread.value, compose.value, plugin.value, heavy.value]}));",
     ].join("\n");
