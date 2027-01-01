@@ -96,11 +96,12 @@ import {
   type AsyncTtlMemo,
 } from "../services/lib/async-ttl-memo.js";
 import {
-  countBlockingActiveThreadsForMacosRepair,
-  dismissCaughtMacosPermission,
-  isMacosLaunchAgentRepairPending,
-  reconcileCaughtMacosPermissions,
+  getMacosLaunchAgentRepairStatus,
   requestMacosLaunchAgentRepair,
+} from "../services/hosts/macos-launch-agent-repair.js";
+import {
+  dismissCaughtMacosPermission,
+  reconcileCaughtMacosPermissions,
 } from "../services/hosts/macos-permission-catcher.js";
 import {
   handleHostRemoved,
@@ -918,21 +919,11 @@ export function registerHostRoutes(
       result,
     );
 
-    const pendingWhenIdle = isMacosLaunchAgentRepairPending(deps.db, hostId);
-
-    const activeThreadCount = countBlockingActiveThreadsForMacosRepair(
-      deps,
-      hostId,
-    );
-
     return context.json({
       ...result,
       overall: caughtIssues.length > 0 ? "needsAttention" : result.overall,
       caughtIssues,
-      launchAgentRepair: {
-        pendingWhenIdle,
-        activeThreadCount,
-      },
+      launchAgentRepair: getMacosLaunchAgentRepairStatus(deps, hostId),
     });
   });
 

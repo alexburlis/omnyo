@@ -7,6 +7,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useMacosPermissionsActions } from "@/hooks/queries/macos-permissions-queries";
+import { isLaunchAgentRepairQueued } from "@/components/permissions/macos-permissions-presentation";
 import { ServiceRestartActions } from "@/components/permissions/ServiceRestartActions";
 import { getMacosPermissionsRoutePath } from "@/lib/route-paths";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
@@ -1722,7 +1723,8 @@ function ServiceRestartRow({ host, permissions }: ServiceRestart) {
       pendingWhenIdle: permissions.launchAgentRepair.pendingWhenIdle,
     });
 
-  const queued = repairPhase === "scheduled_when_idle";
+  const queued = isLaunchAgentRepairQueued(repairPhase);
+
   const count = permissions.launchAgentRepair.activeThreadCount;
 
   return (
@@ -1755,7 +1757,7 @@ function ServiceRestartRow({ host, permissions }: ServiceRestart) {
         <span className="block text-xs text-muted-foreground">
           {queued
             ? count > 0
-              ? `Restart queued. Waiting for ${count} active chat${count === 1 ? "" : "s"} to finish.`
+              ? `Restart queued. Waiting for ${count} active chat${count === 1 ? "" : "s"}${permissions.launchAgentRepair.queue?.scope === "coordinator" ? " across all machines" : ""} to finish.`
               : "Restart queued. The service will restart when idle."
             : "Restart the background service to finish updating Omnyo."}
         </span>

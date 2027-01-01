@@ -1,5 +1,5 @@
 import {
-  SERVER_UPDATE_WAIT_COPY,
+  serverUpdateWaitCopy,
   type QueuedMessagePayload,
   type QueuedMessageWaitingOn,
   type ThreadQueuedMessage,
@@ -203,7 +203,7 @@ export function queuedMessageSystemTitle(
 
   if (message.payload.kind === "continuation")
     return message.waitingOn?.kind === "server-update"
-      ? SERVER_UPDATE_WAIT_COPY.continuationTitle
+      ? serverUpdateWaitCopy(message.waitingOn).continuationTitle
       : "Continue this turn";
 
   if (isQueuedWaitWakeUp(message)) return "Wait check-in";
@@ -223,12 +223,18 @@ export function describeQueuedMessageWait(
 ): string | null {
   if (args.waitingOn?.kind === "bot-policy") return args.waitingOn.reason;
 
-  if (args.waitingOn?.kind === "server-update")
+  if (args.waitingOn?.kind === "server-update") {
+    const copy = serverUpdateWaitCopy(args.waitingOn);
+
     return args.payload.kind === "continuation"
-      ? SERVER_UPDATE_WAIT_COPY.continuationDetail
-      : SERVER_UPDATE_WAIT_COPY.queuedDetail;
+      ? copy.continuationDetail
+      : copy.queuedDetail;
+  }
 
   if (args.failureReason !== null) return args.failureReason;
+
+  if (args.waitingOn?.kind === "time" && args.waitingOn.reason)
+    return args.waitingOn.reason;
 
   if (args.waitingOn?.kind === "superseded")
     return "Not sent · a newer message was sent after it";
@@ -305,5 +311,5 @@ export function queuedMessageCountdownInstant(args: {
 
   if (args.waitingOn === null || args.waitingOn.kind !== "time") return null;
 
-  return args.sendAt;
+  return args.waitingOn.reason ? null : args.sendAt;
 }

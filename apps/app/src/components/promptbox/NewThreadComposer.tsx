@@ -63,6 +63,7 @@ import {
 } from "@/components/pickers/environment-picker-value";
 import { providerInputsControlRequired } from "@/components/pickers/environment-provider-inputs";
 import { useMachineProviderInputs } from "@/components/pickers/machine-provider-inputs";
+import type { MachineRouting } from "@/components/pickers/MachineRoutingControl";
 import { formatModelLoadErrorText } from "@/components/pickers/model-load-error-message";
 import {
   declaredSessionOptionViews,
@@ -85,6 +86,7 @@ import type {
 } from "@/components/promptbox/dock/NewChatDock";
 import {
   describeWhere,
+  supportsAutomaticMachine,
   type NewChatDockConfig,
 } from "@/components/promptbox/dock/new-chat-where";
 import { rankLauncherProjects } from "@/components/promptbox/dock/project-ranking";
@@ -107,6 +109,7 @@ import type { ModelPickerSelects } from "@/components/pickers/ModelFavoritesBar"
 import {
   CORE_WORKSPACE_DEFAULT_INPUTS,
   newThreadEnvironmentArgsToSeed,
+  providerArgsAsWorkspace,
 } from "@/components/plugin/new-thread-environment-seed";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import { usePluginSlots } from "@/lib/plugin-slots";
@@ -232,6 +235,7 @@ interface NewThreadComposerSelectionState extends CommittedExecutionSelectionSta
     value: string,
     providerMachine: EnvironmentMachineSelection | null,
     inputs?: JsonValue,
+    machineChoice?: MachineChoice,
   ) => void;
 }
 
@@ -1239,11 +1243,15 @@ export function NewThreadComposer({
       value: string,
       providerTarget: string | EnvironmentMachineSelection | null = null,
       inputs?: JsonValue,
+      machineChoice: MachineChoice = "explicit",
     ) => {
       const providerMachine =
         typeof providerTarget === "string"
           ? { type: "existing" as const, hostId: providerTarget }
           : providerTarget;
+
+      const pickedMachine =
+        machineChoice === "explicit" ? providerMachine : null;
 
       const currentProviderMachine =
         pickedProviderMachine?.selectionValue === value
@@ -1264,7 +1272,7 @@ export function NewThreadComposer({
 
       if (
         Object.is(environmentSelectionValue, value) &&
-        JSON.stringify(providerMachine) ===
+        JSON.stringify(pickedMachine) ===
           JSON.stringify(currentProviderMachine) &&
         inputsUnchanged
       ) {
@@ -1274,9 +1282,9 @@ export function NewThreadComposer({
       snapshotDraftBeforeOptionChange();
       setBranchSeedOverridden(true);
       setPickedProviderMachine(
-        providerMachine === null
+        pickedMachine === null
           ? null
-          : { projectId, selectionValue: value, machine: providerMachine },
+          : { projectId, selectionValue: value, machine: pickedMachine },
       );
 
       if (inputs !== undefined) {
@@ -1300,6 +1308,7 @@ export function NewThreadComposer({
 
       if (
         selectionScope === "new-thread" &&
+        machineChoice === "explicit" &&
         parseEnvironmentValue(value)?.type === "provider"
       ) {
         setStoredMachineId(
@@ -1768,6 +1777,58 @@ export function NewThreadComposer({
           selectedEnvironment.machine?.type === "existing"
         ? selectedEnvironment.machine.hostId
         : null;
+
+  const machineRouting = useMemo<MachineRouting | undefined>(() => {
+    if (
+      selectedEnvironment?.type !== "provider" ||
+      selectedEnvironment.machine?.type !== "existing" ||
+      selectedEnvironment.machine.clonePath !== undefined ||
+      selectedProviderMachineUnavailable ||
+      (providerMachineChoice === "explicit" && pickedProviderMachine === null)
+    )
+      return undefined;
+
+    const workspace = providerArgsAsWorkspace(selectedEnvironment);
+
+    if (workspace === null) return undefined;
+
+    const { hostId } = selectedEnvironment.machine;
+    const host = availableHosts.find((candidate) => candidate.id === hostId);
+
+    if (
+      !host ||
+      host.status !== "connected" ||
+      host.lifecycle?.phase !== "active"
+    )
+      return undefined;
+
+    if (
+      !supportsAutomaticMachine(
+        workspace,
+        findLocalPathProjectSourceForHost(projectSources, hostId)?.path,
+      )
+    )
+      return undefined;
+
+    return {
+      choice: providerMachineChoice,
+      hostName: host.name,
+      onChange(choice) {
+        if (choice === providerMachineChoice) return;
+
+        changeEnvironment(effectiveEnvironmentValue, hostId, undefined, choice);
+      },
+    };
+  }, [
+    availableHosts,
+    changeEnvironment,
+    effectiveEnvironmentValue,
+    pickedProviderMachine,
+    projectSources,
+    providerMachineChoice,
+    selectedEnvironment,
+    selectedProviderMachineUnavailable,
+  ]);
 
   const initialPromptDraft = useInitialPromptDraft(seed?.initialPrompt ?? null);
   const seedInitialPrompt = promptDraft.restoreIfEmpty;
@@ -2506,6 +2567,10 @@ export function NewThreadComposer({
             seed.selectionValue,
             seed.providerMachine,
             seed.appliedInputs,
+            selection.environment.type === "host" &&
+              supportsAutomaticMachine(selection.environment.workspace)
+              ? selection.environment.machineChoice
+              : undefined,
           );
           state = await waitForSettledComposerState(
             selectionState,
@@ -2663,6 +2728,7 @@ export function NewThreadComposer({
         providers: environmentProviders ?? [],
         providersByHostId: environmentProvidersByHostId,
         selectedProviderHostId: providerHostId,
+        machineRouting: locks.environment ? undefined : machineRouting,
         inputsControlProviderIds,
         onSelectProvider: handleSelectProvider,
         onSelectHost: handleSelectHost,
@@ -2681,6 +2747,7 @@ export function NewThreadComposer({
       handleSelectReuse,
       inputsControlProviderIds,
       isProjectless,
+      machineRouting,
       projectSources,
       providerHostId,
     ],

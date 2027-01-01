@@ -57,6 +57,10 @@ import { ListLoadingPlaceholder } from "@/components/ui/ListLoadingPlaceholder";
 import { MachineIcon } from "@/components/machines/MachineLabel";
 import { searchMachineHosts } from "./machine-picker-search";
 import { useResetPickerScroll } from "./useResetPickerScroll";
+import {
+  MachineRoutingControl,
+  type MachineRouting,
+} from "./MachineRoutingControl";
 
 export { PROVIDER_INPUTS_CONTROL_MISSING_REASON } from "./environment-provider-scope";
 
@@ -96,6 +100,7 @@ export interface EnvironmentPickerUIProps {
   projectless?: boolean;
   providersByHostId?: EnvironmentProvidersByHostId;
   selectedProviderHostId?: string | null;
+  machineRouting?: MachineRouting;
   inputsControlProviderIds?: ReadonlySet<string>;
   onSelectProvider?: (
     provider: SystemEnvironmentProvider,
@@ -152,6 +157,7 @@ export function EnvironmentPickerUI({
   projectless = false,
   providersByHostId,
   selectedProviderHostId = null,
+  machineRouting,
   inputsControlProviderIds = NO_INPUTS_CONTROL_PROVIDER_IDS,
   onSelectProvider,
   onSelectHost,
@@ -276,14 +282,21 @@ export function EnvironmentPickerUI({
       selectedProvider !== undefined &&
       (selectedProvider.machineProviderId || hostUnavailableReason === null)
     ) {
-      const showsHost =
-        !selectedProvider.machineProviderId && selectedMachineName !== null;
+      const routingLabel = machineRouting
+        ? machineRouting.choice === "default"
+          ? "Automatic"
+          : `${machineRouting.hostName} only`
+        : null;
+
+      const machineLabel =
+        routingLabel ??
+        (selectedProvider.machineProviderId ? null : selectedMachineName);
 
       return {
-        modeLabel: showsHost
-          ? `${selectedMachineName} · ${selectedProvider.displayName}`
+        modeLabel: machineLabel
+          ? `${machineLabel} · ${selectedProvider.displayName}`
           : selectedProvider.displayName,
-        compactModeLabel: selectedProvider.displayName,
+        compactModeLabel: routingLabel ?? selectedProvider.displayName,
         icon: pluginIconName(selectedProvider.icon),
       };
     }
@@ -315,6 +328,7 @@ export function EnvironmentPickerUI({
     parsed,
     hostUnavailableReason,
     availableHost,
+    machineRouting,
     selectedMachineName,
     selectedProvider,
   ]);
@@ -429,6 +443,11 @@ export function EnvironmentPickerUI({
         }
         className="flex max-h-[min(var(--radix-popover-content-available-height),calc(100dvh-0.5rem))] w-auto max-w-80 min-w-52 flex-col overflow-hidden p-0 max-md:min-h-0 max-md:w-full max-md:flex-1"
       >
+        {!isLoading && machineRouting ? (
+          <div className="shrink-0 border-b border-border-hairline p-2">
+            <MachineRoutingControl {...machineRouting} />
+          </div>
+        ) : null}
         {isLoading ? (
           <ListLoadingPlaceholder label="Loading environments" />
         ) : (

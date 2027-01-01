@@ -238,12 +238,13 @@ export type HostMacosPermissionsResponse =
     launchAgentRepair: {
       pendingWhenIdle: boolean;
       activeThreadCount: number;
+      queue?: { scope: "coordinator" | "machine"; paused: boolean };
     };
   };
 
 export const hostMacosLaunchAgentRepairRequestSchema = z
   .object({
-    mode: z.enum(["auto", "now"]).default("auto"),
+    mode: z.enum(["auto", "now", "drain", "cancel"]).default("auto"),
   })
   .strict();
 
@@ -251,13 +252,18 @@ export type HostMacosLaunchAgentRepairRequest = z.infer<
   typeof hostMacosLaunchAgentRepairRequestSchema
 >;
 
-export type HostMacosLaunchAgentRepairResponse = {
-  status: "restarting" | "scheduled_when_idle" | "already_configured";
-  activeThreadCount: number;
-  plistPath: string;
-  label: string;
-  appBundlePath: string;
-};
+export type HostMacosLaunchAgentRepairResponse =
+  | {
+      status: "cancelled" | "draining";
+      launchAgentRepair: HostMacosPermissionsResponse["launchAgentRepair"];
+    }
+  | {
+      status: "restarting" | "scheduled_when_idle" | "already_configured";
+      activeThreadCount: number;
+      plistPath: string;
+      label: string;
+      appBundlePath: string;
+    };
 
 export const hostMacosOpenPrivacySettingsRequestSchema = z
   .object({

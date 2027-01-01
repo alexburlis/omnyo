@@ -1,5 +1,8 @@
 import { useState } from "react";
-import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
+import type {
+  HostMacosLaunchAgentRepairRequest,
+  HostMacosPermissionsResponse,
+} from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   ConfirmDeleteDialog,
@@ -7,6 +10,7 @@ import {
 } from "@omnyo/shared-ui/confirm-delete-dialog";
 import {
   isLaunchAgentRepairBusy,
+  isLaunchAgentRepairQueued,
   type LaunchAgentRepairPhase,
 } from "./macos-permissions-presentation";
 
@@ -14,7 +18,9 @@ interface ServiceRestartActionsProps {
   hostName: string;
   permissions: HostMacosPermissionsResponse;
   repairPhase: LaunchAgentRepairPhase;
-  repairLaunchAgent: (mode: "auto" | "now") => Promise<void>;
+  repairLaunchAgent: (
+    mode: HostMacosLaunchAgentRepairRequest["mode"],
+  ) => Promise<void>;
   inUpdates?: boolean;
 }
 
@@ -26,8 +32,9 @@ export function ServiceRestartActions({
   inUpdates = false,
 }: ServiceRestartActionsProps) {
   const [confirming, setConfirming] = useState(false);
-  const count = permissions.launchAgentRepair.activeThreadCount;
-  const queued = repairPhase === "scheduled_when_idle";
+  const { activeThreadCount: count, queue } = permissions.launchAgentRepair;
+  const updatingQueue = repairPhase === "updating_queue";
+  const queued = isLaunchAgentRepairQueued(repairPhase);
   const busy = isLaunchAgentRepairBusy(repairPhase);
   const showForce = queued || count > 0 || confirming;
 
@@ -45,7 +52,7 @@ export function ServiceRestartActions({
       ? `${count} active chat${count === 1 ? "" : "s"}`
       : "active chats";
 
-  if (busy)
+  if (busy && !updatingQueue)
     return (
       <Button type="button" size={size} variant="outline" disabled>
         Restarting…
@@ -65,12 +72,47 @@ export function ServiceRestartActions({
           {label}
         </Button>
       ) : null}
+      {queued && queue && (
+        <>
+          {!queue.paused && count > 0 && (
+            <Button
+              type="button"
+              size={size}
+              variant="outline"
+              disabled={busy}
+              onClick={() => void repairLaunchAgent("drain")}
+            >
+              {queue.scope === "coordinator"
+                ? "Pause all new turns"
+                : "Pause new turns here"}
+            </Button>
+          )}
+          {queue.paused && (
+            <span role="status" className="text-xs text-muted-foreground">
+              {queue.scope === "coordinator"
+                ? "New turns paused on all machines"
+                : "New turns paused here"}
+            </span>
+          )}
+          <Button
+            type="button"
+            size={size}
+            variant="ghost"
+            disabled={busy}
+            aria-label={inUpdates ? `Cancel restart on ${hostName}` : undefined}
+            onClick={() => void repairLaunchAgent("cancel")}
+          >
+            Cancel restart
+          </Button>
+        </>
+      )}
       {showForce ? (
         <>
           <Button
             type="button"
             size={size}
             variant="outline"
+            disabled={busy}
             aria-label={inUpdates ? `Force restart on ${hostName}` : undefined}
             onClick={() => setConfirming(true)}
           >

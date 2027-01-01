@@ -104,8 +104,18 @@ function render(
 
 const mocks = vi.hoisted(() => {
   const defaultHosts = [
-    { id: "host_1", name: "Machine", status: "connected" },
-    { id: "host_2", name: "Other machine", status: "connected" },
+    {
+      id: "host_1",
+      name: "Machine",
+      status: "connected",
+      lifecycle: { phase: "active" },
+    },
+    {
+      id: "host_2",
+      name: "Other machine",
+      status: "connected",
+      lifecycle: { phase: "active" },
+    },
   ];
 
   return {
@@ -849,6 +859,7 @@ const STORED_REQUEST: NewThreadRequest = {
     type: "provider",
     environmentProviderId: "git-worktree",
     machine: { type: "existing", hostId: "host_1" },
+    machineChoice: "explicit",
     inputs: { branch: { kind: "named", name: "release" } },
   },
   input: [{ type: "text", text: "review every PR for slop", mentions: [] }],
@@ -1071,6 +1082,7 @@ describe("PluginNewThreadComposer seeding", () => {
         expect.objectContaining({
           environment: expect.objectContaining({
             machine: { type: "existing", hostId: "host_1" },
+            machineChoice: "explicit",
           }),
         }),
       );
@@ -1084,13 +1096,61 @@ describe("PluginNewThreadComposer seeding", () => {
     },
   );
 
+  it.each(["default", "explicit"] as const)(
+    "submits the remembered machine as %s after changing the routing choice",
+    async (choice) => {
+      window.localStorage.setItem("omnyo.promptbox.machine-proj_1-1", "host_2");
+      const submitted = vi.fn<(request: NewThreadRequest) => void>();
+      render(newThreadElement("proj_1", submitted), { router: true });
+      const environment = () => latestPromptBoxProps().modeConfig.environment;
+      await act(async () => setNewThreadDraft("Review the project"));
+      await waitFor(() => {
+        expect(environment().selectedProviderHostId).toBe("host_2");
+        expect(environment().machineRouting.choice).toBe("default");
+      });
+
+      await act(async () => environment().machineRouting.onChange("explicit"));
+      expect(environment().machineRouting.choice).toBe("explicit");
+
+      if (choice === "default") {
+        await act(async () => environment().machineRouting.onChange("default"));
+        expect(environment().machineRouting.choice).toBe("default");
+      }
+
+      await waitFor(() => expect(latestPromptBoxProps().disabled).toBe(false));
+      await submit();
+      expect(submitted).toHaveBeenCalledWith(
+        expect.objectContaining({
+          environment: expect.objectContaining({
+            machine: { type: "existing", hostId: "host_2" },
+            machineChoice: choice,
+          }),
+          input: [expect.objectContaining({ text: "Review the project" })],
+        }),
+      );
+      expect(
+        window.localStorage.getItem("omnyo.promptbox.machine-proj_1-1"),
+      ).toBe("host_2");
+    },
+  );
+
   it("starts a project the default machine lacks on a connected machine that has it", async () => {
     const submitted = vi.fn<(request: NewThreadRequest) => void>();
     mocks.defaultThreadMachineId = () => "host_1";
     mocks.hosts = [
       ...mocks.defaultHosts,
-      { id: "host_3090", name: "3090", status: "connected" },
-      { id: "host_5080", name: "5080", status: "disconnected" },
+      {
+        id: "host_3090",
+        name: "3090",
+        status: "connected",
+        lifecycle: { phase: "active" },
+      },
+      {
+        id: "host_5080",
+        name: "5080",
+        status: "disconnected",
+        lifecycle: { phase: "active" },
+      },
     ];
     mocks.extraProjects = [
       makeProjectWithThreadsResponse({
@@ -1125,6 +1185,7 @@ describe("PluginNewThreadComposer seeding", () => {
       expect.objectContaining({
         environment: expect.objectContaining({
           machine: { type: "existing", hostId: "host_3090" },
+          machineChoice: "default",
         }),
       }),
     );
@@ -1316,7 +1377,10 @@ describe("PluginNewThreadComposer seeding", () => {
           input: expect.arrayContaining([
             expect.objectContaining({ text: "Start when ready" }),
           ]),
-          environment: expect.objectContaining({ machine }),
+          environment: expect.objectContaining({
+            machine,
+            machineChoice: "explicit",
+          }),
         }),
       );
     },
@@ -1402,6 +1466,7 @@ describe("PluginNewThreadComposer seeding", () => {
       expect.objectContaining({
         environment: expect.objectContaining({
           machine: { type: "existing", hostId: "host_2" },
+          machineChoice: "default",
         }),
       }),
     );
@@ -1530,6 +1595,9 @@ describe("PluginNewThreadComposer seeding", () => {
     );
 
     await waitFor(() => expect(latestPromptBoxProps().disabled).toBe(false));
+    expect(
+      latestPromptBoxProps().modeConfig.environment.machineRouting,
+    ).toBeUndefined();
     await submit();
 
     expect(submitted).toHaveLength(1);
@@ -1922,6 +1990,7 @@ describe("PluginNewThreadComposer seeding", () => {
         type: "provider",
         environmentProviderId: "project-checkout",
         machine: { type: "existing", hostId: "host_1" },
+        machineChoice: "explicit",
         inputs: { branch: { kind: "existing", name: "release" } },
       },
     });
@@ -1981,6 +2050,7 @@ describe("PluginNewThreadComposer seeding", () => {
       type: "provider",
       environmentProviderId: "git-worktree",
       machine: { type: "existing", hostId: "host_1" },
+      machineChoice: "explicit",
       inputs: DEFAULT_BRANCH_INPUTS,
     });
   });
@@ -3525,6 +3595,7 @@ describe("NewThreadComposer environment providers", () => {
       type: "provider",
       environmentProviderId: "hosted",
       machine: { type: "existing", hostId: "host_1" },
+      machineChoice: "explicit",
       inputs: null,
     });
   });
@@ -3561,6 +3632,7 @@ describe("NewThreadComposer environment providers", () => {
       type: "provider",
       environmentProviderId: "branchy",
       machine: { type: "existing", hostId: "host_1" },
+      machineChoice: "explicit",
       inputs: null,
     });
   });
@@ -3732,6 +3804,7 @@ describe("NewThreadComposer setSelection", () => {
       type: "provider",
       environmentProviderId: "git-worktree",
       machine: { type: "existing", hostId: "host_2" },
+      machineChoice: "explicit",
       inputs: DEFAULT_BRANCH_INPUTS,
     });
     expect(latestPromptBoxProps().project.value).toBe("proj_1");
@@ -3780,8 +3853,12 @@ describe("NewThreadComposer setSelection", () => {
       type: "provider",
       environmentProviderId: "project-checkout",
       machine: { type: "existing", hostId: "host_1" },
+      machineChoice: "explicit",
       inputs: { path: "/repo/.worktrees/alpha" },
     });
+    expect(
+      latestPromptBoxProps().modeConfig.environment.machineRouting,
+    ).toBeUndefined();
 
     const second = await settled(
       host.setSelection!(pathSelection("/repo/.worktrees/beta")),
@@ -3791,6 +3868,7 @@ describe("NewThreadComposer setSelection", () => {
       type: "provider",
       environmentProviderId: "project-checkout",
       machine: { type: "existing", hostId: "host_1" },
+      machineChoice: "explicit",
       inputs: { path: "/repo/.worktrees/beta" },
     });
     await act(async () => {
@@ -3825,6 +3903,7 @@ describe("NewThreadComposer setSelection", () => {
       type: "provider",
       environmentProviderId: "git-worktree",
       machine: { type: "existing", hostId: "host_1" },
+      machineChoice: "explicit",
       inputs: DEFAULT_BRANCH_INPUTS,
     });
   });

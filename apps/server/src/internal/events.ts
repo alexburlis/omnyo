@@ -118,10 +118,8 @@ import { validatePresentationIcons } from "./presentation-icons.js";
 import { observeTurnTraceEventBatch } from "../services/system/turn-trace.js";
 import { advanceDaemonEventReceipt } from "../services/hosts/event-receipt-watermarks.js";
 import { collectAfterCommit } from "../services/lib/after-commit.js";
-import {
-  maybeRunPendingMacosLaunchAgentRepair,
-  observeDaemonEventsForMacosPermissions,
-} from "../services/hosts/macos-permission-catcher.js";
+import { maybeRunPendingMacosLaunchAgentRepair } from "../services/hosts/macos-launch-agent-repair.js";
+import { observeDaemonEventsForMacosPermissions } from "../services/hosts/macos-permission-catcher.js";
 import {
   isMaintenanceFrozen,
   isServerMoveSnapshotFenced,
