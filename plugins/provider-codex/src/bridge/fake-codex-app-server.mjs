@@ -310,6 +310,26 @@ function startModuleTurn(id, params) {
   });
 }
 
+let currentGoal = script?.goal ?? null;
+
+function readFakeGoal() {
+  if (script?.goalStatePath) {
+    return existsSync(script.goalStatePath)
+      ? JSON.parse(readFileSync(script.goalStatePath, "utf8"))
+      : currentGoal;
+  }
+
+  return currentGoal;
+}
+
+function writeFakeGoal(goal) {
+  currentGoal = goal;
+
+  if (script?.goalStatePath) {
+    writeFileSync(script.goalStatePath, JSON.stringify(goal));
+  }
+}
+
 const requestLogPath = script?.requestLogPath ?? null;
 
 if (script?.launchLogPath) {
@@ -1468,7 +1488,7 @@ async function handleRequest(message) {
 
       return;
     case "thread/goal/get":
-      respond(id, { goal: script?.goal ?? null });
+      respond(id, { goal: readFakeGoal() });
 
       return;
     case "thread/goal/set": {
@@ -1478,14 +1498,17 @@ async function handleRequest(message) {
         return;
       }
 
+      const existingGoal = readFakeGoal();
+
       const goal = {
-        objective: "Previous objective",
-        tokenBudget: null,
-        tokensUsed: 0,
-        timeUsedSeconds: 0,
+        objective: existingGoal?.objective ?? "Previous objective",
+        tokenBudget: existingGoal?.tokenBudget ?? null,
+        tokensUsed: existingGoal?.tokensUsed ?? 0,
+        timeUsedSeconds: existingGoal?.timeUsedSeconds ?? 0,
         ...params,
       };
 
+      writeFakeGoal(goal);
       notify("thread/goal/updated", {
         threadId: params.threadId,
         turnId: null,
@@ -1500,6 +1523,7 @@ async function handleRequest(message) {
       if (script?.goalClearError) {
         respondError(id, -32600, script.goalClearError);
       } else {
+        writeFakeGoal(null);
         respond(id, script?.goalClearResult ?? { cleared: true });
       }
 
