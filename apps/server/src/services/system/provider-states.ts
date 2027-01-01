@@ -124,7 +124,22 @@ async function getProviderState(
     };
 
     if (health.status !== "unauthenticated" && health.status !== "expired") {
-      readiness.recordHealth(readinessKey, health, { epoch: probeEpoch });
+      const state = readiness.recordHealth(readinessKey, health, {
+        epoch: probeEpoch,
+      });
+
+      if (
+        args.provider.id === "acp-antigravity" &&
+        state.invalidationEpoch === probeEpoch &&
+        health.status === "ready" &&
+        result.health.signedIn === true
+      ) {
+        deps.lifecycleDedupers.providerModelCatalogs.clearFailure(
+          args.hostId,
+          args.provider.id,
+          { actorUserId: args.actorUserId, code: "auth_required" },
+        );
+      }
 
       return health;
     }

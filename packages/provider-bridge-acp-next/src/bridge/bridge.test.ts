@@ -40,6 +40,11 @@ import {
   type AgentLaunchArgs,
 } from "./bridge-test-harness.js";
 
+vi.mock("@omnyo/process-utils", async (original) => ({
+  ...(await original<typeof import("@omnyo/process-utils")>()),
+  hasInteractiveWindowsSession: async () => true,
+}));
+
 let env: ReturnType<typeof createAcpBridgeTestEnv>;
 
 beforeEach(() => {

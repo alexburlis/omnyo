@@ -69,6 +69,7 @@ type AcpModelSelection =
     };
 
 export interface AcpSessionParams {
+  providerId?: string;
   threadId: string;
   cwd: string;
   agent: { command: string; args: string[] };
@@ -332,6 +333,7 @@ function buildAcpModelSelection(
 }
 
 interface BuildAcpSessionParamsArgs {
+  providerId?: string;
   additionalWorkspaceWriteRoots: readonly string[];
   cwd: string;
   dialectId?: string | undefined;
@@ -369,6 +371,7 @@ export function buildAcpSessionParams(
 
   return {
     threadId: args.threadId,
+    ...(args.providerId ? { providerId: args.providerId } : {}),
     cwd,
     agent: {
       command: launchSpec.command,

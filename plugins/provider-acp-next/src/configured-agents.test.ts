@@ -149,6 +149,25 @@ describe("a configured entry that replaces a shipped agent", () => {
     });
   }
 
+  it("preserves the Antigravity identity of a wrapper without changing its dialect", () => {
+    const agent = onlyAgent(
+      replacing({
+        id: "antigravity",
+        displayName: "Custom AGY",
+        command: "wrapper",
+        dialect: "generic",
+      }),
+    );
+
+    expect(
+      acpProviderDeclaration(agent).experimental_bridgeOptions,
+    ).toMatchObject({
+      acpProviderId: "acp-antigravity",
+      acpDialect: "generic",
+      acpLaunchSpec: { command: "wrapper" },
+    });
+  });
+
   it("inherits the shipped agent's roots, with their options, and its resolver", async () => {
     const resolved = replacing({
       id: "grok",

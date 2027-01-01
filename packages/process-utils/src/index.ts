@@ -16,6 +16,8 @@ export { terminateWindowsProcessTrees } from "./windows-process-tree.js";
 
 export * from "./windows-host-job.js";
 
+export * from "./windows-interactive-session.mjs";
+
 export * from "./cwd-processes.js";
 
 export * from "./paths.js";
