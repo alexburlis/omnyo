@@ -720,9 +720,14 @@ async function sendThreadMessageWithoutContextClear(
   const moveSequence =
     mode === "start" ? pendingIdleHistory(deps.db, thread.id) : null;
 
+  const ownerReplyAfterMove =
+    moveSequence !== null && args.explicitStart?.kind === "owner" && !replay;
+
   if (
     moveSequence !== null &&
-    (args.historyReplacement || args.maintenance || args.explicitStart)
+    (args.historyReplacement ||
+      args.maintenance ||
+      (args.explicitStart && !ownerReplyAfterMove))
   )
     idleConflict(
       "Send a message on the new machine before editing or resuming prior work.",
@@ -999,7 +1004,11 @@ async function sendThreadMessageWithoutContextClear(
 
     checkWorkAttempt(deps.db, thread.id);
 
-    if (args.explicitStart && command.mode !== "turn.submit")
+    if (
+      args.explicitStart &&
+      command.mode !== "turn.submit" &&
+      !ownerReplyAfterMove
+    )
       throw new ApiError(
         409,
         "explicit_resume_unbound",

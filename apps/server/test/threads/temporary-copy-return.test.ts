@@ -9,7 +9,7 @@ import {
   threadIdleMoves,
   threads,
 } from "@omnyo/db";
-import type { JsonValue, MachineMetrics } from "@omnyo/domain";
+import { turnScope, type JsonValue, type MachineMetrics } from "@omnyo/domain";
 import { validatePluginEnvironmentProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
 import { eq } from "drizzle-orm";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -39,8 +39,14 @@ import {
   seedProjectWithSource,
   seedThread,
   seedThreadIdentity,
+  seedQueuedMessage,
 } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+import { postDaemonEvents } from "../inbox/inbox-driver.js";
+import { seedSuspension } from "../inbox/explicit-driver.js";
+import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
+import { pendingIdleHistory } from "../../src/services/threads/idle-move-state.js";
+import { getExplicitClaim } from "../../src/services/inbox/explicit-dispatch.js";
 import { seedTimelineTurns } from "../helpers/timeline-scenario.js";
 
 const ready = { agentReady: async () => true, modelOffered: async () => true };
@@ -78,8 +84,8 @@ function setupTemporaryCopy(
     originMetrics?: Partial<MachineMetrics>;
   } = {},
 ) {
-  seedHostSession(h.deps, { id: ORIGIN, name: "Origin" });
-  seedHostSession(h.deps, { id: WORKER, name: "Worker" });
+  const origin = seedHostSession(h.deps, { id: ORIGIN, name: "Origin" });
+  const { session } = seedHostSession(h.deps, { id: WORKER, name: "Worker" });
   h.hub.machineHealth.ping(ORIGIN, metrics(options.originMetrics));
 
   const { project, source } = seedProjectWithSource(h.deps, { hostId: ORIGIN });
@@ -240,8 +246,136 @@ function setupTemporaryCopy(
     copyEnvironment,
     removeCopy,
     respondWorkspaceStatus,
+    session,
+    originSession: origin.session,
   };
 }
+
+function suspend(
+  h: TestAppHarness,
+  copy: ReturnType<typeof setupTemporaryCopy>,
+  sessionId: string,
+  environmentId: string,
+) {
+  const world = {
+    harness: h,
+    sessionId,
+    environmentId,
+    projectId: copy.thread.projectId,
+    providerThreadIds: new Map([[copy.thread.id, "worker-session"]]),
+    turnCounter: { value: 0 },
+  };
+
+  seedSuspension(world, copy.thread.id, { ready: false });
+
+  return world;
+}
+
+it("keeps a suspended chat on the worker for its automatic wake", async () => {
+  await withTestHarness(async (h) => {
+    const f = setupTemporaryCopy(h, { includeLocalEdits: false });
+    suspend(h, f, f.session.id, f.copyEnvironment.id);
+    expect(await maybeAutoReturnOverflowCopy(h.deps, f.thread.id, ready)).toBe(
+      false,
+    );
+    expect(getThread(h.db, f.thread.id)?.environmentId).toBe(
+      f.copyEnvironment.id,
+    );
+    expect(f.removeCopy).not.toHaveBeenCalled();
+  });
+});
+
+it("starts a returned chat once with its history, wait context and queued owner reply", async () => {
+  await withTestHarness(async (h) => {
+    const f = setupTemporaryCopy(h, { includeLocalEdits: false });
+    const threadId = f.thread.id;
+
+    const returning = requestTemporaryCopyReturn(
+      h.deps,
+      {
+        threadId,
+        ownerUserId: LOCAL_OWNER_USER_ID,
+      },
+      ready,
+    );
+
+    await f.respondWorkspaceStatus(false);
+    await f.respondWorkspaceStatus(false);
+    await f.respondWorkspaceStatus(false);
+    expect(await returning).toMatchObject({ status: "returned" });
+
+    const world = suspend(h, f, f.originSession.id, f.originEnvironment.id);
+
+    seedQueuedMessage(h.deps, {
+      threadId,
+      content: [{ type: "text", text: "Change direction", mentions: [] }],
+    });
+
+    const dispatch = () =>
+      runQueuedMessageDispatch(h.deps, { kind: "thread-ready", threadId });
+
+    await dispatch();
+    expect(listQueuedThreadMessages(h.db, threadId)).toEqual([]);
+
+    const start = await waitForQueuedCommand(
+      h,
+      (q) => q.command.type === "thread.start",
+      4000,
+    );
+
+    expect(start.row.hostId).toBe(ORIGIN);
+    expect(start.command).toMatchObject({
+      threadId,
+      input: [
+        { text: expect.stringContaining("User message 1") },
+        {
+          text: expect.stringContaining("Finish the report"),
+          visibility: "agent-only",
+        },
+        { text: "Change direction" },
+      ],
+    });
+    expect(getExplicitClaim(h.db, threadId)).toMatchObject({
+      kind: "owner",
+      delivery: "sent",
+    });
+    expect(pendingIdleHistory(h.db, threadId)).not.toBeNull();
+    await dispatch();
+    await dispatch();
+    expect(
+      listEvents(h.db, { threadId }).filter(
+        (e) =>
+          e.type === "client/turn/requested" &&
+          e.environmentId === f.originEnvironment.id,
+      ),
+    ).toHaveLength(1);
+
+    if (start.command.type !== "thread.start") throw new Error("Missing start");
+
+    const providerThreadId = "origin-session";
+
+    const turn = {
+      threadId,
+      providerThreadId,
+      scope: turnScope("first-at-origin"),
+    };
+
+    await reportQueuedCommandSuccess(h, start, { providerThreadId });
+    await postDaemonEvents(world, [
+      { threadId, event: { ...turn, type: "turn/started" } },
+      {
+        threadId,
+        event: {
+          ...turn,
+          type: "turn/input/accepted",
+          clientRequestId: start.command.requestId,
+        },
+      },
+    ]);
+    expect(getExplicitClaim(h.db, threadId)).toBeNull();
+    expect(pendingIdleHistory(h.db, threadId)).toBeNull();
+  });
+});
 
 it("auto-returns an idle, clean, unpinned overflowed temporary copy when origin is healthy without pinning it", async () => {
   await withTestHarness(async (h) => {
