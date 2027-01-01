@@ -47,6 +47,42 @@ function search(suggestions: ProviderCommandSuggestion[], query: string) {
 }
 
 describe("command search", () => {
+  it.each(["poteto", "Poteto Mode", "poteto-m", "poteto-mode", "potetomode"])(
+    "finds the pstack collection by %s with the mode first",
+    (query) => {
+      const mode = skill("pstack:poteto-mode");
+      const help = skill("pstack:poteto-help");
+      const playbook = skill("pstack:architect");
+      const principle = skill("pstack:principle-fix-root-causes");
+
+      const catalog = [
+        help,
+        playbook,
+        mode,
+        principle,
+        skill("other:architect"),
+        skill("pstack-extra:architect"),
+        command("pstack:deploy"),
+      ];
+
+      const results = search(catalog, query);
+      expect(results).toEqual([mode, help, playbook, principle]);
+      expect(results[0]).toBe(mode);
+      expect(results[2]).toBe(playbook);
+    },
+  );
+
+  it("keeps other searches scoped to the matching skills", () => {
+    const playbook = skill("pstack:architect");
+    const help = skill("pstack:poteto-help");
+    const catalog = [playbook, help];
+
+    expect(search(catalog, "architect")).toEqual([playbook]);
+    expect(search(catalog, "poteto-help")).toEqual([help]);
+    expect(search(catalog, "mode")).toEqual([]);
+    expect(search(catalog, "pstack")).toHaveLength(2);
+  });
+
   it.each([
     ["lhaudit", "lighthouse-audit"],
     ["audit", "accessibility-audit"],

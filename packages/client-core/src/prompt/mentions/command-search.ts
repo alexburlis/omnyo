@@ -699,6 +699,23 @@ function computeMatchScore(
     };
   }
 
+  if (
+    suggestion.source === "skill" &&
+    metadata.canonicalName.startsWith("pstack:") &&
+    compact.startsWith("poteto") &&
+    "potetomode".startsWith(compact)
+  ) {
+    if (metadata.bareName === "poteto-mode") {
+      return { tier: 2, subScore: 750, matchedAuthor: null };
+    }
+
+    return {
+      tier: 2,
+      subScore: metadata.bareName === "poteto-help" ? 650 : 600,
+      matchedAuthor: null,
+    };
+  }
+
   const directPrefix = metadata.names.some((name) => name.startsWith(raw));
 
   const compactPrefix =
