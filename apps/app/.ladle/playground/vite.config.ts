@@ -39,7 +39,32 @@ export default defineConfig({
   worker: { format: "es" },
   server: { host: "127.0.0.1", port: 61019, strictPort: true },
   build: {
+    // INVARIANT: Managed preview resolves dynamic imports relative to the document.
+    assetsDir: "",
     rolldownOptions: {
+      output: {
+        strictExecutionOrder: true,
+        codeSplitting: {
+          groups: [
+            { name: "editor", test: /playground\/main\.tsx$/, priority: 4 },
+            {
+              name: "prototype",
+              test: /playground\/preview\.tsx$/,
+              priority: 3,
+            },
+            {
+              name: "current",
+              test: /playground\/current-app\.tsx$/,
+              priority: 2,
+            },
+            {
+              name: "conversation",
+              test: /\/(ThreadDetailView|ThreadDetailPromptArea)\.tsx$/,
+              priority: 1,
+            },
+          ],
+        },
+      },
       input: {
         index: resolve(import.meta.dirname, "index.html"),
         current: resolve(import.meta.dirname, "current.html"),

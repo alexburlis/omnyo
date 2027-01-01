@@ -3,7 +3,7 @@ import { Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { WorkerPoolContextProvider } from "@pierre/diffs/react";
+
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import "@omnyo/shared-ui/icon-extended";
 import { installStoryApiResponses } from "../story-shell-stubs";
@@ -17,10 +17,7 @@ import {
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import { QuickCreateProjectProvider } from "@/hooks/useQuickCreateProject";
 import { getThreadRoutePath } from "@/lib/route-paths";
-import {
-  createDiffWorker,
-  getDiffWorkerPoolSize,
-} from "@/lib/diff-worker-pool";
+
 import {
   threadDetailBootstrapQueryKey,
   threadQueryKey,
@@ -54,10 +51,14 @@ const entry = getThreadRoutePath({
 function PreviewCommands() {
   const commands = useAppCommandRunner();
   useLayoutEffect(() => {
-    const toggle = () => commands.dispatch("sidebar.toggle", document.body);
-    window.addEventListener("playground-sidebar", toggle);
+    const toggle = (event: MessageEvent) => {
+      if (event.source === window.parent && event.data === "playground-sidebar")
+        commands.dispatch("sidebar.toggle", document.body);
+    };
 
-    return () => window.removeEventListener("playground-sidebar", toggle);
+    window.addEventListener("message", toggle);
+
+    return () => window.removeEventListener("message", toggle);
   }, [commands]);
 
   return null;
@@ -157,25 +158,17 @@ createRoot(document.getElementById("root")!).render(
       <SettingsStoryFixtures hosts={SHELL_STORY_HOSTS}>
         <ShellStoryFixtures scope={INBOX_SIDEBAR_SCOPE} routePath={entry}>
           <SampleThreads>
-            <WorkerPoolContextProvider
-              poolOptions={{
-                workerFactory: createDiffWorker,
-                poolSize: getDiffWorkerPoolSize(),
-              }}
-              highlighterOptions={{}}
-            >
-              <QuickCreateProjectProvider>
-                <TooltipProvider>
-                  <AppCommandProvider>
-                    <RouteNavigationProvider>
-                      <PreviewCommands />
-                      <AppRoutes />
-                      <AppToaster />
-                    </RouteNavigationProvider>
-                  </AppCommandProvider>
-                </TooltipProvider>
-              </QuickCreateProjectProvider>
-            </WorkerPoolContextProvider>
+            <QuickCreateProjectProvider>
+              <TooltipProvider>
+                <AppCommandProvider>
+                  <RouteNavigationProvider>
+                    <PreviewCommands />
+                    <AppRoutes />
+                    <AppToaster />
+                  </RouteNavigationProvider>
+                </AppCommandProvider>
+              </TooltipProvider>
+            </QuickCreateProjectProvider>
           </SampleThreads>
         </ShellStoryFixtures>
       </SettingsStoryFixtures>

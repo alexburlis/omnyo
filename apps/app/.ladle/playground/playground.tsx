@@ -108,6 +108,41 @@ function Viewport({
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
+  const scene = useRef<HTMLIFrameElement>(null);
+
+  const design = [
+    encodeSettings(settings),
+    replay,
+    toast.demo,
+    toast.replay,
+    glanceToggle,
+    sidebarToggle,
+    composer,
+    compactLayout ? "compact" : "original",
+  ].join(":");
+
+  useEffect(() => {
+    function publishDesign() {
+      scene.current?.contentWindow?.postMessage(
+        { type: "playground-design", design },
+        "*",
+      );
+    }
+
+    function ready(event: MessageEvent) {
+      if (
+        event.source === scene.current?.contentWindow &&
+        event.data === "playground-ready"
+      )
+        publishDesign();
+    }
+
+    window.addEventListener("message", ready);
+    publishDesign();
+
+    return () => window.removeEventListener("message", ready);
+  }, [design]);
+
   const [bounds, resize] = useState({ width: 0, height: 0 });
   useEffect(() => {
     const box = ref.current;
@@ -154,16 +189,8 @@ function Viewport({
                   ? "?scene=1"
                   : "?story=start-here--sandbox&theme=dark&mode=preview&frame=playground"
               }
-              data-design={[
-                encodeSettings(settings),
-                replay,
-                toast.demo,
-                toast.replay,
-                glanceToggle,
-                sidebarToggle,
-                composer,
-                compactLayout ? "compact" : "original",
-              ].join(":")}
+              ref={scene}
+              data-design={design}
               style={{ width, height, transform: "scale(" + scale + ")" }}
             />
           )}
@@ -178,10 +205,52 @@ type CopyStatus =
   | { kind: "copied"; action: CopyAction }
   | { kind: "manual"; text: string };
 
+const revision = import.meta.env.VITE_PLAYGROUND_REVISION;
+
 function ConnectionStatus() {
   const [status, setStatus] = useState(
-    import.meta.hot ? "Connecting" : "Static build",
+    revision || import.meta.hot ? "Connecting" : "Static build",
   );
+
+  useEffect(() => {
+    if (!revision) return;
+    let timer: number;
+    const controller = new AbortController();
+
+    async function check() {
+      try {
+        const response = await fetch("./playground-revision", {
+          cache: "no-store",
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(10000),
+          ]),
+        });
+
+        if (!response.ok) throw new Error("Preview unavailable");
+        const state = await response.json();
+
+        if (state.revision !== revision && state.status === "Live") {
+          location.reload();
+
+          return;
+        }
+
+        setStatus(state.status);
+      } catch {
+        setStatus("Disconnected");
+      }
+
+      if (!controller.signal.aborted) timer = window.setTimeout(check, 4000);
+    }
+
+    void check();
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     const hot = import.meta.hot;
@@ -416,9 +485,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
                         .querySelector<HTMLIFrameElement>(
                           'iframe[title="Omnyo preview"]',
                         )
-                        ?.contentWindow?.dispatchEvent(
-                          new Event("playground-sidebar"),
-                        )
+                        ?.contentWindow?.postMessage("playground-sidebar", "*")
                     }
                   >
                     <Icon name="PanelLeft" aria-hidden />
