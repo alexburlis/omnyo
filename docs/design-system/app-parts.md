@@ -466,9 +466,8 @@ meets it (`PageShellFooter` uses this over the content it covers), an inset
 solid at the left edge and `right` at the right edge.
 
 It sets `data-overflow-fade={placement}`, `data-overflow-fade-tone={tone}` and
-`data-overflow-fade-inset` when inset. 8 production files use it, among them
-`PageShellFooter`, `AppSidebar`, `SecondaryPanelTabStrip`, `StickyUserMessage`
-and `ToolsView`.
+`data-overflow-fade-inset` when inset. Examples include `PageShellFooter`, `AppSidebar`,
+`SecondaryPanelTabStrip` and `ToolsView`.
 
 Hand-written fades (`pointer-events-none absolute … bg-gradient-to-*`): 11 in 8
 files. Plugins: `plugins/docs/app.tsx:1322` (80 px, with a `via-background/95`

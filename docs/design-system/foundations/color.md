@@ -473,7 +473,7 @@ Counts are matches in `apps/app/src`, `plugins` and `standalone-plugins`
 | Raw value | Count | Replace with |
 | --- | --- | --- |
 | `color-mix(in …, var(--foreground \| --ink \| --canvas \| --background \| --primary) N%, …)` in plugin and app CSS | 131 (chat-topics 44, canvas/app 16, sentry 9, state-machines 7, `app.css` 7, others) | Nearest ramp token: 2.5% → `--surface-raised`; 4–6% → `--surface-recessed` or `--state-hover`; 9.5–14% → `--border-seam` / `--border`; 12% α → `--border-hairline`; 46–50% → `--input`; 58–70% → a text tier. Keep a mix only when no step matches, and say why in a comment. Most common: `foreground 12% transparent` ×13 → `--border-hairline`. |
-| `bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)]` | 2 (`AppPageHeader.tsx:145`, `StickyUserMessage.tsx:347`) | `bg-surface-scrim` (92%) or `bg-(--material-raised)`; ask if 80% matters |
+| `bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)]` | 1 (`AppPageHeader.tsx:155`) | `bg-surface-scrim` (92%) or `bg-(--material-raised)`; ask if 80% matters |
 | `bg-[color-mix(in_oklab,var(--ink)_8%,transparent)]`, `_4.5%`, `--foreground_4%` | 3 | `bg-state-hover` / `bg-surface-raised` |
 | `bg-[color-mix(in_oklch,var(--ink)_12%,var(--canvas))]`, `_18%` | 2 | `bg-muted` (11% / 16%) |
 | `border-[color-mix(in_oklab,var(--ink)_15%,transparent)]` | 1 (`RailAccountButton.tsx:91`) | `border-border-hairline` |
