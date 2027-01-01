@@ -256,6 +256,54 @@ describe("ThreadInboxReason compact waits", () => {
     },
   );
 
+  it("shows explicit wait deferral reasons in the strip and drawer while keeping uncertain and cancelled ahead", async () => {
+    const reason = "High load on Mac Pro · Retrying automatically";
+
+    const deferred = {
+      ...confirmed,
+      waitingOn: {
+        kind: "plugin" as const,
+        pluginId: "concurrency-limit",
+        reason,
+      },
+    };
+
+    mocks.waits.mockResolvedValue(explicit(deferred));
+    show(null, "root", null, "waiting");
+
+    const toggle = await screen.findByRole("button", {
+      name: `Resume delayed · ${reason}`,
+    });
+
+    fireEvent.click(toggle);
+    expect(screen.getByText(confirmed.nextStep)).toBeTruthy();
+    expect(
+      screen.getAllByText(/High load on Mac Pro · Retrying automatically/u),
+    ).toHaveLength(2);
+
+    cleanup();
+    mocks.waits.mockResolvedValue(
+      explicit({ ...deferred, phase: "uncertain" }),
+    );
+    show(null, "root", null, "waiting");
+    expect(
+      await screen.findByRole("button", {
+        name: `Resume unconfirmed · ${confirmed.nextStep}`,
+      }),
+    ).toBeTruthy();
+
+    cleanup();
+    mocks.waits.mockResolvedValue(
+      explicit({ ...deferred, phase: "uncertain", cancelled: true }),
+    );
+    show(null, "root", null, "waiting");
+    expect(
+      await screen.findByRole("button", {
+        name: `Cancelled · delivery unconfirmed · ${confirmed.nextStep}`,
+      }),
+    ).toBeTruthy();
+  });
+
   it("does not promise a resume when the chat needs an answer", async () => {
     mocks.waits.mockResolvedValue({
       waits: [chatWait("build", "Build result", [])],

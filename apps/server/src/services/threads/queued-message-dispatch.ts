@@ -1,5 +1,9 @@
 import { dispatchExplicitResume } from "./dispatch-attempt.js";
 import { recoverExplicitResumes } from "./auto-recovery.js";
+import {
+  clearExplicitWaitDeferral,
+  listOpenExplicitWaitsHeldByPlugin,
+} from "../inbox/explicit-dispatch.js";
 import { ensureHostSessionReadyForWork } from "../hosts/host-lifecycle.js";
 import { isMachineWaitingForExecution } from "../machines/lifecycle.js";
 import { isServerMoveFrozen } from "../server-move/freeze-state.js";
@@ -614,6 +618,8 @@ async function runPluginRecheckDispatch(
       retryingFailure: false,
     });
   }
+
+  await recoverExplicitResumes(deps, undefined, { respectPluginPacing: true });
 }
 
 async function runPluginUnregisteredDispatch(
@@ -637,7 +643,22 @@ async function runPluginUnregisteredDispatch(
     threadIds.add(row.threadId);
   }
 
+  for (const wait of listOpenExplicitWaitsHeldByPlugin(deps.db, pluginId)) {
+    deps.logger.info(
+      { waitId: wait.id, pluginId, threadId: wait.threadId },
+      "Clearing an explicit wait deferral: its holding plugin was unregistered",
+    );
+    clearExplicitWaitDeferral(deps, {
+      threadId: wait.threadId,
+      waitId: wait.id,
+    });
+    threadIds.add(wait.threadId);
+  }
+
   await runThreadReadyDispatches(deps, threadIds);
+  await recoverExplicitResumes(deps, undefined, {
+    excludeThreadIds: threadIds,
+  });
 }
 
 async function runDueScheduledDispatch(
@@ -699,6 +720,8 @@ async function runIdleThreadRecovery(deps: QueueDispatchDeps): Promise<void> {
       });
     }
   }
+
+  await recoverExplicitResumes(deps);
 }
 
 async function runOrphanedPluginWaitRecovery(
@@ -722,6 +745,22 @@ async function runOrphanedPluginWaitRecovery(
       threadId: row.threadId,
     });
     threadIds.add(row.threadId);
+  }
+
+  for (const wait of listOpenExplicitWaitsHeldByPlugin(deps.db)) {
+    if (wait.explicitWaitingOn?.kind !== "plugin") continue;
+    const { pluginId } = wait.explicitWaitingOn;
+
+    if (plugins.isPluginExpectedToRun(pluginId)) continue;
+    deps.logger.info(
+      { waitId: wait.id, pluginId, threadId: wait.threadId },
+      "Clearing an explicit wait deferral: its holding plugin is not going to run",
+    );
+    clearExplicitWaitDeferral(deps, {
+      threadId: wait.threadId,
+      waitId: wait.id,
+    });
+    threadIds.add(wait.threadId);
   }
 
   await runThreadReadyDispatches(deps, threadIds);

@@ -252,6 +252,7 @@ export function rewindExplicitWaits(db: DbConnection): void {
     "yield_evidence",
     "yield_response",
     "explicit_delivery",
+    "explicit_waiting_on",
     "migration_link",
   ]);
   dropColumnsIfPresent(db, "thread_wait_results", [

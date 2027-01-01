@@ -251,6 +251,7 @@ export function readDaemonOperationMessages(
         message.type !== "machine-environment.replace" &&
         message.type !== "diagnostics-policy.replace" &&
         message.type !== "command-catalog-retain" &&
+        message.type !== "terminal.retain" &&
         (includeFlow ||
           (message.type !== "terminal.stream" &&
             message.type !== "terminal.ack" &&

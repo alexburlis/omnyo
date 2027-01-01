@@ -16,6 +16,7 @@ import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { canYield } from "../inbox/yield-boundary.js";
 import { getExplicitClaim } from "../inbox/explicit-dispatch.js";
 import { dispatchExplicitResume } from "./dispatch-attempt.js";
+import { isPluginDispatchRequeuedRecently } from "./dispatch-hooks.js";
 import { OWNER_ACTOR } from "../inbox/actor.js";
 import { openFailureState } from "../inbox/engine.js";
 import { emitPluginTurnFailed } from "../plugins/plugin-thread-events.js";
@@ -221,11 +222,18 @@ export function evaluateAutoRecovery(
 export async function recoverExplicitResumes(
   deps: LoggedPendingInteractionWorkSessionDeps,
   hostId?: string,
+  options?: {
+    respectPluginPacing?: boolean;
+    excludeThreadIds?: ReadonlySet<string>;
+  },
 ): Promise<void> {
   if (!canYield(deps.db, "codex")) return;
 
   const waiting = deps.db
-    .select({ threadId: threadWaits.threadId })
+    .select({
+      threadId: threadWaits.threadId,
+      explicitWaitingOn: threadWaits.explicitWaitingOn,
+    })
     .from(threadWaits)
     .innerJoin(threads, eq(threads.id, threadWaits.threadId))
     .innerJoin(environments, eq(environments.id, threads.environmentId))
@@ -240,7 +248,17 @@ export async function recoverExplicitResumes(
     )
     .all();
 
-  for (const { threadId } of waiting) {
+  for (const { threadId, explicitWaitingOn } of waiting) {
+    if (options?.excludeThreadIds?.has(threadId)) continue;
+
+    if (
+      options?.respectPluginPacing &&
+      explicitWaitingOn?.kind === "plugin" &&
+      isPluginDispatchRequeuedRecently(threadId, explicitWaitingOn.pluginId)
+    ) {
+      continue;
+    }
+
     try {
       await dispatchExplicitResume(deps, threadId);
     } catch (error) {

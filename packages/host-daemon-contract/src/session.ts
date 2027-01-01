@@ -38,7 +38,10 @@ import {
   hostDaemonRpcCommandTypeSchema,
   workspaceContextSchema,
 } from "./commands.js";
-import { HOST_DAEMON_TERMINAL_SCROLLBACK_MAX_BYTES } from "./protocol.js";
+import {
+  HOST_DAEMON_TERMINAL_RETAIN_MAX_IDS,
+  HOST_DAEMON_TERMINAL_SCROLLBACK_MAX_BYTES,
+} from "./protocol.js";
 import { hostPlatformSchema } from "./local.js";
 import { hostDaemonIsolationReportSchema } from "./execution-isolation.js";
 
@@ -695,6 +698,15 @@ const hostDaemonTerminalAckMessageSchema = z
   })
   .strict();
 
+const hostDaemonTerminalRetainMessageSchema = z
+  .object({
+    type: z.literal("terminal.retain"),
+    terminalIds: z
+      .array(terminalIdSchema)
+      .max(HOST_DAEMON_TERMINAL_RETAIN_MAX_IDS),
+  })
+  .strict();
+
 const hostDaemonCommandCatalogScopesSchema = z
   .array(
     z
@@ -765,6 +777,7 @@ export const hostDaemonServerWsMessageSchema = z.discriminatedUnion("type", [
   hostDaemonTerminalCloseMessageSchema,
   hostDaemonTerminalStreamMessageSchema,
   hostDaemonTerminalAckMessageSchema,
+  hostDaemonTerminalRetainMessageSchema,
   z
     .object({
       type: z.literal("terminal.exit-ack"),

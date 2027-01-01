@@ -12,6 +12,7 @@ import {
   permissionModeSchema,
   type ExplicitWaitContext,
   type PromptInput,
+  type QueuedMessageWaitingOn,
   type Thread,
 } from "@omnyo/domain";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
@@ -25,7 +26,10 @@ import {
   isServerMoveFrozen,
   isServerMoveSnapshotFenced,
 } from "../server-move/freeze-state.js";
-import { isServerUpdateDraining } from "../system/server-update-drain.js";
+import {
+  isServerUpdateDraining,
+  updateDrainWait,
+} from "../system/server-update-drain.js";
 import { createAutomaticQueuedMessageGroupEligibility } from "./queued-messages.js";
 import { parseStoredTurnRequestEvent } from "./thread-events.js";
 
@@ -83,6 +87,66 @@ function pendingOwnerSend(
       (row.claimToken !== null ||
         ((row.editHeldUntil ?? 0) <= now && eligible([row]))),
   );
+}
+
+export function diagnoseExplicitStartDeferral(
+  deps: DispatchDeps,
+  db: DbQueryConnection,
+  thread: Thread,
+  kind: ExplicitStart["kind"],
+  now: number,
+): QueuedMessageWaitingOn | null {
+  const current = getThread(db, thread.id);
+
+  if (!current || current.deletedAt !== null || current.archivedAt !== null) {
+    return null;
+  }
+
+  if (current.status === "stopping") return { kind: "stopping" };
+
+  if (current.status === "active" || current.status === "starting") {
+    return { kind: "thread-busy" };
+  }
+
+  if (
+    deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(current.id)
+  ) {
+    return { kind: "interaction" };
+  }
+
+  if (current.environmentId === null) return null;
+  const environment = getEnvironment(db, current.environmentId);
+
+  if (environment?.status !== "ready" || !environment.path) return null;
+  const host = getHost(db, environment.hostId);
+
+  if (!host || host.phase !== "active" || host.executionEnabled !== 1) {
+    return null;
+  }
+
+  if (host.availability === "away") {
+    return { kind: "host-away", hostName: host.name };
+  }
+
+  if (!deps.hub.hasDaemonForHost(host.id)) {
+    return { kind: "host-offline", hostName: host.name };
+  }
+
+  if (isServerUpdateDraining(deps, host.id)) {
+    return updateDrainWait(deps.db, host.id);
+  }
+
+  if (
+    kind === "automatic" &&
+    (isThreadQueueAutoSendPaused(db, current.id) ||
+      admitDispatch(db, { threadId: current.id, starter: "other" }) !==
+        "admit" ||
+      pendingOwnerSend(deps, db, current, now))
+  ) {
+    return { kind: "thread-busy" };
+  }
+
+  return null;
 }
 
 export function canAdmitExplicitStart(

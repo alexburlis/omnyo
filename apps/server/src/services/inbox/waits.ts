@@ -98,6 +98,7 @@ import {
   isServerMoveSnapshotFenced,
   isTerminalExitReplayPending,
 } from "../server-move/freeze-state.js";
+import { syncRetainedExplicitWaitTerminals } from "../terminals/terminal-retention.js";
 import {
   retireObsoleteQuestionsByEventKey,
   retireObsoleteQuestionsMatching,
@@ -1749,6 +1750,7 @@ export async function runInboxDueSweep(
       changed.add(getWait(deps.db, check.waitId)?.threadId ?? check.waitId);
 
   captureDueProviderFailures(deps.db);
+  syncRetainedExplicitWaitTerminals(deps);
 
   return [...changed];
 }

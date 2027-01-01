@@ -22,6 +22,7 @@ import {
 } from "../plugins/plugin-thread-events.js";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
 import { buildThreadStatusChangeMetadata } from "./thread-runtime-display.js";
+import { syncRetainedExplicitWaitTerminals } from "../terminals/terminal-retention.js";
 import { eq } from "drizzle-orm";
 import type { ClientTurnRequestId, ThreadStatus } from "@omnyo/domain";
 import {
@@ -354,6 +355,19 @@ export function applyLoggedThreadLifecycleEvent(
   afterCommit(() => {
     announceLifecycleTransition(args, transition);
     captureActionableProviderFailures(deps.db, [args.threadId]);
+
+    if (
+      transition.inboxChanged.length > 0 &&
+      "sendDaemonSessionMessage" in deps.hub
+    ) {
+      syncRetainedExplicitWaitTerminals({
+        db: deps.db,
+        hub: deps.hub as Pick<
+          NotificationHub,
+          "getDaemonSessionIdForHost" | "sendDaemonSessionMessage"
+        >,
+      });
+    }
   });
 
   return outcome;
