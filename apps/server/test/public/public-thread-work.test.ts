@@ -18,6 +18,7 @@ import {
 } from "@omnyo/db";
 import {
   INBOX_CALLER_THREAD_HEADER,
+  LEGACY_CODEX_GOAL_EXTENSION_KIND,
   inboxSnapshotSchema,
   threadSchema,
   threadScope,
@@ -2747,6 +2748,38 @@ describe("work of chats a chat launched or parents", () => {
           textOnly: true,
         }),
       ]);
+    });
+  });
+
+  it("stops reporting unverified-work for an active goal once the thread is archived", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedThreadFixture(harness);
+      seedStoredEvent(harness.deps, {
+        threadId: thread.id,
+        sequence: 1,
+        type: "thread/extensionState/updated",
+        scope: threadScope(),
+        providerThreadId: "provider-goal-1",
+        data: {
+          providerThreadId: "provider-goal-1",
+          kind: LEGACY_CODEX_GOAL_EXTENSION_KIND,
+          payload: {
+            objective: "Finish background work",
+            status: "active",
+            tokenBudget: null,
+            tokensUsed: 100,
+            timeUsedSeconds: 10,
+          },
+        },
+      });
+
+      const activeSummary = await read(harness, thread.id);
+      expect(activeSummary.primary.reason.code).toBe("unverified-work");
+
+      archiveThread(harness.db, harness.hub, thread.id);
+
+      const archivedSummary = await read(harness, thread.id);
+      expect(archivedSummary.primary.reason.code).not.toBe("unverified-work");
     });
   });
 });
