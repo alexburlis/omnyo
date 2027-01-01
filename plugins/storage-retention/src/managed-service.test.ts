@@ -4852,3 +4852,51 @@ it("allows admin override purge for quarantined legacy allocations with live edi
   expect(held.allocations[0]?.phase).toBe("quarantined");
   expect(held.allocations[0]?.hold?.code).toBe("keeper-missing");
 });
+
+it("lets admin override finish a partial-purge allocation through managedTransition without calling managedReview", async () => {
+  let interrupt = true;
+
+  const f = await fixture({
+    fault: (stage) => {
+      if (interrupt && stage === "after-unlink") {
+        interrupt = false;
+        throw new Error("Fixture interruption mid-purge.");
+      }
+    },
+  });
+
+  const allocated = await f.allocate("keep-until-released", OWNER, "partial");
+  await fs.writeFile(path.join(allocated.path, "a.tmp"), "A");
+  await fs.writeFile(path.join(allocated.path, "b.tmp"), "B");
+
+  const released = await f.release(allocated);
+
+  const quarantined = (
+    await f.service.request({ action: "review", ...adminExact(released) })
+  ).allocations[0]!;
+
+  expect(quarantined.phase).toBe("quarantined");
+
+  const partial = (
+    await f.service.request({
+      action: "purge",
+      ...adminExact(quarantined),
+      override: true,
+    })
+  ).allocations[0]!;
+
+  expect(partial.phase).toBe("purge-intent");
+  f.calls.length = 0;
+
+  const finished = (
+    await f.service.request({
+      action: "purge",
+      ...adminExact(partial),
+      override: true,
+    })
+  ).allocations[0]!;
+
+  expect(finished.phase).toBe("removed");
+  expect(f.calls).not.toContain("managedReview");
+  expect(f.calls).toContain("managedTransition");
+});

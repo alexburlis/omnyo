@@ -380,4 +380,126 @@ describe("managed durable transition recovery", () => {
       await fixture.cleanup();
     }
   }, 10000);
+
+  it("finalizes an already-empty purge-intent during reconcile without deleting anything", async () => {
+    const fixture = await managedFixture();
+
+    try {
+      const allocation = await fixture.allocate();
+      await fs.writeFile(path.join(allocation.path, "a"), "A");
+
+      const quarantined = await fixture.transition(
+        await fixture.approve(allocation),
+        "quarantine",
+      );
+
+      fixture.advance(MANAGED_HOLDING_MS + 1);
+
+      const manifestPath = path.join(
+        fixture.options.dataDir,
+        "managed-cleanup",
+        "allocations",
+        `${allocation.id}.json`,
+      );
+
+      const saved = JSON.parse(await fs.readFile(manifestPath, "utf8"));
+      saved.phase = {
+        kind: "purge-intent",
+        capture: saved.phase.capture,
+        authority: saved.phase.authority,
+        quarantinedAt: saved.phase.quarantinedAt,
+        intentAt: Date.now(),
+      };
+      saved.hold = {
+        code: "partial-purge",
+        message: "Interrupted",
+        at: Date.now(),
+      };
+      await fs.writeFile(manifestPath, JSON.stringify(saved));
+      await fs.rm(quarantined.path, { recursive: true, force: true });
+
+      const restarted = createManagedHost(fixture.options);
+
+      const [recovered] = await restarted.managedReconcile({
+        id: allocation.id,
+      });
+
+      expect(recovered?.phase).toBe("removed");
+      expect(recovered?.hold).toBeNull();
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it("allows explicit admin override purge to finish partial-purge while guarding ambiguous paths and missing keepers", async () => {
+    let armed = false;
+    let unlinks = 0;
+
+    const fixture = await managedFixture({
+      fault: async (stage) => {
+        if (armed && stage === "after-unlink" && ++unlinks === 1)
+          throw new Error("Owned partial purge interruption");
+      },
+    });
+
+    try {
+      const allocation = await fixture.allocate();
+      await fs.writeFile(path.join(allocation.path, "a"), "A");
+      await fs.writeFile(path.join(allocation.path, "b"), "B");
+
+      const quarantined = await fixture.transition(
+        await fixture.approve(allocation),
+        "quarantine",
+      );
+
+      fixture.advance(MANAGED_HOLDING_MS + 1);
+      armed = true;
+      const partial = await fixture.transition(quarantined, "purge");
+      expect(partial.phase).toBe("purge-intent");
+      armed = false;
+
+      const restarted = createManagedHost(fixture.options);
+      const [held] = await restarted.managedReconcile({ id: allocation.id });
+      expect(held?.phase).toBe("purge-intent");
+      expect(held?.hold?.code).toBe("partial-purge");
+
+      await expect(
+        restarted.managedTransition({
+          ...managedExact(held!),
+          action: "purge",
+          expiryEnabledAt: null,
+          settledConsumerThreadIds: [],
+        }),
+      ).rejects.toThrow("cannot be replayed");
+
+      await fs.mkdir(allocation.path, { recursive: true });
+
+      const ambiguous = await restarted.managedTransition({
+        ...managedExact(held!),
+        action: "purge",
+        expiryEnabledAt: null,
+        settledConsumerThreadIds: [],
+        override: true,
+      });
+
+      expect(ambiguous.phase).toBe("purge-intent");
+      expect(ambiguous.hold?.code).toBe("ambiguous-transition");
+      await fs.rm(allocation.path, { recursive: true, force: true });
+
+      const finished = await restarted.managedTransition({
+        ...managedExact(ambiguous),
+        action: "purge",
+        expiryEnabledAt: null,
+        settledConsumerThreadIds: [],
+        override: true,
+      });
+
+      expect(finished.phase).toBe("removed");
+      await expect(fs.stat(quarantined.path)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } finally {
+      await fixture.cleanup();
+    }
+  });
 });

@@ -1826,7 +1826,7 @@ export function createManagedService(
             .map((consumer) => consumer.threadId),
           ...(override ? { override: true } : {}),
         },
-        { hostId: item.hostId, signal },
+        { hostId: item.hostId, signal, timeoutMs: 15 * 60_000 },
       );
 
       if (result.grant === null) freshNativeGrants.delete(item.id);
@@ -2602,6 +2602,7 @@ export function createManagedService(
       const needsQuarantine =
         overridePurge &&
         item.phase !== "quarantined" &&
+        item.phase !== "purge-intent" &&
         item.phase !== "removed";
 
       if (
