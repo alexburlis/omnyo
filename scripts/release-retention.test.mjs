@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -7,6 +14,7 @@ import {
   DEFAULT_KEEP_RELEASE_VERSIONS,
   compareSemverDesc,
   extractReleaseVersionFromEntryName,
+  findProtectedPrivateShipBaselinePaths,
   isProtectedReleaseStagingParent,
   pruneReleaseStagingDir,
 } from "./lib/release-retention.mjs";
@@ -227,5 +235,146 @@ describe("release-retention", () => {
       () => pruneReleaseStagingDir(missing, { keepVersions: 0 }),
       RangeError,
     );
+  });
+
+  async function writeIosReceipt(
+    privateShip,
+    version,
+    iosBuild,
+    file = "ios-verify.json",
+    overrides = {},
+  ) {
+    const resultsDir = join(privateShip, version, `ios-${iosBuild}`, "results");
+    await mkdir(resultsDir, { recursive: true });
+    const receiptPath = join(resultsDir, file);
+
+    const receipt = {
+      schema: 1,
+      surface: "ios",
+      phase: file === "ios-verify.json" ? "verify" : "publish",
+      status: "complete",
+      version,
+      iosBuild,
+      sourceCommit: "a".repeat(40),
+      availability: { ok: true },
+      ...overrides,
+    };
+
+    await writeFile(receiptPath, JSON.stringify(receipt, null, 2) + "\n");
+
+    return receiptPath;
+  }
+
+  it("preserves the older version holding the highest verified iOS baseline in private-ship", async () => {
+    const root = await makeTempDir("omnyo-retention-ios-baseline-");
+    const privateShip = join(root, "omnyo-private-releases", "private-ship");
+    await writeIosReceipt(privateShip, "1.0.402", 181, "ios-verify.json");
+    await writeIosReceipt(privateShip, "1.0.409", 183, "ios-verify.json");
+    await mkdir(join(privateShip, "1.0.430", "ios-184", "results"), {
+      recursive: true,
+    });
+    await writeFile(
+      join(privateShip, "1.0.430", "ios-184", "results", "ios-build.json"),
+      JSON.stringify({ status: "failed", surface: "ios", phase: "build" }),
+    );
+    await mkdir(join(privateShip, "1.0.431", "ios-184", "results"), {
+      recursive: true,
+    });
+    await writeFile(
+      join(privateShip, "1.0.431", "ios-184", "results", "ios-build.json"),
+      JSON.stringify({ status: "complete", surface: "ios", phase: "build" }),
+    );
+
+    const protectedPaths =
+      await findProtectedPrivateShipBaselinePaths(privateShip);
+
+    assert.deepEqual(protectedPaths, [join(privateShip, "1.0.409")]);
+
+    const result = await pruneReleaseStagingDir(privateShip, {
+      protectPaths: [join(privateShip, "1.0.431")],
+    });
+
+    assert.equal(result.skipped, false);
+    assert.deepEqual(result.keptVersions, ["1.0.431", "1.0.430"]);
+    assert.deepEqual(result.removedEntries, ["1.0.402"]);
+    assert.deepEqual((await readdir(privateShip)).sort(), [
+      "1.0.409",
+      "1.0.430",
+      "1.0.431",
+    ]);
+  });
+
+  it("prunes the previous iOS baseline once a newer version holds a higher verified receipt", async () => {
+    const root = await makeTempDir("omnyo-retention-ios-advance-");
+    const privateShip = join(root, "omnyo-private-releases", "private-ship");
+    await writeIosReceipt(privateShip, "1.0.409", 183, "ios-verify.json");
+    await writeIosReceipt(privateShip, "1.0.431", 184, "ios-publish.json");
+    await mkdir(join(privateShip, "1.0.432", "ios-185"), { recursive: true });
+
+    const result = await pruneReleaseStagingDir(privateShip);
+
+    assert.deepEqual(result.keptVersions, ["1.0.432", "1.0.431"]);
+    assert.deepEqual(result.removedEntries, ["1.0.409"]);
+    assert.deepEqual((await readdir(privateShip)).sort(), [
+      "1.0.431",
+      "1.0.432",
+    ]);
+  });
+
+  it("ignores invalid, build-only, unavailable, and symlinked iOS receipts when selecting the protected baseline", async () => {
+    const root = await makeTempDir("omnyo-retention-ios-invalid-");
+    const privateShip = join(root, "omnyo-private-releases", "private-ship");
+    await writeIosReceipt(privateShip, "1.0.409", 183, "ios-verify.json");
+    await writeIosReceipt(privateShip, "1.0.420", 190, "ios-verify.json", {
+      status: "failed",
+    });
+    await writeIosReceipt(privateShip, "1.0.421", 191, "ios-verify.json", {
+      phase: "build",
+    });
+    await writeIosReceipt(privateShip, "1.0.422", 192, "ios-publish.json", {
+      availability: { ok: false },
+    });
+    const fakeDir = join(privateShip, "1.0.423", "ios-193", "results");
+    await mkdir(fakeDir, { recursive: true });
+    const targetPath = join(root, "real-verify.json");
+    await writeFile(
+      targetPath,
+      JSON.stringify({
+        schema: 1,
+        surface: "ios",
+        phase: "verify",
+        status: "complete",
+        version: "1.0.423",
+        iosBuild: 193,
+        sourceCommit: "b".repeat(40),
+        availability: { ok: true },
+      }),
+    );
+    await symlink(targetPath, join(fakeDir, "ios-verify.json"));
+
+    const protectedPaths =
+      await findProtectedPrivateShipBaselinePaths(privateShip);
+
+    assert.deepEqual(protectedPaths, [join(privateShip, "1.0.409")]);
+  });
+
+  it("protects both version directories on a tied highest verified iOS build", async () => {
+    const root = await makeTempDir("omnyo-retention-ios-tie-");
+    const privateShip = join(root, "omnyo-private-releases", "private-ship");
+    await writeIosReceipt(privateShip, "1.0.408", 183, "ios-verify.json");
+    await writeIosReceipt(privateShip, "1.0.409", 183, "ios-publish.json");
+    await mkdir(join(privateShip, "1.0.430", "ios-184"), { recursive: true });
+    await mkdir(join(privateShip, "1.0.431", "ios-185"), { recursive: true });
+
+    const result = await pruneReleaseStagingDir(privateShip);
+
+    assert.deepEqual(result.keptVersions, ["1.0.431", "1.0.430"]);
+    assert.deepEqual(result.removedEntries, []);
+    assert.deepEqual((await readdir(privateShip)).sort(), [
+      "1.0.408",
+      "1.0.409",
+      "1.0.430",
+      "1.0.431",
+    ]);
   });
 });
