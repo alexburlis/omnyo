@@ -424,7 +424,12 @@ function Workspace({
     )
       return;
 
-    if (document.querySelector('[role="dialog"],[role="menu"]')) return;
+    if (
+      document.querySelector(
+        '[role="dialog"]:not([inert]):not([aria-hidden="true"]):not([data-state="closed"]),[role="menu"]:not([inert])',
+      )
+    )
+      return;
 
     if (
       !event.metaKey &&
@@ -490,7 +495,7 @@ function Workspace({
   useEffect(() => {
     const root = document.documentElement;
 
-    if (!compact) {
+    if (!compact || inbox) {
       root.style.removeProperty("--omnyo-safe-area-top");
       root.style.removeProperty("--omnyo-effective-safe-bottom");
 
@@ -504,7 +509,7 @@ function Workspace({
       root.style.removeProperty("--omnyo-safe-area-top");
       root.style.removeProperty("--omnyo-effective-safe-bottom");
     };
-  }, [compact]);
+  }, [compact, inbox]);
 
   const revealMenu = useEffectEvent(() => {
     if (compact) openMobileSidebar();
@@ -1254,7 +1259,7 @@ function Workspace({
       <SidebarInset>
         <div
           data-app-content-shell=""
-          data-compact-chat-chromeless={compact ? "" : undefined}
+          data-compact-chat-chromeless={compact && !inbox ? "" : undefined}
           className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
         >
           {notice && noticeChat && !creating && (
@@ -1335,7 +1340,7 @@ function Workspace({
               update={(patch) => update(active, patch)}
             />
           )}
-          {compact && (
+          {compact && !inbox && (
             <div
               aria-hidden="true"
               data-scene-iphone-chrome=""
@@ -1515,7 +1520,7 @@ function Conversation({
       </>
     ) : (
       <>
-        {!showing && <SidebarTrigger />}
+        {!showing && <SidebarTrigger aria-label="Show sidebar" />}
         <span className="inline-flex min-w-0 max-w-[36%] items-center gap-1.5 text-xs text-muted-foreground">
           {chat.flow ? (
             <InboxMark project={chat.project} />
@@ -1629,7 +1634,7 @@ function Conversation({
   return (
     <div
       ref={setScrollRoot}
-      data-chat-scroll-under={compact ? undefined : ""}
+      data-chat-scroll-under={compact || details ? undefined : ""}
       className="flex min-h-0 flex-1 flex-col"
     >
       {!compact && (

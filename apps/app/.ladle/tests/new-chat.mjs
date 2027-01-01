@@ -56,6 +56,18 @@ export async function checkNewChat(run, expect) {
     await page.keyboard.press("Control+n");
     await expect(input(page)).toBeFocused();
     await expect(start(page)).toBeInViewport({ ratio: 1 });
+
+    const width = await page.locator(".nc-dialog").evaluate((element) => ({
+      dialog: element.clientWidth,
+      viewport: innerWidth,
+      overflow: element.scrollWidth - element.clientWidth,
+    }));
+
+    assert(width.overflow <= 1, "New Chat must not scroll horizontally");
+    assert(
+      Math.abs(width.dialog - Math.min(748, width.viewport - 18)) <= 2,
+      "New Chat must use available width up to 748px",
+    );
     await reachable(start(page));
   }
 

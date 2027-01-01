@@ -113,7 +113,7 @@ function Progress({
           className="max-w-sm gap-0 p-0"
         >
           <DialogTitle className="sr-only">{label}</DialogTitle>
-          {detail}
+          {open ? detail : null}
         </DialogContent>
       </Dialog>
     );

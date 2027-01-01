@@ -35,8 +35,8 @@ snapshot without automatic updates.
   preview follows this checkout, including uncommitted changes saved to disk.
   It never updates Git or connects to a coordinator. Actions that need a
   real server and native desktop integrations are unavailable.
-- **[Prototype](http://127.0.0.1:61019/?view=prototype)** keeps the experimental
-  icon rail, usage footer and design controls. Switch between views to compare
+- **[Prototype](http://127.0.0.1:61019/?composer=inbox&case=pilot)** keeps the experimental
+  icon rail, usage footer and design controls. Open the [chat workspace guide](chat-workspace.md) for all 128 interaction cases. Switch between views to compare
   them. The controls below apply to this view. Saved scenario links still
   open here. The same editor is in **Start here → Playground** in the
   [component catalog](../../apps/app/.ladle/catalog/README.md).

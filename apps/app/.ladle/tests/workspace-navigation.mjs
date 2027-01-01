@@ -112,7 +112,12 @@ export async function checkWorkspaceNavigation(run, expect) {
   await run("S19", async (p) => {
     await btn(p, "Open sidebar").click();
     await row(p, 2).tap();
-    await expect(row(p, 2)).not.toBeInViewport();
+    await expect(
+      p.locator('[data-sidebar="panel"][role="dialog"]'),
+    ).toHaveAttribute("inert", "");
+    await expect(
+      p.locator('[data-sidebar="panel"][role="dialog"]'),
+    ).toHaveAttribute("data-state", "closed");
     await expect(input(p)).toBeVisible();
   });
 

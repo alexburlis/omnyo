@@ -47,6 +47,24 @@ async function finish(page) {
   await button(page, "Finish preview").click();
 }
 
+async function verifyRecordingWidth(page) {
+  const card = page.locator("[data-recording-example]");
+  const recording = card.locator(".op-recording");
+
+  const [bounds, controls] = await Promise.all([
+    card.boundingBox(),
+    recording.boundingBox(),
+  ]);
+
+  assert(controls.x >= bounds.x + 16);
+  assert(controls.x + controls.width <= bounds.x + bounds.width - 16);
+  assert(
+    await recording.evaluate(
+      (node) => node.scrollWidth <= node.clientWidth + 1,
+    ),
+  );
+}
+
 async function verifyProgress(page, expect, count) {
   const items = page.locator("[data-summary]");
   await expect(items).toHaveCount(count);
@@ -101,7 +119,7 @@ export async function checkReply(run, expect) {
   });
   await run("P06", async (page) => {
     await field(page).fill("Leave my cursor here");
-    await field(page).press("Home");
+    await field(page).evaluate((node) => node.setSelectionRange(0, 0));
     const before = await selection(page);
     await summary(page, "Goal").click();
     await button(page, "Pause goal").click();
@@ -150,6 +168,7 @@ export async function checkReply(run, expect) {
   await run(
     "P11",
     async (page) => {
+      await verifyRecordingWidth(page);
       await verifyProgress(page, expect, 3);
       await expect(
         summary(page, "To-dos").locator(".op-metric"),
@@ -172,6 +191,11 @@ export async function checkReply(run, expect) {
     await expect(button(modal, "End recording preview")).toBeInViewport();
   });
   await run("P14", async (page) => {
+    await verifyRecordingWidth(page);
+    await button(page, "Pause preview").click();
+    await button(page, "Resume preview").click();
+    await button(page, "End recording preview").click();
+    await button(page, "Restart preview").click();
     await button(page, "Expand preview").click();
     await expect(
       page.getByRole("dialog", { name: "Recording overlay" }),
@@ -240,7 +264,7 @@ export async function checkReply(run, expect) {
   });
   await run("R04", async (page) => {
     await field(page).fill("Then review.");
-    await field(page).press("Home");
+    await field(page).evaluate((node) => node.setSelectionRange(0, 0));
     await tool(page, "add").click();
     await choose(page, "Insert sample text");
     await expect(field(page)).toBeFocused();

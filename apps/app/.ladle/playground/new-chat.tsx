@@ -228,6 +228,42 @@ export function NewChat({
     });
   }, []);
 
+  useLayoutEffect(() => {
+    if (!open) return;
+
+    if (message.current) {
+      if (message.current.closest(".nc-sheet")) write();
+
+      return;
+    }
+
+    function beforeEditor(event: globalThis.KeyboardEvent) {
+      if (
+        message.current ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.key.length !== 1 ||
+        !(event.target instanceof HTMLElement) ||
+        !event.target.matches(".nc-sheet")
+      )
+        return;
+      const [start, end] = selection.current;
+      const text = event.key;
+      event.preventDefault();
+      setDraft(
+        (previous) => previous.slice(0, start) + text + previous.slice(end),
+      );
+      selection.current = [start + text.length, start + text.length];
+    }
+
+    document.addEventListener("keydown", beforeEditor);
+
+    return () => document.removeEventListener("keydown", beforeEditor);
+  }, [open]);
+
   function browse(kind: Lane | "All" | null) {
     setQuery("");
     setIndex(0);
@@ -610,7 +646,7 @@ export function NewChat({
       }}
     >
       <DialogContent
-        className="nc-dialog flex gap-0 p-0 translate-y-0"
+        className="nc-dialog flex max-w-none gap-0 p-0 translate-y-0"
         hideCloseButton
         overlayClassName="bg-black/50 backdrop-blur-[2px]"
         compactContentClassName="nc-sheet mt-0 mx-auto border-0 bg-transparent"

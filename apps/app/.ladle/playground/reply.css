@@ -146,6 +146,10 @@
 }
 .op-reply-tools [data-tool="model"] img {
   flex: none;
+  opacity: 0.85;
+}
+.dark .op-reply-tools [data-tool="model"] img {
+  filter: invert(1);
 }
 .op-reply-tools
   :is([data-tool="machine"], [data-tool="model"], [data-tool="branch"])
@@ -377,7 +381,12 @@
 .op-landscape {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
+  /* Keep the width anchored to the card when the minimum height wins over the ratio. */
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 150px;
   aspect-ratio: 3.64;
   max-height: 60dvh;
@@ -394,7 +403,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  width: min(344px, calc(100% - 24px));
+  width: min(344px, calc(100% - 32px));
   padding: 9px 10px 9px 18px;
   border-radius: 32px;
   background: #1a1a1cee;
@@ -476,7 +485,10 @@
     display: none;
   }
   .op-summaries button[data-summary="Goal"] {
-    flex: 1.35;
+    flex: 1.28;
+  }
+  .op-summaries button[data-summary="To-dos"]:not(:only-child) {
+    flex: 1.22;
   }
 }
 @container reply (max-width:660px) {
@@ -487,6 +499,8 @@
   .op-summaries button {
     font-size: 12px;
   }
+}
+@container reply (max-width:572px) {
   .op-summaries button[data-summary="Goal"] {
     flex: 0.7;
   }

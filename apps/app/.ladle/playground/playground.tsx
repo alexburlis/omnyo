@@ -337,7 +337,9 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
   );
 
   const [composer, setComposer] = useState(() =>
-    current && !new URLSearchParams(location.search).has("composer")
+    (current ||
+      new URLSearchParams(location.search).get("view") === "prototype") &&
+    !new URLSearchParams(location.search).has("composer")
       ? "inbox"
       : composerSample(new URLSearchParams(location.search).get("composer")),
   );
