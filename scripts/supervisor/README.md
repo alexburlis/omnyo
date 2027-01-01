@@ -39,7 +39,10 @@ node scripts/build-queue.mjs --dev-wait --label supervisor-replay --execution-ti
 
 Replay includes archived chats. It reconstructs a decision at each completed
 direct owner turn with a final answer. It carries earlier obligations across
-the start boundary and excludes turns delivered by a wait. The historical
+the start boundary and excludes turns delivered by a wait. If the owner
+steers a turn with another message, replay keeps both requests in scope for
+later reports. That turn breaks the previous comparison and cannot earn
+continuation credit or start a new comparison. The historical
 events cannot reconstruct every live ownership or workspace change. Current
 visibility, retention and deletion affect which chats remain available.
 

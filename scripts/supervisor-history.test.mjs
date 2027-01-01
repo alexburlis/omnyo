@@ -464,6 +464,77 @@ test("a second accepted input breaks the relationship to the original handoff", 
   assert.equal(r.handoffs, 1);
 });
 
+function steeredTurn(t) {
+  const { db, next, add } = source(t);
+  db.exec(
+    "UPDATE events SET sequence=sequence+1, created_at=created_at+100 WHERE sequence>=5",
+  );
+  add(4, null, "client/turn/requested", {
+    initiator: "user",
+    requestId: "extra",
+    input: [{ type: "text", text: "Also check the archived number" }],
+  });
+  add(5, "a", "turn/input/accepted", { clientRequestId: "extra" });
+
+  const task = {
+    requestSeq: 0,
+    task: "check the archived number",
+    status: "open",
+    referenceSeq: null,
+    evidence: "",
+  };
+
+  const append = db.prepare(
+    "UPDATE events SET data=json_insert(data,'$.item.arguments.report.objective.commitments[#]',json(?)) WHERE sequence=?",
+  );
+
+  append.run(JSON.stringify(task), 6);
+  next();
+
+  return {
+    db,
+    cover(name = task.task) {
+      append.run(
+        JSON.stringify({
+          ...task,
+          requestSeq: 4,
+          task: name,
+          status: "verified",
+          referenceSeq: 12,
+          evidence: "checked",
+        }),
+        13,
+      );
+    },
+  };
+}
+
+test("accepted steering still binds later work even if that turn cannot be scored", (t) => {
+  for (const since of [0, 850]) {
+    const { db, cover } = steeredTurn(t);
+    const assess = () => replay(db, { since, before: 2000 });
+    assert.deepEqual(assess().decisions, { partial: 1 });
+    cover();
+    const result = assess();
+    assert.equal(result.handoffs, 1);
+    assert.deepEqual(result.decisions, { reportedDone: 1 });
+    assert.deepEqual(result.feedback, { reportedDone: { noNext: 1 } });
+    assert.equal(result.citations.passed, 1);
+  }
+});
+
+test("a later report cannot rename a task from a steered answer or invent its owner", (t) => {
+  const renamed = steeredTurn(t);
+  renamed.cover("other task");
+  assert.deepEqual(run(renamed.db).decisions, { partial: 1 });
+  const synthetic = steeredTurn(t);
+  synthetic.cover();
+  synthetic.db.exec(
+    "UPDATE events SET data=json_set(data,'$.senderThreadId','another') WHERE sequence=4",
+  );
+  assert.deepEqual(run(synthetic.db).decisions, { disagreement: 1 });
+});
+
 test("draft matches are counted separately from direct continuations", (t) => {
   const { db, next } = source(t);
   db.exec(

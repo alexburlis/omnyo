@@ -116,6 +116,7 @@ function planSteps(rows) {
 function assessment(q, thread, request, end, scope, held, lookup) {
   const { accepted, opened, since } = scope;
   const rows = q.items.all(thread, end.id, end.at, request.accepted, end.seq);
+  const inWindow = end.at >= since && !request.steered;
 
   if (
     !rows.some(
@@ -168,7 +169,7 @@ function assessment(q, thread, request, end, scope, held, lookup) {
       opened.add(key);
     } else if (status === "cancelled") {
       withdrawn = true;
-    } else if (ref !== null && end.at >= since) {
+    } else if (ref !== null && inWindow) {
       const receipt = lookup(ref);
 
       if (
@@ -181,6 +182,8 @@ function assessment(q, thread, request, end, scope, held, lookup) {
         proven.set(key, ref);
     }
   }
+
+  if (request.steered) return { skip: "steered" };
 
   if (end.at < since) return { skip: "beforeWindow" };
 
@@ -323,21 +326,26 @@ function reviewThread(q, thread, { since, before }, summary, onFeedback) {
         const turn = turns.get(e.id),
           owner = requests.get(e.rid);
 
-        if (
-          !turn ||
-          !nonempty(e.id) ||
-          !owner?.owner ||
-          !pending.has(e.rid) ||
-          owner.at > e.at ||
-          turn.request !== undefined
-        ) {
-          score("intervening");
+        const direct =
+          turn &&
+          nonempty(e.id) &&
+          owner?.owner &&
+          pending.has(e.rid) &&
+          owner.at <= e.at;
 
-          if (turn) turn.request = null;
-        } else {
-          turn.request = { ...owner, accepted: e.seq };
-          scope.accepted.set(owner.seq, e.seq);
-        }
+        if (direct) scope.accepted.set(owner.seq, e.seq);
+
+        if (!direct || turn.request !== undefined) score("intervening");
+
+        if (turn)
+          turn.request =
+            direct && turn.request !== null
+              ? {
+                  ...owner,
+                  accepted: e.seq,
+                  steered: turn.request !== undefined,
+                }
+              : null;
 
         pending.delete(e.rid);
         break;
