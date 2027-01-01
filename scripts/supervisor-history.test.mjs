@@ -185,6 +185,57 @@ test("the first live forecast stays frozen when the next answer contradicts it",
     assert.ok(!JSON.stringify(result).includes(text));
 });
 
+test("a child completion missing its parent marker cannot replace the owner's answer", async (t) => {
+  for (const column of [true, false]) {
+    const { db, add, next } = source(t);
+    add(
+      4,
+      "child",
+      "turn/started",
+      column ? {} : { parentToolCallId: "worker" },
+      column ? "worker" : null,
+    );
+    add(8, "child", "turn/completed", { status: "completed" });
+    const reads = [];
+
+    const result = await measure(
+      db,
+      async (_, seq) => {
+        reads.push(seq);
+
+        return "propose";
+      },
+      30,
+      clock(0),
+    );
+
+    assert.deepEqual(reads, [7]);
+    assert.equal(result.paired, 1);
+    assert.equal(result.unpairedProposals, 0);
+
+    next();
+    assert.deepEqual(run(db).feedback.propose, { nudgeWithReceipt: 1 });
+  }
+});
+
+test("a missing or conflicting child start still breaks the comparison", (t) => {
+  for (const state of ["absent", "conflicting", "later", "empty"]) {
+    const { db, add, next } = source(t);
+
+    if (state === "conflicting") {
+      add(0, "child", "turn/started", {}, "worker");
+      add(4, "child", "turn/started", {}, "another");
+    }
+
+    if (state === "empty") add(4, "child", "turn/started", {}, "");
+    add(8, "child", "turn/completed", { status: "completed" });
+    next();
+
+    if (state === "later") add(16, "child", "turn/started", {}, "worker");
+    assert.deepEqual(run(db).feedback.propose, { intervening: 1 });
+  }
+});
+
 test("an owner arriving during inspection prevents a live prediction", async (t) => {
   const { db, next } = source(t);
 

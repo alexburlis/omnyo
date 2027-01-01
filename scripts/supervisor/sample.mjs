@@ -1,5 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { eventKey, openHistory, roots, snapshot } from "./history.mjs";
+import {
+  eventKey,
+  openHistory,
+  rootEvent,
+  roots,
+  snapshot,
+} from "./history.mjs";
 import { predict } from "./live.mjs";
 
 const clock = { now: Date.now, wait: delay };
@@ -8,10 +14,10 @@ function latestSource(db, since) {
   const latest =
     db.prepare(`SELECT turn_id id, sequence seq, created_at at, type,
      CASE WHEN type='turn/completed' THEN json_extract(data,'$.status')='completed' END succeeded
-    FROM events WHERE thread_id=? AND parent_tool_call_id IS NULL
+    FROM events WHERE thread_id=?
       AND type IN ('turn/started','turn/completed','turn/input/accepted','client/turn/requested',
         'client/turn/rejected','system/thread/interrupted')
-      AND json_extract(data,'$.parentToolCallId') IS NULL
+      AND ${rootEvent}
     ORDER BY sequence DESC LIMIT 1`);
 
   return (thread, now) => {

@@ -16,6 +16,17 @@ export function eventKey(thread, { id, seq, at }) {
   return JSON.stringify([thread, id, seq, at]);
 }
 
+export const rootEvent = `parent_tool_call_id IS NULL AND json_extract(data,'$.parentToolCallId') IS NULL
+  AND (type!='turn/completed' OR NOT (
+    SELECT count(*)=1 AND max(
+      length(trim(start.parent_tool_call_id))>0 OR
+      (json_type(start.data,'$.parentToolCallId')='text' AND length(trim(json_extract(start.data,'$.parentToolCallId')))>0)
+    ) IS TRUE
+    FROM events AS start INDEXED BY events_thread_turn_type_item_sequence_idx
+    WHERE start.thread_id=events.thread_id AND start.turn_id=events.turn_id
+      AND start.type='turn/started' AND start.sequence<events.sequence AND start.created_at<=events.created_at
+  ))`;
+
 function queries(db) {
   return {
     holds:
@@ -44,11 +55,11 @@ function queries(db) {
           AND m.wait_id IS NOT NULL AND m.created_at<=events.created_at
       ) END waitTurn,
       CASE WHEN type='thread/extensionState/updated' THEN json_extract(data,'$.payload.status') END goal
-      FROM events INDEXED BY events_thread_type_sequence_idx WHERE thread_id=? AND created_at<? AND parent_tool_call_id IS NULL AND
+      FROM events INDEXED BY events_thread_type_sequence_idx WHERE thread_id=? AND created_at<? AND
        type IN ('client/turn/requested','client/turn/rejected','turn/input/accepted','turn/started',
          'turn/completed','thread/extensionState/updated','system/thread/interrupted')
        AND (type!='thread/extensionState/updated' OR json_extract(data,'$.kind')='provider-codex/goal')
-       AND json_extract(data,'$.parentToolCallId') IS NULL ORDER BY sequence`),
+       AND ${rootEvent} ORDER BY sequence`),
     items:
       db.prepare(`SELECT sequence seq,item_kind kind,json_extract(data,'$.item.tool') tool,
       json_extract(data,'$.item.server') server,json_extract(data,'$.item.status') status,
