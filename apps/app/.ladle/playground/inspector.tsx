@@ -9,6 +9,7 @@ import type { NotificationDemo } from "./notifications";
 import {
   BASIC_SAMPLES,
   STRESS_SAMPLES,
+  workspaceExamples,
   SCENARIO_NOTES,
   COMPOSER_SAMPLES,
   type ComposerSample,
@@ -294,6 +295,8 @@ function GlanceCompare({
 }
 
 export function Inspector({
+  example,
+  onExample,
   settings,
   update,
   composer,
@@ -304,6 +307,8 @@ export function Inspector({
 }: EditorProps & {
   composer: ComposerSample;
   onComposer: (sample: ComposerSample) => void;
+  example: string;
+  onExample: (value: string) => void;
   sample: NotificationDemo;
   onToast: (demo: NotificationDemo) => void;
   onToggleGlance: () => void;
@@ -321,10 +326,15 @@ export function Inspector({
           size="sm"
           onClick={() => {
             update(DEFAULTS);
-            onComposer("chat");
+
+            if (composer !== "inbox") onComposer("chat");
             onToast("clear");
           }}
-          disabled={!count && sample === "clear" && composer === "chat"}
+          disabled={
+            !count &&
+            sample === "clear" &&
+            (composer === "chat" || composer === "inbox")
+          }
         >
           <Icon name="RotateCcw" aria-hidden />
           Reset all
@@ -345,33 +355,54 @@ export function Inspector({
           <>
             {section === "Glass" && (
               <section className="lab-toasts" aria-label="Composer preview">
-                {[
-                  { title: "Scenarios", samples: STRESS_SAMPLES },
-                  { title: "Composer", samples: BASIC_SAMPLES },
-                ].map(({ title, samples }) => (
-                  <div key={title}>
-                    <h3>{title}</h3>
-                    <div className="lab-samples">
-                      {(Object.keys(samples) as ComposerSample[]).map((key) => (
-                        <Button
-                          key={key}
-                          size="sm"
-                          variant="outline"
-                          className={
-                            key === "review" ? "col-span-full" : undefined
-                          }
-                          aria-pressed={composer === key}
-                          onClick={() => onComposer(key)}
-                        >
-                          {COMPOSER_SAMPLES[key]}
-                        </Button>
-                      ))}
+                {composer !== "inbox" &&
+                  [
+                    { title: "Scenarios", samples: STRESS_SAMPLES },
+                    { title: "Composer", samples: BASIC_SAMPLES },
+                  ].map(({ title, samples }) => (
+                    <div key={title}>
+                      <h3>{title}</h3>
+                      <div className="lab-samples">
+                        {(Object.keys(samples) as ComposerSample[]).map(
+                          (key) => (
+                            <Button
+                              key={key}
+                              size="sm"
+                              variant="outline"
+                              className={
+                                key === "review" ? "col-span-full" : undefined
+                              }
+                              aria-pressed={composer === key}
+                              onClick={() => onComposer(key)}
+                            >
+                              {COMPOSER_SAMPLES[key]}
+                            </Button>
+                          ),
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                {composer === "inbox" && (
+                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    Workspace state
+                    <select
+                      value={example}
+                      onChange={(event) => onExample(event.target.value)}
+                      className="w-full rounded-md border border-border bg-background p-2 text-foreground"
+                    >
+                      {Object.entries(workspaceExamples).map(([key, title]) => (
+                        <option key={key} value={key}>
+                          {title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {Object.hasOwn(SCENARIO_NOTES, composer) ? (
                   <p className="lab-note">
-                    {SCENARIO_NOTES[composer as keyof typeof SCENARIO_NOTES]}
+                    {composer === "inbox" && example
+                      ? "Use the Chats examples at the top of the list to open New chat, see the chatbox or try the narrow sidebar."
+                      : SCENARIO_NOTES[composer as keyof typeof SCENARIO_NOTES]}
                   </p>
                 ) : (
                   composer !== "chat" && (
@@ -382,10 +413,14 @@ export function Inspector({
                 )}
               </section>
             )}
-            <p className="lab-note">{notes[section]}</p>
+            <p className="lab-note">
+              {composer === "inbox" && section === "Glass"
+                ? "Press N in the preview to start a chat. Changing workspace state resets sample data."
+                : notes[section]}
+            </p>
             {section === "Motion" && (
               <GlanceCompare
-                disabled={composer === "empty"}
+                disabled={composer === "empty" || composer === "inbox"}
                 settings={settings}
                 update={update}
                 onToggleGlance={onToggleGlance}

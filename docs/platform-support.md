@@ -41,7 +41,10 @@ The native Windows host is alpha. It runs from the Windows desktop installer or
   are refused
 - terminals run PowerShell 7 when installed, otherwise Windows PowerShell
 - a Windows machine can be added to another server from Settings → Machines
-  with the PowerShell command; its daemon runs in the signed-in user's session
+  with the PowerShell command
+- [Antigravity](configuration.md#custom-acp-agents) requires a worker in the
+  signed-in user's interactive session. A background task in Session 0 cannot
+  check the desktop sign-in
 - the server cannot be moved to a Windows machine
 
 ## Mobile app

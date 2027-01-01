@@ -315,27 +315,38 @@ it("drags before the target in DOM order and cancels on Escape", () => {
     Object.defineProperty(node, "offsetWidth", { value: 40 });
   }
 
-  const pointer = (type: string, x: number) =>
-    fireEvent(
-      button("Computer"),
-      new MouseEvent(type, {
-        bubbles: true,
-        clientX: x,
-        clientY: 20,
-        button: 0,
-      }),
-    );
+  const control = button("Computer");
+  const source = control.closest<HTMLElement>("[data-tool-id]")!;
+  const target = button("Choose model").closest<HTMLElement>("[data-tool-id]")!;
 
-  pointer("pointerdown", 360);
-  pointer("pointermove", 55);
+  // INVARIANT: Synthetic events do not register an active hardware pointer in jsdom.
+  source.setPointerCapture = vi.fn();
+  const mouse = { pointerId: 7, pointerType: "mouse", clientY: 20 };
+
+  const drag = () => {
+    fireEvent.pointerDown(control, {
+      ...mouse,
+      button: 0,
+      buttons: 1,
+      clientX: 360,
+    });
+    fireEvent.pointerMove(control, { ...mouse, buttons: 1, clientX: 55 });
+  };
+
+  drag();
+  expect(source.setPointerCapture).toHaveBeenCalledExactlyOnceWith(
+    mouse.pointerId,
+  );
+  expect(target.dataset.drop).toBe("left");
   fireEvent.keyDown(document, { key: "Escape" });
-  pointer("pointerup", 55);
+  expect(target.dataset.drop).toBeUndefined();
+  expect(source.dataset.dragging).toBeUndefined();
+  fireEvent.pointerUp(control, { ...mouse, clientX: 55 });
   expect(
     button("Computer").closest('[data-composer-side="right"]'),
   ).toBeTruthy();
-  pointer("pointerdown", 360);
-  pointer("pointermove", 55);
-  pointer("pointerup", 55);
+  drag();
+  fireEvent.pointerUp(control, { ...mouse, clientX: 55 });
   expect(row.querySelector('[data-composer-side="left"]')?.textContent).toBe(
     "AttachComputerChoose model",
   );

@@ -423,12 +423,6 @@ export function observeNativeViewOcclusion(
     }
   }
 
-  for (const takeover of document.querySelectorAll(
-    "[data-pane-takeover], [data-scroll-takeover]",
-  )) {
-    observePortalRoot(takeover);
-  }
-
   const onFilteredAnimationEvent = (event: Event) => {
     if (
       overlays.size === 0 ||

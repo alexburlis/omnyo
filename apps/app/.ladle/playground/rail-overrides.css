@@ -1,0 +1,23 @@
+.dark .omnyo-lit-sidebar[data-sidebar-overrides] {
+  --rail-track: color-mix(in oklab, black 32%, transparent);
+  --rail-thumb: color-mix(in oklch, var(--ink) 14%, var(--canvas));
+  --material-bar-shadow: inset 0 0 0 0.5px
+    color-mix(in oklab, var(--ink) 7%, transparent);
+}
+
+[data-sidebar-overrides]
+  .sidebar-tray
+  [data-testid="rail-account-button"]:not(
+    :has([data-testid="rail-account-dot"])
+  )::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: 4px;
+  left: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 1px var(--sidebar);
+}

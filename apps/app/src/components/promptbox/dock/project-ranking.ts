@@ -24,15 +24,6 @@ export interface RankableProject {
   >[];
 }
 
-export type DockMoreSelection =
-  | { kind: "project"; projectId: string }
-  | { kind: "no-project" };
-
-export interface DockCells {
-  cells: readonly string[];
-  moreShows: DockMoreSelection | null;
-}
-
 interface ProjectRank {
   id: string;
   sidebarIndex: number;
@@ -78,20 +69,13 @@ export function rankLauncherProjects(
     .map((rank) => rank.id);
 }
 
-export function dockCells(
+export function visibleProjectIds(
   ranked: readonly string[],
-  selectedProjectId: string | null,
-): DockCells {
-  const cells = ranked.slice(0, LAUNCHER_PROJECT_CELLS);
+  selected: string | null,
+): readonly string[] {
+  const visible = ranked.slice(0, LAUNCHER_PROJECT_CELLS);
 
-  if (selectedProjectId === null) {
-    return { cells, moreShows: { kind: "no-project" } };
-  }
+  if (selected === null || visible.includes(selected)) return visible;
 
-  return {
-    cells,
-    moreShows: cells.includes(selectedProjectId)
-      ? null
-      : { kind: "project", projectId: selectedProjectId },
-  };
+  return [selected, ...ranked.slice(0, LAUNCHER_PROJECT_CELLS - 1)];
 }

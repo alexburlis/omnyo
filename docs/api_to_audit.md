@@ -726,11 +726,6 @@ parity test lists it as a runtime-only export; nothing in this repository
 calls it (the runtime test in `PluginAppOverlays.test.tsx` only checks it
 still resolves). Remove at the next major version.
 
-`PluginThreadListProps.searchQuery` is `@internal` the same way. The sidebar
-search field it carried is gone, so the host passes `""`. Lists built against
-older SDKs still read it (often `searchQuery.trim()`), so the runtime keeps
-passing it until the next major.
-
 ## Settings schemas and server writes
 
 **What it does.** A `PluginSettingDescriptor` can declare an
@@ -3558,6 +3553,12 @@ renders in the same footer row.
 ## `app.slots.experimental_threadList` (`@omnyo/plugin-sdk/app`)
 
 **Kept experimental (2026-08-22).** examples only; no shipped consumer has tested the arbitration/fallback model or the accessibility contract.
+
+**Conversation list (2027-01-01).** `PluginThreadListProps.experimental_conversationSpace`
+selects Chats, Inbox or Bots independently of project scope. The bundled
+list receives its inline filter through `searchQuery`. Other providers
+receive an empty string and retain their own filtering behavior. Older hosts
+omit the conversation space and keep their original project and Inbox views.
 
 **Viewing machine (2026-12-20).** `PluginThreadListProps.experimental_localHostId`
 identifies the local daemon on the device displaying the sidebar. Chat Topics

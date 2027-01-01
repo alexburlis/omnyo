@@ -1072,7 +1072,7 @@ describe("ComposerAboveDock combinations", () => {
 
     expect(activeStrip.hasAttribute("data-composer-strip-idle")).toBe(false);
     expect(activeStrip.style.getPropertyValue("--composer-strip-columns")).toBe(
-      "minmax(0, auto) minmax(0, 1fr)",
+      "minmax(0, 1fr) minmax(0, 2fr)",
     );
     expect(
       activeStrip
@@ -1169,39 +1169,71 @@ describe("ComposerAboveDock combinations", () => {
     expect(container.querySelector("[data-composer-strip]")).toBeNull();
   });
 
-  it("registers ThreadTodoCard into the Tier 2 strip and opens it in the live drawer", () => {
-    const { container } = render(
-      <FollowUpPromptBox
-        {...baseProps()}
-        stack={
-          <ThreadTodoCard
-            pendingTodos={{
-              sourceSeq: 1,
-              updatedAt: Date.now(),
-              items: [
-                { id: "t1", text: "Audit strip", status: "completed" },
-                { id: "t2", text: "Fix layout", status: "in_progress" },
-              ],
-            }}
-            isExpanded={false}
-            onToggle={vi.fn()}
-          />
-        }
-      />,
+  it("keeps the active to-do visible beside the goal when a question interrupts Glance", () => {
+    const screenFor = (blocking: boolean) => (
+      <ComposerPanelsProvider blocking={blocking}>
+        <ComposerPanel title="Glance" icon={null} summary="Working">
+          Run summary
+        </ComposerPanel>
+        <ComposerPanel
+          title="Goal"
+          icon={null}
+          panelKey="goal"
+          summary="Ship the update"
+        >
+          Objective
+        </ComposerPanel>
+        <FollowUpPromptBox
+          {...baseProps()}
+          stack={
+            <ThreadTodoCard
+              pendingTodos={{
+                sourceSeq: 1,
+                updatedAt: 1,
+                items: [
+                  { id: "t1", text: "Audit strip", status: "completed" },
+                  { id: "t2", text: "Release", status: "pending" },
+                  { id: "t3", text: "Fix layout", status: "in_progress" },
+                ],
+              }}
+            />
+          }
+        />
+      </ComposerPanelsProvider>
     );
 
-    expect(container.querySelector("[data-composer-card]")).toBeNull();
-    const strip = container.querySelector("[data-composer-strip]");
+    const { container, rerender } = render(screenFor(false));
+    const strip = container.querySelector("[data-composer-strip]")!;
+    expect(strip.getAttribute("data-composer-strip-panel-count")).toBe("3");
 
     const button = screen.getByRole("button", {
-      name: "To-do list: 1 of 2 items complete",
+      name: "To-do list: 1 of 3 items complete. Fix layout",
     });
 
-    expect(strip?.contains(button)).toBe(true);
+    expect(button.querySelector("[data-panel-summary]")?.textContent).toBe(
+      "Fix layout",
+    );
+    expect(button.querySelector("[data-panel-status]")?.textContent).toBe(
+      "1/3",
+    );
+    rerender(screenFor(true));
+    expect(strip.getAttribute("data-composer-strip-panel-count")).toBe("2");
+    expect(strip.querySelector('[data-panel-toggle="Glance"]')).toBeNull();
+    expect(strip.contains(button)).toBe(true);
     fireEvent.click(button);
+    const list = screen.getByRole("region", { name: "To-dos" });
     expect(
-      strip?.querySelector('[data-composer-strip-drawer="live"]')?.textContent,
-    ).toContain("Fix layout");
+      [...list.querySelectorAll("li")].map((row) => row.textContent),
+    ).toEqual([
+      "In progress: Fix layout",
+      "Pending: Release",
+      "Completed: Audit strip",
+    ]);
+    fireEvent.keyDown(list, { key: "Escape" });
+    expect(document.activeElement).toBe(button);
+    rerender(screenFor(false));
+    expect(strip.getAttribute("data-composer-strip-panel-count")).toBe("3");
+    expect(document.activeElement).toBe(button);
   });
 
   it("keeps single-line strip layout for suggestion loading, failed, and none states", () => {

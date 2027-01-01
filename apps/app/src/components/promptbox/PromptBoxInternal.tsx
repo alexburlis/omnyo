@@ -572,7 +572,7 @@ export interface PromptBoxInputMode {
 }
 
 export interface PromptBoxHandle {
-  focusEnd: () => void;
+  focusEnd: (options?: { allowTouch?: boolean }) => void;
   clearEditor: () => void;
   captureHeightForLayoutChange: () => void;
   insertTextAtCursor: (text: string) => void;
@@ -2835,19 +2835,11 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
   }, [composerScopeKey, editor, pluginRichTextContributions]);
 
   useLayoutEffect(() => {
-    if (!pendingFocusEndRef.current) return;
-
-    if (isPointerCoarse) {
-      pendingFocusEndRef.current = false;
-
-      return;
-    }
-
-    if (!editor || editor.isDestroyed) return;
+    if (!pendingFocusEndRef.current || !editor || editor.isDestroyed) return;
     pendingFocusEndRef.current = false;
     focusEditorAtEnd(editor);
     scheduleRevealEditorSelection();
-  }, [editor, isPointerCoarse, scheduleRevealEditorSelection]);
+  }, [editor, scheduleRevealEditorSelection]);
 
   useLayoutEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -3843,25 +3835,28 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
     [composerMenuRef, dismissComposerMenu, popups],
   );
 
-  const focusEnd = useCallback(() => {
-    if (isPointerCoarse) {
+  const focusEnd = useCallback<PromptBoxHandle["focusEnd"]>(
+    (options) => {
+      if (isPointerCoarse && !options?.allowTouch) {
+        pendingFocusEndRef.current = false;
+
+        return;
+      }
+
+      const currentEditor = editorRef.current;
+
+      if (!currentEditor || currentEditor.isDestroyed) {
+        pendingFocusEndRef.current = true;
+
+        return;
+      }
+
       pendingFocusEndRef.current = false;
-
-      return;
-    }
-
-    const currentEditor = editorRef.current;
-
-    if (!currentEditor || currentEditor.isDestroyed) {
-      pendingFocusEndRef.current = true;
-
-      return;
-    }
-
-    pendingFocusEndRef.current = false;
-    focusEditorAtEnd(currentEditor);
-    scheduleRevealEditorSelection();
-  }, [isPointerCoarse, scheduleRevealEditorSelection]);
+      focusEditorAtEnd(currentEditor);
+      scheduleRevealEditorSelection();
+    },
+    [isPointerCoarse, scheduleRevealEditorSelection],
+  );
 
   const insertTextAtCursor = useCallback(
     (rawText: string) => {

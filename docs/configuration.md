@@ -1506,6 +1506,13 @@ Antigravity and Cursor appear before installation. Select Antigravity in a
 new chat to install Google's CLI on the selected machine. Omnyo launches
 `agy acp` (1.5.1 or later) from `PATH` or `~/.local/bin/agy`.
 
+On native Windows, the worker running Antigravity must run in the interactive
+session where you signed in. A background worker in Session 0 cannot verify
+that sign-in, even while the desktop is open. Omnyo skips Antigravity CLI
+checks and blocks launches there. Use an interactive worker for Antigravity
+and leave the background worker in place for other jobs. Avoid running
+`agy` directly from background shells, including for status checks.
+
 In **Account Pooler → Antigravity**, the owner can see every persistent
 machine and choose **Sign in** on a connected personal machine with execution
 enabled. While the page is visible, Omnyo refreshes sign-in status, remaining

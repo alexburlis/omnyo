@@ -6,6 +6,7 @@ import {
   type ThreadSessionOption,
 } from "@omnyo/domain";
 import { execPortableFile } from "@omnyo/process-utils";
+import { checkAcpLaunch } from "../acp/antigravity-context.js";
 import { z } from "zod";
 import {
   antigravityUnsupportedVersionMessage,
@@ -271,6 +272,8 @@ export function applyPermissionCliArgs(
 export async function loadAgentModelCatalog(
   listCommand: AcpAgentCommandParam,
 ): Promise<AgentModelCatalog | null> {
+  await checkAcpLaunch(listCommand.command);
+
   const stdout = await execPortableFile(listCommand.command, listCommand.args, {
     cwd: listCommand.cwd ?? process.cwd(),
     env: buildBridgeChildEnv({
@@ -445,6 +448,7 @@ export async function loadDeclaredSessionOptions(
 
         assertSupportedAcpAgentVersion(effectiveDialectId, capabilities);
         await authenticateAcpAgent({
+          dialectId: effectiveDialectId,
           connection,
           env: childEnv,
           capabilities,
@@ -648,6 +652,7 @@ async function loadSessionDiscoveredModelsSerial(
         discoveredCapabilities = capabilities;
         assertSupportedAcpAgentVersion(effectiveDialectId, capabilities);
         await authenticateAcpAgent({
+          dialectId: effectiveDialectId,
           connection,
           env: childEnv,
           capabilities,

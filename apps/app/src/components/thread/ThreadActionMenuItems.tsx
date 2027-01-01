@@ -4,7 +4,8 @@ import type {
   PluginThreadActionsInlineItem,
   PluginThreadActionTarget,
 } from "@omnyo/plugin-sdk";
-import { Fragment } from "react";
+import { Fragment, useContext } from "react";
+import { ThreadSurfaceOverridesContext } from "@/lib/thread-actions/thread-surface-overrides";
 import { MENU_HINT_LABEL_CLASS } from "@omnyo/shared-ui/menu-styles";
 import {
   DropdownMenuItem,
@@ -75,7 +76,18 @@ export function useThreadActionMenuGroups({
 }): ThreadActionMenuEntry[][] {
   const defaultRequestRename = useDefaultRequestRename();
   const rename = requestRename ?? defaultRequestRename;
-  const entries = useThreadActionEntries(thread, { requestRename: rename });
+  const bound = useThreadActionEntries(thread, { requestRename: rename });
+  const override = useContext(ThreadSurfaceOverridesContext)?.menuAction;
+
+  const entries = override
+    ? bound.map((entry) => {
+        const run = override(thread.id, entry.key);
+
+        return run
+          ? { ...entry, action: { ...entry.action, run: async () => run() } }
+          : entry;
+      })
+    : bound;
 
   const speed = useThreadSpeedMenuEntry(speedThreadIds ?? [thread.id], {
     showSelectionSize: speedThreadIds !== undefined,

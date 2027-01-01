@@ -57,6 +57,13 @@ function mockPointerCoarse(matches: boolean) {
   }));
 }
 
+function drawerTransform(open: boolean) {
+  const { style } = document.createElement("div");
+  style.transform = open ? "translate3d(0, 0, 0)" : "translate3d(0, 100%, 0)";
+
+  return style.transform;
+}
+
 describe("ResponsiveDrawerShell", () => {
   it("slides the first open in from off-screen once content is realized", () => {
     mockPointerCoarse(true);
@@ -83,14 +90,14 @@ describe("ResponsiveDrawerShell", () => {
     );
 
     expect(content?.getAttribute("data-state")).toBe("open");
-    expect(content?.style.transform).toBe("translate3d(0, 100%, 0)");
+    expect(content?.style.transform).toBe(drawerTransform(false));
     expect(backdrop?.style.opacity).toBe("0");
 
     act(() => frames.shift()?.(0));
     act(() => frames.shift()?.(16));
 
     expect(screen.getByRole("button", { name: "Choose model" })).toBeTruthy();
-    expect(content?.style.transform).toBe("translate3d(0, 0, 0)");
+    expect(content?.style.transform).toBe(drawerTransform(true));
     expect(backdrop?.style.opacity).toBe("1");
   });
 
@@ -141,7 +148,7 @@ describe("ResponsiveDrawerShell", () => {
       );
 
       expect(content?.getAttribute("data-state")).toBe("open");
-      expect(content?.style.transform).toBe("translate3d(0, 100%, 0)");
+      expect(content?.style.transform).toBe(drawerTransform(false));
       expect(backdrop?.style.opacity).toBe("0");
       expect(
         document.querySelector("[data-responsive-drawer-placeholder]"),
@@ -154,7 +161,7 @@ describe("ResponsiveDrawerShell", () => {
       expect(screen.queryByRole("button", { name: "Choose model" })).toBeNull();
       act(() => frames.shift()?.(16));
       expect(screen.getByRole("button", { name: "Choose model" })).toBeTruthy();
-      expect(content?.style.transform).toBe("translate3d(0, 0, 0)");
+      expect(content?.style.transform).toBe(drawerTransform(true));
       expect(backdrop?.style.opacity).toBe("1");
     } finally {
       appTree.remove();
@@ -279,7 +286,7 @@ describe("plugin responsive drawer", () => {
     view.rerender(drawer(false));
 
     expect(panel.style.transition).toBe("none");
-    expect(panel.style.transform).toBe("translate3d(0, 100%, 0)");
+    expect(panel.style.transform).toBe(drawerTransform(false));
     expect(panel.hasAttribute("inert")).toBe(true);
     expect(backdrop?.style.transition).toBe("none");
     expect(backdrop?.style.opacity).toBe("0");
@@ -822,6 +829,32 @@ describe("PersistentResponsiveDrawerShell", () => {
       key: "Escape",
     });
     expect(screen.getByTestId("shelf-state").textContent).toBe("false");
+  });
+
+  it("wraps Tab in both directions around the visible destination lane", () => {
+    mockPointerCoarse(true);
+    render(
+      <PersistentResponsiveDrawerShell
+        open
+        onOpenChange={() => {}}
+        srLabel="New chat"
+      >
+        <button type="button">Close new chat</button>
+        <button type="button">Choose project</button>
+        <div style={{ display: "none" }}>
+          <button type="button">Choose machine</button>
+        </div>
+      </PersistentResponsiveDrawerShell>,
+    );
+    const first = screen.getByRole("button", { name: "Close new chat" });
+    const last = screen.getByRole("button", { name: "Choose project" });
+    const hidden = screen.getByText("Choose machine");
+    Object.defineProperty(hidden, "checkVisibility", { value: () => false });
+    first.focus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
   });
 
   it("traps focus on coarse pointers and restores the trigger after close", () => {

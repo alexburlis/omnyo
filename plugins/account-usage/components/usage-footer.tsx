@@ -256,7 +256,6 @@ type RingValue =
       kind: "percent";
       percent: number;
       fiveHour: Tone | null;
-      estimated?: boolean;
     }
   | { kind: "credits"; text: string }
   | { kind: "resting"; text: string; tone: "quiet" | "critical" }
@@ -335,7 +334,7 @@ function summaryRing(
   total: ProviderTotal,
   now: number,
 ): RingModel {
-  const { percent, usable, credits, estimated } = total;
+  const { percent, usable, credits } = total;
   const tone = remainingTone(percent);
   const label = providerName + " · " + capacityLabel(total);
 
@@ -390,7 +389,6 @@ function summaryRing(
     value: {
       kind: "percent",
       percent,
-      estimated,
       fiveHour: usable === 0 ? "critical" : null,
     },
   };
@@ -447,11 +445,8 @@ function RingValueText({
   return (
     <span className="flex items-center gap-1">
       <span className={FOOTER_VALUE_TONE[tone]}>
-        {value.estimated ? "≈" : null}
         {value.percent}
-        <span className="text-subtle-foreground @max-[17rem]/app-footer:hidden">
-          %
-        </span>
+        <span className="text-[10px] text-subtle-foreground">%</span>
       </span>
       {value.fiveHour === null ? null : (
         <span
@@ -486,11 +481,11 @@ function ProviderRing({
     <span
       data-usage-ring={group.providerId}
       title={ring.label}
-      className="flex shrink-0 items-center gap-1.5"
+      className="flex shrink-0 items-center gap-0.75"
     >
       <span
         aria-hidden={true}
-        className="relative grid size-4.5 shrink-0 place-items-center"
+        className="relative grid size-4 shrink-0 place-items-center"
       >
         <svg
           viewBox="0 0 18 18"
@@ -1417,7 +1412,7 @@ export function FooterUsage({
           onClick={details.onTriggerClick}
           onPointerEnter={details.enter}
           onPointerLeave={details.leave}
-          className={`flex min-w-0 cursor-pointer items-center rounded-md border-0 bg-transparent text-left text-xs leading-none font-medium tabular-nums hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring data-[state=open]:bg-state-active ${rail ? "w-16 flex-col gap-1 px-1 py-1.5" : "h-6 gap-3 overflow-hidden px-2 @max-[17rem]/app-footer:px-1"} ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`}
+          className={`flex min-w-0 cursor-pointer items-center rounded-md border-0 bg-transparent text-left text-xs leading-none font-medium tabular-nums hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring data-[state=open]:bg-state-active ${rail ? "w-16 flex-col gap-1 px-1 py-1.5" : "h-6 gap-2 overflow-hidden px-0.75"} ${CONTROL_PRESS_TRANSITION} ${CONTROL_PRESS_FEEDBACK}`}
         >
           {status === "Loading" && !rail ? (
             <span role="status" className="sr-only">
@@ -1448,7 +1443,7 @@ export function FooterUsage({
           ) : shown.length > 0 ? (
             <span
               data-usage-layout="rings"
-              className="flex items-center gap-3 @max-[17rem]/app-footer:gap-2"
+              className="flex items-center gap-1.75"
             >
               {providers.map(({ group, provider, total }) => (
                 <ProviderRing

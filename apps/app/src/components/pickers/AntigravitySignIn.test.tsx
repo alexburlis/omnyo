@@ -28,6 +28,32 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+it("explains a background logon without offering another sign-in", async () => {
+  let resolve!: (result: AntigravityLoginResult) => void;
+  login.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  renderWithProviders(<AntigravitySignIn hostId={hostId} />);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Sign in to Antigravity" }),
+  );
+  expect(screen.getByRole("status").textContent).toContain(
+    "Checking Antigravity",
+  );
+  await act(async () => {
+    resolve({ status: "interactive_session_required" });
+  });
+  expect(screen.getByRole("status").textContent).toContain(
+    "interactive Windows session",
+  );
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(openUrlInExternalBrowser).not.toHaveBeenCalled();
+  expect(login).toHaveBeenCalledTimes(1);
+});
+
 it("starts just once in StrictMode and opens Google only on request", async () => {
   const onCancel = vi.fn();
   login

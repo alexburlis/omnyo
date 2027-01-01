@@ -223,6 +223,19 @@ function resizeViewport(viewport: HTMLElement, width: number) {
   );
 }
 
+function applyTitleInset(
+  viewport: HTMLElement,
+  target: "viewport" | "content",
+) {
+  const padded = target === "viewport" ? viewport : viewport.firstElementChild;
+
+  if (!(padded instanceof HTMLElement))
+    throw new Error("Missing scroll content");
+  padded.style.paddingTop = "48px";
+
+  resizeViewport(viewport, viewport.getBoundingClientRect().width);
+}
+
 function uniformHeights(ids: string[], height = 100) {
   return new Map(ids.map((id) => [id, height]));
 }
@@ -971,20 +984,23 @@ describe("BottomAnchoredScrollBody", () => {
     expect(anchorApi?.isAtBottom).toBe(true);
   });
 
-  it("lands a clamped jump just below the chat title", () => {
-    const ids = rowIds("row", 20);
-    const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
-    timeline.viewport.style.paddingTop = "48px";
+  it.each(["viewport", "content"] as const)(
+    "lands a clamped jump just below the chat title with %s padding",
+    (target) => {
+      const ids = rowIds("row", 20);
+      const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
+      applyTitleInset(timeline.viewport, target);
 
-    const element = timeline.viewport.querySelector<HTMLElement>(
-      '[data-timeline-row-id="row-12"]',
-    )!;
+      const element = timeline.viewport.querySelector<HTMLElement>(
+        '[data-timeline-row-id="row-12"]',
+      )!;
 
-    act(() => {
-      anchorApi?.scrollElementIntoViewClampedToMaxScroll({ element });
-    });
-    expect(timeline.rowTop("row-12")).toBe(48);
-  });
+      act(() => {
+        anchorApi?.scrollElementIntoViewClampedToMaxScroll({ element });
+      });
+      expect(timeline.rowTop("row-12")).toBe(48);
+    },
+  );
 
   it("detaches when the page header asks to scroll to the top", () => {
     const ids = rowIds("row", 20);
@@ -1041,7 +1057,7 @@ describe("BottomAnchoredScrollBody", () => {
         viewState,
       });
 
-      timeline.viewport.style.paddingTop = "48px";
+      applyTitleInset(timeline.viewport, "viewport");
       timeline.userScrollTo(1_275);
       timeline.unmount();
 

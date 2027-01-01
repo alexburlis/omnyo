@@ -1017,7 +1017,7 @@ function CollapsedDecisionProseRow({
       >
         <div className="flex min-w-0 items-center gap-1.5">
           <Icon name="ChevronRight" className="size-3.5 shrink-0 opacity-70" />
-          <span className="shrink-0 font-medium text-muted-foreground">
+          <span className="min-w-0 truncate font-medium text-muted-foreground">
             {label}
           </span>
           {preview ? (

@@ -300,27 +300,24 @@ export function ThreadGoalCard({
         panelKey="goal"
         title={label}
         label={accessibleName}
-        icon={<Icon name="Target" className="size-3.5 shrink-0" aria-hidden />}
+        shortTitle={goal.status === "active" ? "Goal" : status}
+        icon={
+          <Icon
+            name={goal.status === "paused" ? "Pause" : "Target"}
+            className="size-3.5 shrink-0"
+            aria-hidden
+          />
+        }
         status={
-          <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-            <span
-              className={cn(
-                "size-1.5 shrink-0 rounded-full bg-current",
-                goal.status === "active" && "text-timeline-accent",
-              )}
-            />
-            <span data-panel-status-text="" className="truncate">
-              {status}
-            </span>
+          <span data-panel-status-text="" className="truncate tabular-nums">
+            {goal.status !== "active"
+              ? status
+              : "provider" in goal
+                ? `${goal.iterations}×`
+                : formatDuration(goal.timeUsedSeconds)}
           </span>
         }
-        summary={
-          current && current !== objective
-            ? current
-            : objective.length > 0
-              ? content
-              : null
-        }
+        summary={objective.length > 0 ? content : current}
       >
         {details}
         {current && current !== objective ? (

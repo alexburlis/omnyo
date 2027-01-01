@@ -1,0 +1,70 @@
+.thread-decision-dock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-bottom: var(--composer-gap, 8px);
+  container: decision-dock / inline-size;
+}
+
+.decision-surface {
+  --signal: var(--color-status-needs-you, var(--attention));
+  border: 1px solid color-mix(in oklab, var(--signal) 45%, transparent);
+  background: color-mix(in oklab, var(--signal) 9%, var(--background));
+  border-radius: 17px;
+}
+
+.thread-decision-card {
+  padding: 8px 16px 12px;
+  max-height: min(50dvh, 26rem);
+  gap: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+
+  [data-decision-reading] {
+    min-height: 2rem;
+    scrollbar-width: thin;
+    scroll-padding-block: 4px;
+  }
+
+  [data-decision-actions] button {
+    min-height: 34px;
+  }
+
+  [data-short-choices] > :is([role="radiogroup"], [role="group"]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  [data-decision-actions] button.bg-control-primary {
+    background-color: var(--attention);
+    color: var(--color-neutral-950);
+  }
+  [data-decision-actions] button.bg-control-primary:hover {
+    background-color: color-mix(
+      in oklab,
+      var(--attention) 90%,
+      var(--foreground)
+    );
+  }
+}
+
+@container decision-dock (max-width: 30rem) {
+  .thread-decision-card {
+    padding: 4px 10px 10px;
+    gap: 0;
+    [data-decision-actions] button {
+      padding-inline: 10px;
+      min-height: 40px;
+    }
+  }
+}
+
+@media (max-height: 550px) {
+  .thread-decision-card {
+    padding-block: 2px 6px;
+    gap: 0;
+    [data-decision-header] button {
+      height: 28px;
+    }
+  }
+}

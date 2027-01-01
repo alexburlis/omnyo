@@ -1,0 +1,358 @@
+.op-feed-heading,
+.op-feed-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 7px;
+  min-height: 34px;
+  padding: 5px 8px;
+  color: var(--sidebar-foreground);
+  text-align: left;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.op-feed-row:hover,
+.op-feed-heading:hover {
+  background: var(--state-hover);
+}
+.op-feed-row[aria-current="page"],
+.op-feed-heading[aria-pressed="true"] {
+  background: var(--sidebar-accent);
+}
+.op-feed-heading {
+  min-height: 28px;
+  padding-block: 4px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  font-weight: 600;
+  gap: 5px;
+}
+.op-feed-heading:hover {
+  color: var(--foreground);
+}
+@media (pointer: coarse) {
+  .op-feed-row,
+  .op-feed-heading {
+    min-height: 44px;
+  }
+}
+.op-thread {
+  position: relative;
+}
+
+.op-thread[data-child-of] .op-feed-row {
+  padding-inline-start: 32px;
+  min-height: 28px;
+}
+
+.op-thread[data-child-of]::before,
+.op-thread[data-child-of]:not([data-last])::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset-inline-start: 17px;
+  top: 0;
+  border-inline-start: 1px solid var(--border);
+}
+
+.op-thread[data-child-of]::before {
+  height: 50%;
+  width: 10px;
+  border-block-end: 1px solid var(--border);
+  border-end-start-radius: 6px;
+}
+
+.op-thread[data-child-of]:not([data-last])::after {
+  bottom: 0;
+}
+
+/* The project mark and disclosure share the same cell. The hit area also
+   includes the row padding, without taking width from the title. */
+.op-family-toggle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.op-thread[data-child-of] .op-family-toggle {
+  inset-inline-start: 24px;
+}
+
+.op-family-cue {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  color: var(--sidebar);
+  background: var(--sidebar-foreground);
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--sidebar);
+  transform: translate(7px, 7px);
+}
+
+.op-family-cue::before,
+.op-family-cue::after {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 1px;
+  background: currentColor;
+  border-radius: 1px;
+}
+
+.op-family-toggle[aria-expanded="false"] .op-family-cue::after {
+  transform: rotate(90deg);
+}
+
+.op-family-cue svg {
+  position: absolute;
+  opacity: 0;
+  transform: scale(0.5);
+}
+
+.op-thread:has(:focus-visible) .op-family-toggle,
+.op-thread:hover .op-family-toggle {
+  & > :first-child {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+
+  & .op-family-cue {
+    transform: translate(0);
+    width: 18px;
+    height: 18px;
+    background: var(--state-hover);
+    color: var(--sidebar-foreground);
+    box-shadow: none;
+
+    &::before,
+    &::after {
+      opacity: 0;
+    }
+
+    & svg {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  &[aria-expanded="true"] .op-family-cue svg {
+    transform: rotate(90deg);
+  }
+}
+
+.op-thread:hover .op-feed-row:not([aria-current]) {
+  background: var(--state-hover);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .op-family-toggle > span,
+  .op-family-cue svg {
+    transition:
+      transform 150ms ease-out,
+      opacity 110ms ease-out;
+  }
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .op-thread[data-child-of] .op-feed-row,
+  .op-thread .op-feed-row,
+  [data-flow-list] .op-feed-heading {
+    min-height: 44px;
+  }
+  .op-family-toggle {
+    width: 44px;
+  }
+  [data-flow-list="Chats"] .op-feed-row {
+    padding-inline-start: 13px;
+  }
+  [data-flow-list="Chats"] .op-thread[data-child-of] .op-feed-row {
+    padding-inline-start: 37px;
+  }
+  .op-thread[data-child-of]::before,
+  .op-thread[data-child-of]:not([data-last])::after {
+    inset-inline-start: 22px;
+  }
+}
+
+[data-flow-list] .op-feed-heading[data-needs-you] {
+  color: var(--attention-text);
+  font-size: 14px;
+  font-weight: 650;
+  margin-block: 2px;
+}
+.op-feed-heading[data-needs-you] .op-group-count {
+  display: inline-grid;
+  place-items: center;
+  background: color-mix(in oklab, var(--attention) 17%, transparent);
+  min-width: 21px;
+  height: 20px;
+  padding-inline: 5px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+.op-question-mark {
+  display: inline-flex;
+  flex: none;
+}
+.op-question-mark [data-icon-root] {
+  color: var(--attention-text);
+}
+.ct-conversations {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  scrollbar-width: thin;
+  padding-bottom: 8px;
+}
+.ct-conversations .op-feed-row {
+  text-decoration: none;
+  min-width: 0;
+}
+.ct-conversations .op-feed-row[data-chat-selected] {
+  background: var(--sidebar-accent);
+}
+.ct-conversations .op-thread[data-open-in-pane] .op-feed-row {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.ct-project-mark {
+  display: inline-flex;
+  flex: none;
+  height: 18px;
+  min-width: 18px;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.ct-project-icon {
+  width: 18px;
+  height: 18px;
+}
+.ct-project-mark[data-bot] {
+  --ct-bot-face: light-dark(var(--canvas), var(--ink));
+  --ct-bot-ink: light-dark(var(--ink), var(--canvas));
+  height: 20px;
+  background: color-mix(in srgb, var(--ct-bot-face) 82%, var(--ct-bot-ink));
+  color: var(--ct-bot-ink);
+}
+.ct-project-mark[data-bot] > .ct-project-icon {
+  width: 21px;
+  height: 20px;
+  padding: 2px;
+  background: color-mix(in srgb, var(--ct-bot-face) 92%, var(--ct-bot-ink));
+}
+.ct-project-mark[data-bot] > :last-child {
+  text-align: center;
+  width: 33px;
+  border-inline-start: 1px solid color-mix(in srgb, var(--ct-bot-face) 66%, var(--ct-bot-ink));
+  font-size: 10px;
+  line-height: 20px;
+  font-weight: 800;
+  letter-spacing: 0.045em;
+}
+.ct-conversation-text {
+  min-width: 0;
+  flex: 1;
+}
+.ct-conversation-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ct-conversation-title > [data-thread-title],
+.ct-conversation-summary {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  line-height: 18px;
+}
+.ct-conversation-summary {
+  display: block;
+  line-height: 16px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.op-thread[data-child-of] .ct-conversation-title > [data-thread-title] {
+  font-size: 12.5px;
+}
+.op-thread[data-unread="true"] [data-thread-title] {
+  font-weight: 600;
+}
+.ct-conversation-title :is(kbd, time) {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.ct-conversation-title time {
+  min-width: 24px;
+  text-align: end;
+}
+.ct-conversations .op-thread .cg-row-menu {
+  position: absolute;
+  inset-inline-end: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ct-conversations .op-thread {
+    &:has(.ct-conversation-summary, .ct-thread-usage) .cg-row-menu {
+      top: 14px;
+    }
+    &:has(.cg-row-menu):is(:hover, :has(:focus-visible, .cg-row-menu[data-state="open"])) time {
+      visibility: hidden;
+    }
+    &:not(:hover, :has(:focus-visible, .cg-row-menu[data-state="open"])) .cg-row-menu,
+    &:has(kbd) .cg-row-menu:not(:focus-visible, [data-state="open"]) {
+      opacity: 0;
+      pointer-events: none;
+    }
+  }
+  .ct-conversation-summary {
+    padding-inline-end: 28px;
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  .ct-conversations .op-thread .cg-row-menu {
+    inset-inline-end: 0;
+    top: 0;
+    transform: none;
+    width: 44px;
+    height: 44px;
+    padding-top: 16px;
+  }
+  .ct-conversation-title :is(kbd, time) {
+    min-width: 29px;
+    text-align: center;
+    pointer-events: none;
+  }
+  .ct-conversation-title:only-child :is(kbd, time) {
+    transform: translateY(-8px);
+  }
+  .ct-conversation-summary {
+    padding-inline-end: 36px;
+  }
+}
+.ct-conversation-unread {
+  flex: none;
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  background-color: var(--success-foreground);
+}
+.ct-group-unread {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--success-foreground);
+}

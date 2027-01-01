@@ -18,6 +18,8 @@ if (!root) throw new Error("Missing playground root");
 
 const frame = new URLSearchParams(location.search).has("scene");
 
+if (frame) await import("./sample-network");
+
 const Preview = frame ? (await import("./preview")).StandalonePreview : null;
 
 createRoot(root).render(Preview ? <Preview /> : <Playground standalone />);

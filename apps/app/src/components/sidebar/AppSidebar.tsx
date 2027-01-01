@@ -1,11 +1,23 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import {
+  ConversationNavigationContext,
+  SidebarOverridesContext,
+  type ConversationNavigation,
+  type ConversationSpace,
+} from "./SidebarOverrides";
+import {
+  BUNDLED_THREAD_LIST_PROVIDER,
+  replacementProviderKey,
+} from "@/lib/plugin-replacement-preference";
+import { SearchField } from "@omnyo/shared-ui/search-field";
 import { SidebarListHeader } from "./SidebarListHeader";
 import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
 import { PluginSidebarEntry } from "@/components/plugin/PluginSidebarEntry";
@@ -21,9 +33,10 @@ import {
   useIsMobileSidebarOpen,
   useIsSidebarCompactViewport,
   useIsSidebarShowing,
+  useSidebarActions,
 } from "@/components/ui/sidebar.js";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
-import { ChatListVisibleContext } from "./chatListShown";
+import { ChatListShownMark, ChatListVisibleContext } from "./chatListShown";
 import { PluginThreadList } from "./PluginThreadList";
 import { useThreadListReplacement } from "./threadListProvider";
 import { PluginSidebarFooterDisclosure } from "@/components/plugin/PluginSidebarFooterItems";
@@ -59,6 +72,7 @@ import { useRouteNavigate } from "@/components/ui/app-route-anchor";
 import { lookupCachedThread } from "@/lib/thread-cache-resolution";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
 import {
+  sidebarSpaceRoute,
   useSidebarScope,
   useSidebarScopeFollowsLocation,
 } from "./sidebarScope";
@@ -120,6 +134,7 @@ export function AppSidebar({
   isSettingsActive,
   settingsToggleRoutePath,
 }: AppSidebarProps) {
+  const overrides = useContext(SidebarOverridesContext);
   const isChatOnlyMember = useIsChatOnlyMember();
   const { data: teamMe } = useTeamMe();
   const folderDrop = useRailFolderDrop(!isChatOnlyMember);
@@ -136,6 +151,7 @@ export function AppSidebar({
   const navigateRoute = useRouteNavigate();
   const queryClient = useQueryClient();
   const closeOnMobile = useCloseMobileSidebar();
+  const sidebarActions = useSidebarActions();
   const isCompactViewport = useIsSidebarCompactViewport();
 
   const [mode, setMode] = useState<AppBrowser["mode"]>("closed");
@@ -173,7 +189,37 @@ export function AppSidebar({
   const commandRunner = useAppCommandRunner();
 
   const sidebarScope = useSidebarScope();
-  const agentsMemoryKey = `${sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId}:agents`;
+  const [space, setSpace] = useState<ConversationSpace>("agents");
+  const [query, setQuery] = useState<string | null>(null);
+
+  const bundled =
+    !isChatOnlyMember &&
+    !overrides &&
+    threadListReplacement.kind === "plugin" &&
+    replacementProviderKey(threadListReplacement.registration) ===
+      BUNDLED_THREAD_LIST_PROVIDER;
+
+  const conversations: ConversationNavigation | null = bundled
+    ? {
+        space,
+        openSpace(next) {
+          setSpace(next);
+          setQuery(null);
+        },
+        onScopeChange: () => setQuery(null),
+        search: () => setQuery((value) => (value === null ? "" : null)),
+        manage:
+          space === "agents"
+            ? undefined
+            : () => {
+                closeOnMobile();
+                navigateRoute(sidebarSpaceRoute(space, {}, sidebarScope));
+              },
+      }
+    : null;
+
+  const navigation = overrides ?? conversations;
+  const agentsMemoryKey = `${sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId}:${navigation?.space ?? "agents"}`;
 
   useSidebarScopeFollowsLocation();
 
@@ -183,8 +229,37 @@ export function AppSidebar({
     return attachListMemoryScroll(scrollRef.current, agentsMemoryKey);
   }, [agentsMemoryKey, showingAlternate]);
 
+  useAppCommandHandler(
+    "thread.new",
+    () => {
+      if (!overrides) return false;
+      closeOnMobile();
+      overrides.newChat();
+
+      return true;
+    },
+    10,
+    Boolean(overrides) && !isChatOnlyMember && !showingAlternate,
+  );
+  useAppCommandHandler(
+    "thread.search",
+    () => {
+      if (!overrides) return false;
+
+      if (isCompactViewport) sidebarActions.setOpenMobile(true);
+      else sidebarActions.setOpen(true);
+      overrides.search();
+
+      return true;
+    },
+    10,
+    Boolean(overrides) && !isChatOnlyMember && !showingAlternate,
+  );
+
   const handleNewChat = useCallback(() => {
     closeOnMobile();
+    setSpace("agents");
+    setQuery(null);
     commandRunner.dispatch("thread.new", null);
   }, [closeOnMobile, commandRunner]);
 
@@ -321,6 +396,7 @@ export function AppSidebar({
       <SidebarListHeader
         app="agents"
         testId="app-sidebar-top-reserve-row"
+        onSearch={navigation?.search}
         isChatOnlyMember={isChatOnlyMember}
         onNewChat={handleNewChat}
       />
@@ -379,12 +455,42 @@ export function AppSidebar({
             )}
           </SidebarContent>
         ) : (
-          <SidebarContent ref={scrollRef}>
+          <SidebarContent
+            ref={scrollRef}
+            className={navigation ? "gap-0 px-1.5" : undefined}
+          >
+            {conversations && query !== null && (
+              <div className="shrink-0 px-2.5 py-1">
+                <SearchField
+                  surface="recessed"
+                  aria-label="Search chats"
+                  placeholder="Search chats"
+                  value={query}
+                  autoFocus
+                  onValueChange={setQuery}
+                  clearOnEscape
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape" && !query) {
+                      event.stopPropagation();
+                      setQuery(null);
+                    }
+                  }}
+                />
+              </div>
+            )}
             <SidebarThreadListVisibility isBodyHidden={isBodyHidden}>
-              <PluginThreadList
-                replacement={threadListReplacement}
-                onNavigate={closeOnMobile}
-              />
+              {overrides ? (
+                <>
+                  <ChatListShownMark />
+                  {overrides.list}
+                </>
+              ) : (
+                <PluginThreadList
+                  replacement={threadListReplacement}
+                  searchQuery={conversations ? (query ?? "") : ""}
+                  onNavigate={closeOnMobile}
+                />
+              )}
             </SidebarThreadListVisibility>
           </SidebarContent>
         )}
@@ -422,75 +528,81 @@ export function AppSidebar({
   );
 
   return (
-    <SidebarThreadShortcutKeysContext.Provider value={threadShortcutKeysById}>
-      <SidebarNavigationModelProvider
-        onNavigate={closeOnMobile}
-        onNewChat={handleNewChat}
-        onSearchThreads={closeOnMobile}
-        splitEnabled
-      >
-        <Sidebar ref={sidebarRef}>
-          <div
-            onDragOver={folderDrop.onDragOver}
-            onDrop={folderDrop.onDrop}
-            className={cn(
-              "flex min-h-0 min-w-0 flex-1 flex-col group-data-[framed]/sidebar-wrapper:pt-(--omnyo-window-frame-lip)",
-              !isCompactViewport && "omnyo-lit-sidebar",
-            )}
-          >
-            {isCompactViewport ? null : appStrip}
-            {browsingApps && (
-              <SidebarResizeHandle
-                testId="apps-resize-handle"
-                isResizing={isResizing}
-                onMouseDown={onResizeMouseDown}
-                onResetWidth={onResetSidebarWidth}
-              />
-            )}
-            <div hidden={browsingApps} className="flex min-h-0 flex-1">
-              <div
-                data-testid="app-sidebar-body"
-                hidden={isBodyHidden}
-                className="flex min-h-0 min-w-0 flex-1 flex-col"
-              >
-                <SidebarHeaderActionsProvider
-                  value={isBodyHidden ? null : headerActions}
+    <ConversationNavigationContext.Provider value={conversations}>
+      <SidebarThreadShortcutKeysContext.Provider value={threadShortcutKeysById}>
+        <SidebarNavigationModelProvider
+          onNavigate={closeOnMobile}
+          onNewChat={handleNewChat}
+          onSearchThreads={closeOnMobile}
+          splitEnabled
+        >
+          <Sidebar ref={sidebarRef}>
+            <div
+              data-sidebar-overrides={overrides?.space}
+              onDragOver={folderDrop.onDragOver}
+              onDrop={folderDrop.onDrop}
+              className={cn(
+                "flex min-h-0 min-w-0 flex-1 flex-col group-data-[framed]/sidebar-wrapper:pt-(--omnyo-window-frame-lip)",
+                !isCompactViewport && "omnyo-lit-sidebar",
+              )}
+            >
+              {isCompactViewport ? null : appStrip}
+              {browsingApps && (
+                <SidebarResizeHandle
+                  testId="apps-resize-handle"
+                  isResizing={isResizing}
+                  onMouseDown={onResizeMouseDown}
+                  onResetWidth={onResetSidebarWidth}
+                />
+              )}
+              <div hidden={browsingApps} className="flex min-h-0 flex-1">
+                <div
+                  data-testid="app-sidebar-body"
+                  hidden={isBodyHidden}
+                  className="flex min-h-0 min-w-0 flex-1 flex-col"
                 >
-                  {body}
+                  <SidebarHeaderActionsProvider
+                    value={isBodyHidden ? null : headerActions}
+                  >
+                    {body}
+                  </SidebarHeaderActionsProvider>
+                </div>
+                <SidebarHeaderActionsProvider
+                  value={isBodyHidden ? headerActions : null}
+                >
+                  {alternateBody}
                 </SidebarHeaderActionsProvider>
               </div>
-              <SidebarHeaderActionsProvider
-                value={isBodyHidden ? headerActions : null}
-              >
-                {alternateBody}
-              </SidebarHeaderActionsProvider>
+              {isCompactViewport ? (
+                <SidebarBottomBar
+                  actions={
+                    isAppMode ? (
+                      <SidebarBottomActions
+                        onSearch={
+                          !isBodyHidden ? navigation?.search : undefined
+                        }
+                        onNewChat={
+                          isBodyHidden || isChatOnlyMember
+                            ? undefined
+                            : handleNewChat
+                        }
+                      />
+                    ) : null
+                  }
+                >
+                  {appStrip}
+                </SidebarBottomBar>
+              ) : (
+                <SidebarFooterBar
+                  isSettingsActive={isSettingsActive}
+                  settingsToggleRoutePath={settingsToggleRoutePath}
+                />
+              )}
             </div>
-            {isCompactViewport ? (
-              <SidebarBottomBar
-                actions={
-                  isAppMode ? (
-                    <SidebarBottomActions
-                      onNewChat={
-                        isBodyHidden || isChatOnlyMember
-                          ? undefined
-                          : handleNewChat
-                      }
-                    />
-                  ) : null
-                }
-              >
-                {appStrip}
-              </SidebarBottomBar>
-            ) : (
-              <SidebarFooterBar
-                isSettingsActive={isSettingsActive}
-                settingsToggleRoutePath={settingsToggleRoutePath}
-              />
-            )}
-          </div>
-        </Sidebar>
-      </SidebarNavigationModelProvider>
-    </SidebarThreadShortcutKeysContext.Provider>
+          </Sidebar>
+        </SidebarNavigationModelProvider>
+      </SidebarThreadShortcutKeysContext.Provider>
+    </ConversationNavigationContext.Provider>
   );
 }
 

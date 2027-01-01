@@ -1,6 +1,7 @@
 import { Button } from "@omnyo/shared-ui/button";
 import { ProjectSidebarItemsCollectors } from "@/lib/plugin-project-sidebar-items";
-import { useCallback, useMemo, useState } from "react";
+import { ConversationNavigationContext } from "./SidebarOverrides";
+import { useCallback, useContext, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   PluginSlotMount,
@@ -28,14 +29,17 @@ import type { ThreadListReplacement } from "./threadListProvider";
 const THREAD_LIST_SLOT_KIND = "threadList";
 
 interface PluginThreadListProps {
+  searchQuery?: string;
   replacement: ThreadListReplacement;
   onNavigate: () => void;
 }
 
 export function PluginThreadList({
   replacement,
+  searchQuery = "",
   onNavigate,
 }: PluginThreadListProps) {
+  const navigation = useContext(ConversationNavigationContext);
   const { threadId } = useRouteState();
   const locationProject = useLocationProject();
   const optimisticPathname = useOptimisticPathname();
@@ -170,7 +174,8 @@ export function PluginThreadList({
           experimental_scope={scope}
           experimental_localHostId={localDaemonHostId}
           onNavigate={onNavigate}
-          searchQuery=""
+          experimental_conversationSpace={navigation?.space}
+          searchQuery={searchQuery}
         />
       </PluginSlotMount>
     </>

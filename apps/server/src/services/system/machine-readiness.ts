@@ -2,7 +2,10 @@ import type {
   ProviderHealth,
   ProviderHealthResult,
 } from "@omnyo/host-daemon-contract";
-import type { ClaudeProfileBinding } from "@omnyo/domain";
+import {
+  ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED,
+  type ClaudeProfileBinding,
+} from "@omnyo/domain";
 import { getAppSettings, LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import type { AppDeps } from "../../types.js";
 import { COMMAND_TIMEOUT_MS } from "../../constants.js";
@@ -321,6 +324,21 @@ export function mapProviderHealthToReadinessEvent(args: {
   autoInstallEnabled?: boolean;
 }): MachineReadinessEvent {
   const { providerId, health, epoch, at, readyTtlMs } = args;
+
+  if (
+    (health.status === "unknown" || health.status === "not_installed") &&
+    health.statusMessage?.includes(ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED)
+  ) {
+    return {
+      type: "probe_blocked",
+      epoch,
+      at,
+      code: "prerequisite_failed",
+      reason: ANTIGRAVITY_INTERACTIVE_SESSION_REQUIRED,
+      actionableNextStep:
+        "Use an Omnyo worker running in your interactive Windows session.",
+    };
+  }
 
   switch (health.status) {
     case "ready":

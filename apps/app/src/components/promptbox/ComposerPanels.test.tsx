@@ -77,6 +77,29 @@ it("switches the expanded card in place and restores it after the server list", 
   expect(screen.queryByRole("region")).toBeNull();
 });
 
+it("keeps disclosures independent between two mounted split panes", () => {
+  render(
+    <Provider>
+      {example("one")}
+      {example("two")}
+    </Provider>,
+  );
+
+  const [leftGoal, rightGoal] = screen.getAllByRole("button", {
+    name: "Codex goal",
+  });
+
+  const [, rightGlance] = screen.getAllByRole("button", { name: "Glance" });
+  fireEvent.click(leftGoal!);
+  expect(rightGoal!.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(rightGlance!);
+  expect(screen.getByText("Objective one")).toBeTruthy();
+  expect(screen.getByText("Progress two")).toBeTruthy();
+  fireEvent.keyDown(rightGlance!, { key: "Escape" });
+  expect(document.activeElement).toBe(rightGlance);
+  expect(leftGoal!.getAttribute("aria-expanded")).toBe("true");
+});
+
 it("keeps the active pane's temporary list out of the stored preference", () => {
   const view = render(<Provider>{example("one")}</Provider>);
   fireEvent.click(button("Codex goal"));

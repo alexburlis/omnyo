@@ -41,6 +41,7 @@ export function errorAnswer(errorCode: string): HostRpcHandlerResult {
 
 export function healthAnswer(
   status: "ready" | "not_installed" | "unauthenticated",
+  verifiedSignIn = false,
 ): HostRpcHandlerResult {
   return {
     ok: true,
@@ -48,6 +49,7 @@ export function healthAnswer(
       supported: true,
       health: {
         status,
+        ...(verifiedSignIn ? { signedIn: true } : {}),
         statusMessage: null,
         accountEmail: null,
         planLabel: null,

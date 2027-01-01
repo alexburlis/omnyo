@@ -2198,6 +2198,41 @@ describe("FollowUpPromptBox", () => {
     );
   });
 
+  it("locks execution and permissions without hiding the draft during a hosted decision", () => {
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+    const { rerender } = render(<FollowUpPromptBox {...props} />);
+    const input = screen.getByLabelText<HTMLInputElement>("Follow-up prompt");
+    input.value = "Keep this draft";
+    rerender(
+      <FollowUpPromptBox
+        {...props}
+        pendingInteraction={null}
+        composer={{
+          ...props.composer!,
+          submitMode: { kind: "blocked", reason: "pending-interaction" },
+        }}
+      />,
+    );
+
+    expect(screen.getByRole("textbox", { name: "Follow-up prompt" })).toBe(
+      input,
+    );
+    expect(input.value).toBe("Keep this draft");
+    expect(mocks.executionControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({ disabled: true }),
+    );
+    expect(mocks.permissionModePicker).toHaveBeenLastCalledWith(
+      expect.objectContaining({ disabled: true }),
+    );
+    rerender(<FollowUpPromptBox {...props} />);
+    expect(mocks.executionControls).toHaveBeenLastCalledWith(
+      expect.objectContaining({ disabled: false }),
+    );
+    expect(mocks.permissionModePicker).toHaveBeenLastCalledWith(
+      expect.objectContaining({ disabled: false }),
+    );
+  });
+
   it("can lock permission without disabling execution controls", () => {
     const props = createFollowUpPromptBoxProps({ kind: "ready" });
 

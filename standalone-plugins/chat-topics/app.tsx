@@ -18,6 +18,7 @@ import {
   useSidebarThreadShortcut,
 } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread, PluginThreadListProps } from "@omnyo/plugin-sdk/app";
+import { ConversationList } from "./components/conversation-list.tsx";
 import { DecisionInbox } from "./components/decision-inbox.tsx";
 import { InboxSidebar } from "./components/inbox-sidebar.tsx";
 import { ProjectItems } from "./components/project-items.tsx";
@@ -1942,7 +1943,11 @@ export default definePluginApp((app) => {
     description: "Each project's chats sorted by state, plus an Inbox of chats that need you.",
     component: (props) => (
       <ViewerHostIdContext value={props.experimental_localHostId ?? null}>
-        <ChatList {...props} />
+        {props.experimental_conversationSpace ? (
+          <ConversationList {...props} space={props.experimental_conversationSpace} />
+        ) : (
+          <ChatList {...props} />
+        )}
       </ViewerHostIdContext>
     ),
   });

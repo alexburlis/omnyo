@@ -49,8 +49,6 @@ export const overlayRegistry = [
     sites: [
       components + "/AppToasterView.tsx#AppToasterView Toaster",
       "apps/desktop/src/desktop-toast-overlay-view.ts#createToastOverlayView WebContentsView",
-      components +
-        "/thread/decision-view/ThreadDecisionViewLayer.tsx#ExpandedDecisionView data-omnyo-portaled-overlay",
     ],
   },
   {
@@ -254,6 +252,23 @@ export const overlayRegistry = [
     text: "safe-cleanup",
     minActions: 3,
     activateLast: "click",
+  },
+  {
+    id: "WorkspaceOverlays",
+    kind: "flow",
+    viewports: [[1120, 760, 1]],
+    sites: [
+      "apps/app/.ladle/playground/new-chat.tsx#NewChat DialogContent",
+      "apps/app/.ladle/playground/new-chat.tsx#NewChat PopoverContent",
+      "apps/app/.ladle/playground/reply.tsx#Recording DialogContent",
+      "apps/app/.ladle/playground/reply.tsx#Progress PopoverContent",
+    ],
+  },
+  {
+    id: "ShortWorkspace",
+    kind: "flow",
+    viewports: [[1080, 524, 1]],
+    sites: ["apps/app/.ladle/playground/reply.tsx#Progress DialogContent"],
   },
   {
     id: "Playground",

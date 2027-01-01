@@ -1,4 +1,6 @@
+import { ThreadSurfaceOverridesContext } from "@/lib/thread-actions/thread-surface-overrides";
 import {
+  useContext,
   useCallback,
   useEffect,
   useMemo,
@@ -1145,6 +1147,8 @@ export function ThreadActionsProvider({
     [pinMutate, unpinMutate],
   );
 
+  const overrides = useContext(ThreadSurfaceOverridesContext)?.actions;
+
   const value = useMemo<ThreadActionsContextValue>(
     () => ({
       archiveEnvironmentThreads,
@@ -1157,6 +1161,7 @@ export function ThreadActionsProvider({
       unarchiveThread: unarchiveThreadAction,
       togglePin,
       toggleRead,
+      ...overrides,
     }),
     [
       archiveEnvironmentThreads,
@@ -1168,6 +1173,7 @@ export function ThreadActionsProvider({
       requestShelve,
       togglePin,
       toggleRead,
+      overrides,
       unarchiveThreadAction,
     ],
   );

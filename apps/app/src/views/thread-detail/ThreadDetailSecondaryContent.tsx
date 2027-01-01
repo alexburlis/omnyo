@@ -39,7 +39,7 @@ const ThreadDetailInspector = defineSplit<ThreadDetailInspectorProps>({
 
 type ThreadTimelinePaneProps = Omit<
   ComponentProps<typeof ThreadTimelinePane>,
-  "footer" | "takeover"
+  "footer"
 >;
 
 type ThreadSecondaryPanelProps = Omit<
@@ -61,7 +61,7 @@ type ThreadSecondaryPanelProps = Omit<
 
 interface ThreadDetailSecondaryContentProps {
   footer: ReactNode;
-  takeover?: ReactNode;
+  decision?: ReactNode;
   header: ReactNode;
   isMetadataLoading: boolean;
   isSecondaryPanelOpen: boolean;
@@ -91,7 +91,7 @@ export const ThreadDetailSecondaryContent = memo(
 
 function ThreadDetailSecondaryContentBody({
   footer,
-  takeover,
+  decision,
   header,
   isMetadataLoading,
   isSecondaryPanelOpen,
@@ -167,13 +167,6 @@ function ThreadDetailSecondaryContentBody({
         drawerFallback={<ThreadMetadataLoadingSkeleton />}
         mainPanelId="thread-detail-timeline-panel"
         mainHeader={header}
-        mainTakeover={
-          hasPluginThreadView ? undefined : isInactiveSplitBody ? (
-            <div className="contents opacity-[0.82]">{takeover}</div>
-          ) : (
-            takeover
-          )
-        }
         main={
           <div
             data-pane-inactive-content={isInactiveSplitBody ? "" : undefined}
@@ -185,7 +178,17 @@ function ThreadDetailSecondaryContentBody({
             <PluginThreadView
               threadId={timeline.threadId}
               projectId={metadata.thread.projectId}
-              defaultView={<ThreadTimelinePane {...timeline} footer={footer} />}
+              defaultView={
+                <ThreadTimelinePane
+                  {...timeline}
+                  footer={
+                    <>
+                      {hasPluginThreadView ? null : decision}
+                      {footer}
+                    </>
+                  }
+                />
+              }
               transcript={<ThreadTimelinePane {...timeline} footer={null} />}
               composer={
                 <PageShellFooter

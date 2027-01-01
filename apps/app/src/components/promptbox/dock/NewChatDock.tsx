@@ -15,6 +15,14 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
+import {
+  Command,
+  CommandInput,
+  CommandGroup,
+  CommandItem,
+  CommandList,
+  CommandEmpty,
+} from "@omnyo/shared-ui/command";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { getSettingsProjectRoutePath } from "@/lib/route-paths";
@@ -83,7 +91,7 @@ import {
 } from "./new-chat-where";
 import {
   adjacentProject,
-  dockCells,
+  visibleProjectIds,
   LAUNCHER_PROJECT_CELLS,
 } from "./project-ranking";
 import { useWorktreeList, type WorktreeRow } from "./useWorktreeList";
@@ -109,14 +117,7 @@ const CHIP_CLASS_NAME = cn(
   CONTROL_HOVER_TRANSITION,
 );
 
-const COMPACT_CHIP_CLASS_NAME = cn(
-  "inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs text-muted-foreground outline-none",
-  "hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
-  "aria-pressed:bg-state-active aria-pressed:font-medium aria-pressed:text-foreground",
-  "aria-expanded:bg-state-active aria-expanded:text-foreground",
-  "disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent",
-  CONTROL_HOVER_TRANSITION,
-);
+const COMPACT_CHIP_CLASS_NAME = cn(CHIP_CLASS_NAME, "h-8.5 rounded-xl px-3");
 
 const PROJECT_COMMANDS = [
   "newChat.previousProject",
@@ -124,26 +125,9 @@ const PROJECT_COMMANDS = [
 ] as const;
 
 const CELL_CLASS_NAME = cn(
-  "new-chat-tile flex aspect-square min-w-0 shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-2xs tracking-tight text-muted-foreground outline-none",
-  "hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-  "aria-pressed:bg-state-active aria-pressed:font-semibold aria-pressed:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
-  "disabled:cursor-default disabled:opacity-60",
-  CONTROL_HOVER_TRANSITION,
-);
-
-const COMPACT_PROJECT_CELL_CLASS_NAME = cn(
-  "new-chat-tile flex min-w-0 shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl px-1.5 py-2 text-caption leading-tight tracking-tight text-muted-foreground outline-none",
-  "hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-  "aria-pressed:bg-state-active aria-pressed:font-semibold aria-pressed:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
-  "disabled:cursor-default disabled:opacity-60",
-  CONTROL_HOVER_TRANSITION,
-);
-
-const COMPACT_MACHINE_CHIP_CLASS_NAME = cn(
-  "new-chat-machine-chip inline-flex h-9 max-w-[11rem] min-w-0 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs text-muted-foreground outline-none",
-  "hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-  "aria-pressed:bg-state-active aria-pressed:font-semibold aria-pressed:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
-  "disabled:cursor-default disabled:opacity-60",
+  "new-chat-choice flex min-w-0 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm text-foreground outline-none",
+  "hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+  "aria-pressed:bg-state-active aria-pressed:font-medium aria-expanded:bg-state-active disabled:cursor-default disabled:opacity-60",
   CONTROL_HOVER_TRANSITION,
 );
 
@@ -264,61 +248,287 @@ export const NewChatDockPanel = memo(function NewChatDockPanel({
     runHostScoped(() => dock.select(selection));
   };
 
-  const whereAndNote = (
-    <>
-      <WhereLine
-        where={dock.where}
-        projectId={project.value}
-        projectless={projectless}
-        environment={environment}
-        worktreeOptions={worktree.options}
-        keepEditorFocus={keepEditorFocus}
-        onPick={pickWhere}
-        environmentProviderInputsSlot={environmentProviderInputsSlot}
-        machineProviderInputsSlot={machineProviderInputsSlot}
-        variant={variant}
-      />
-      {machineRouting ? (
-        <MachineRoutingControl {...machineRouting} onChange={pickRouting} />
-      ) : null}
-      <MachineSwitchNote
-        where={dock.where}
-        project={project}
-        environment={environment}
-        defaultThreadMachineId={dock.defaultThreadMachineId}
-        variant={variant}
-      />
-    </>
-  );
+  const [lane, setLane] = useState<"project" | "machine">("project");
+  const [searching, setSearching] = useState(false);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const targets = whereOptions(dock.where, projectless, environment);
+  const localHostId = environment.machines?.localDaemonHostId ?? null;
+
+  const choices = machineChoices({
+    where: dock.where,
+    automatic: machineRouting?.choice === "default",
+    rows: targets.rows ?? [],
+    hostless: targets.hostless,
+    onPickHost: (hostId) => pickWhere({ kind: "host", hostId }),
+    onPickHostless: (providerId) => pickWhere({ kind: "hostless", providerId }),
+    onSetup: (host) => environment.onRequestMachineSetup?.(host),
+  });
+
+  const selectedMachine = choices.find((choice) => choice.selected);
+
+  const selectedProject =
+    project.value === null
+      ? "No project"
+      : (names.get(project.value) ?? "Projects");
+
+  const machineLabel = selectedMachine?.name ?? targets.host?.name ?? "Machine";
+
+  const closeSearch = () => {
+    setSearching(false);
+
+    const editor = dockRef.current?.parentElement?.querySelector<HTMLElement>(
+      '[contenteditable="true"],textarea',
+    );
+
+    if (editor) editor.focus({ preventScroll: true });
+    else
+      requestAnimationFrame(() =>
+        dockRef.current
+          ?.querySelector<HTMLElement>("[data-find-destinations]")
+          ?.focus({ preventScroll: true }),
+      );
+  };
 
   return (
     <div
+      ref={dockRef}
       data-new-chat-dock=""
       data-new-chat-dock-variant={isCompactAbove ? "compact-above" : undefined}
-      className={
+      className={cn(
+        "@container/dock min-w-0 select-none",
         isCompactAbove
-          ? "@container/dock new-chat-glass omnyo-compact-new-chat-dock flex select-none flex-col gap-2.5 rounded-[20px] bg-(--material-raised) px-2.5 py-2.5 shadow-(--material-shadow-raised)"
-          : "@container/dock flex select-none flex-col gap-1.5 px-2 py-1.5"
-      }
+          ? "new-chat-glass omnyo-compact-new-chat-dock rounded-[20px] bg-(--material-raised) p-2.5 shadow-(--material-shadow-raised)"
+          : "pt-2",
+      )}
     >
-      <ProjectDock
-        rankedProjectIds={ranked}
-        names={names}
-        project={project}
-        keepEditorFocus={keepEditorFocus}
-        onPick={pickProject}
-        variant={variant}
-      />
-      {isCompactAbove ? (
-        <div className="flex flex-col gap-2 border-t border-border-hairline pt-2 empty:hidden">
-          {whereAndNote}
-        </div>
+      {searching ? (
+        <DestinationSearch
+          project={project}
+          choices={choices}
+          localHostId={localHostId}
+          disabled={targets.disabled}
+          close={closeSearch}
+          pickProject={(id) => {
+            pickProject(id);
+            setLane("project");
+          }}
+          pickMachine={(choice) => {
+            choice.pick();
+            setLane("machine");
+          }}
+        />
       ) : (
-        whereAndNote
+        <>
+          <div className="new-chat-switch">
+            <button
+              type="button"
+              aria-pressed={lane === "project"}
+              aria-label={`Choose project: ${selectedProject}`}
+              className={CELL_CLASS_NAME}
+              onMouseDown={keepEditorFocus}
+              onClick={() => setLane("project")}
+            >
+              {project.value ? (
+                <ProjectIcon
+                  projectId={project.value}
+                  className="size-4 shrink-0 rounded"
+                />
+              ) : (
+                <Icon name="Folder" className="size-4" aria-hidden />
+              )}
+              <span className="truncate">{selectedProject}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={lane === "machine"}
+              aria-label={`Choose machine: ${machineLabel}`}
+              className={CELL_CLASS_NAME}
+              onMouseDown={keepEditorFocus}
+              onClick={() => setLane("machine")}
+            >
+              <MachineChoiceIcon
+                choice={
+                  selectedMachine ??
+                  choices.find(
+                    (choice) => choice.row?.host.id === targets.host?.id,
+                  )
+                }
+                localHostId={localHostId}
+                className="size-4"
+              />
+              <span className="truncate">{machineLabel}</span>
+            </button>
+            <button
+              type="button"
+              data-find-destinations=""
+              aria-label="Search destinations"
+              className={CHIP_CLASS_NAME}
+              onClick={() => setSearching(true)}
+            >
+              <Icon name="Search" className="size-4" aria-hidden />
+            </button>
+          </div>
+          <div className="new-chat-columns" data-lane={lane}>
+            <ProjectDock
+              rankedProjectIds={ranked}
+              names={names}
+              project={project}
+              keepEditorFocus={keepEditorFocus}
+              onPick={pickProject}
+            />
+            <div className="new-chat-lane">
+              <div className="new-chat-heading">
+                <span>Machine</span>
+                <button
+                  type="button"
+                  className={CHIP_CLASS_NAME}
+                  aria-label="Find machine or project"
+                  onClick={() => setSearching(true)}
+                >
+                  <Icon name="Search" className="size-3.5" aria-hidden />
+                </button>
+              </div>
+              <MachineMenu
+                choices={choices}
+                localHostId={localHostId}
+                loading={targets.rows === null}
+                disabled={targets.disabled}
+                keepEditorFocus={keepEditorFocus}
+              />
+              <WhereLine
+                targets={targets}
+                where={dock.where}
+                projectId={project.value}
+                worktreeOptions={worktree.options}
+                keepEditorFocus={keepEditorFocus}
+                onPick={pickWhere}
+                environmentProviderInputsSlot={environmentProviderInputsSlot}
+                machineProviderInputsSlot={machineProviderInputsSlot}
+                variant={variant}
+              />
+              {machineRouting ? (
+                <MachineRoutingControl
+                  {...machineRouting}
+                  onChange={pickRouting}
+                />
+              ) : null}
+              <MachineSwitchNote
+                where={dock.where}
+                project={project}
+                environment={environment}
+                defaultThreadMachineId={dock.defaultThreadMachineId}
+                variant={variant}
+              />
+            </div>
+          </div>
+        </>
       )}
     </div>
   );
 });
+
+function DestinationSearch({
+  project,
+  choices,
+  localHostId,
+  disabled,
+  close,
+  pickProject,
+  pickMachine,
+}: {
+  project: NewThreadProjectConfig;
+  choices: MachineChoice[];
+  localHostId: string | null;
+  disabled: boolean;
+  close: () => void;
+  pickProject: (id: string | null) => void;
+  pickMachine: (choice: MachineChoice) => void;
+}) {
+  return (
+    <Command className="h-auto bg-transparent" label="Search destinations" loop>
+      <div className="flex items-center [&>div]:min-w-0 [&>div]:flex-1">
+        <CommandInput
+          autoFocus
+          aria-label="Search projects or machines"
+          placeholder="Search projects or machines…"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          }}
+        />
+        <button
+          type="button"
+          data-end-destination-search=""
+          className={CHIP_CLASS_NAME}
+          aria-label="Return to message"
+          onClick={close}
+        >
+          <Icon name="X" aria-hidden className="size-4" />
+        </button>
+      </div>
+      <CommandList className="new-chat-results">
+        <CommandEmpty>No matching projects or machines.</CommandEmpty>
+        <CommandGroup heading="Projects">
+          {project.projects.map(({ id, name }) => (
+            <CommandItem
+              key={id}
+              value={`project-${id}`}
+              keywords={[name]}
+              disabled={project.disabled}
+              onSelect={() => {
+                close();
+                pickProject(id);
+              }}
+            >
+              <ProjectIcon projectId={id} className="size-4 shrink-0 rounded" />
+              <span className="truncate">{name}</span>
+              {project.value === id && (
+                <Icon aria-hidden name="Check" className="ml-auto" />
+              )}
+            </CommandItem>
+          ))}
+          {project.allowNoProject && (
+            <CommandItem
+              value="No project"
+              disabled={project.disabled}
+              onSelect={() => {
+                close();
+                pickProject(null);
+              }}
+            >
+              <Icon name="Folder" aria-hidden />
+              No project
+            </CommandItem>
+          )}
+        </CommandGroup>
+        <CommandGroup heading="Machines">
+          {choices.map((choice) => (
+            <CommandItem
+              key={choice.key}
+              value={choice.key}
+              keywords={[choice.name, machineDescription(choice) ?? ""]}
+              disabled={disabled || choice.disabled}
+              onSelect={() => {
+                close();
+                pickMachine(choice);
+              }}
+            >
+              <MachineChoiceIcon
+                choice={choice}
+                localHostId={localHostId}
+                className="size-4"
+              />
+              <span className="truncate">{choice.name}</span>
+              <MachineState choice={choice} />
+            </CommandItem>
+          ))}
+        </CommandGroup>
+      </CommandList>
+    </Command>
+  );
+}
 
 export const NewChatDock = memo(function NewChatDock({
   dock,
@@ -365,14 +575,7 @@ export const NewChatDock = memo(function NewChatDock({
     },
   );
 
-  if (!dock)
-    return (
-      <div onKeyDownCapture={captureProject} className="min-w-0">
-        {children}
-      </div>
-    );
-
-  if (placement === "external") {
+  if (!dock || placement === "external") {
     return (
       <div onKeyDownCapture={captureProject} className="min-w-0">
         {children}
@@ -420,44 +623,70 @@ function ProjectDock({
   project,
   keepEditorFocus,
   onPick,
-  variant = "default",
 }: {
   rankedProjectIds: readonly string[];
   names: ReadonlyMap<string, string>;
   project: NewThreadProjectConfig;
   keepEditorFocus: KeepEditorFocus;
   onPick: (projectId: string | null) => void;
-  variant?: NewChatDockVariant;
 }) {
   const inRouter = useInRouterContext();
-  const isCompactAbove = variant === "compact-above";
-  const { cells, moreShows } = dockCells(rankedProjectIds, project.value);
 
-  const moreLabel =
-    moreShows === null
-      ? "More"
-      : moreShows.kind === "no-project"
-        ? "No project"
-        : (names.get(moreShows.projectId) ?? "Project");
-
-  const tileClassName = isCompactAbove
-    ? COMPACT_PROJECT_CELL_CLASS_NAME
-    : CELL_CLASS_NAME;
-
-  const renderTile = (projectId: string) => (
-    <ProjectIcon
-      projectId={projectId}
-      className={isCompactAbove ? "size-9 rounded-[10px]" : "size-8 rounded-lg"}
-    />
+  const displayed = visibleProjectIds(
+    rankedProjectIds,
+    project.value && names.has(project.value) ? project.value : null,
   );
 
   return (
-    <div
-      role="group"
-      aria-label="Projects"
-      className="flex flex-wrap justify-center gap-1"
-    >
-      {cells.map((projectId) => {
+    <div role="group" aria-label="Projects" className="new-chat-lane">
+      <div className="new-chat-heading">
+        <span>Projects</span>
+        <ProjectSelector
+          projects={project.projects}
+          value={project.value}
+          onChange={onPick}
+          allowNoProject={project.allowNoProject ?? false}
+          createProject={project.createProject}
+          disabled={project.disabled}
+          isLoading={project.isLoading}
+          trigger={{
+            kind: "custom",
+            element: (
+              <button
+                type="button"
+                aria-label="Browse all projects"
+                disabled={project.disabled}
+                className={CHIP_CLASS_NAME}
+              >
+                <Icon name="Search" className="size-3.5" aria-hidden />
+                All {names.size}
+              </button>
+            ),
+          }}
+        />
+      </div>
+      {project.value === null && project.allowNoProject && (
+        <button
+          type="button"
+          className={CELL_CLASS_NAME}
+          aria-pressed="true"
+          disabled={project.disabled}
+          onMouseDown={keepEditorFocus}
+          onClick={() => onPick(null)}
+        >
+          <Icon name="Folder" className="size-4 shrink-0" aria-hidden /> No
+          project <Icon name="Check" className="ml-auto size-4" aria-hidden />
+        </button>
+      )}
+      {displayed.length === 0 && (
+        <span
+          role="status"
+          className="px-2.5 py-2 text-sm text-muted-foreground"
+        >
+          {project.isLoading ? "Loading projects…" : "No projects yet."}
+        </span>
+      )}
+      {displayed.map((projectId) => {
         const projectName = names.get(projectId) ?? "Project";
 
         return (
@@ -470,10 +699,20 @@ function ProjectDock({
                 disabled={project.disabled}
                 onMouseDown={keepEditorFocus}
                 onClick={() => onPick(projectId)}
-                className={tileClassName}
+                className={CELL_CLASS_NAME}
               >
-                {renderTile(projectId)}
-                <span className="max-w-full truncate">{projectName}</span>
+                <ProjectIcon
+                  projectId={projectId}
+                  className="size-4.5 shrink-0 rounded-md"
+                />
+                <span className="min-w-0 truncate">{projectName}</span>
+                {project.value === projectId && (
+                  <Icon
+                    aria-hidden
+                    name="Check"
+                    className="ml-auto size-4 shrink-0"
+                  />
+                )}
               </button>
             </ContextMenuTrigger>
             <ContextMenuContent
@@ -507,48 +746,6 @@ function ProjectDock({
           </ContextMenu>
         );
       })}
-      <ProjectSelector
-        projects={project.projects}
-        value={project.value}
-        onChange={onPick}
-        allowNoProject={project.allowNoProject ?? false}
-        createProject={project.createProject}
-        disabled={project.disabled}
-        isLoading={project.isLoading}
-        trigger={{
-          kind: "custom",
-          element: (
-            <button
-              type="button"
-              aria-label={`More projects: ${moreLabel}`}
-              aria-pressed={moreShows !== null}
-              disabled={project.disabled}
-              className={tileClassName}
-            >
-              {moreShows === null ? (
-                <span
-                  className={
-                    isCompactAbove
-                      ? "grid size-9 place-items-center rounded-[10px] bg-surface-recessed"
-                      : "grid size-8 place-items-center rounded-lg bg-surface-recessed"
-                  }
-                >
-                  <Icon name="ChevronDown" className="size-4" aria-hidden />
-                </span>
-              ) : (
-                renderTile(
-                  moreShows.kind === "project"
-                    ? moreShows.projectId
-                    : PERSONAL_PROJECT_ID,
-                )
-              )}
-              <span className="max-w-full truncate" title={moreLabel}>
-                {moreLabel}
-              </span>
-            </button>
-          ),
-        }}
-      />
     </div>
   );
 }
@@ -642,8 +839,7 @@ function whereOptions(
 function WhereLine({
   where,
   projectId,
-  projectless,
-  environment,
+  targets,
   worktreeOptions,
   keepEditorFocus,
   onPick,
@@ -653,8 +849,7 @@ function WhereLine({
 }: {
   where: NewChatWhere;
   projectId: string | null;
-  projectless: boolean;
-  environment: NewThreadEnvironmentConfig;
+  targets: ReturnType<typeof whereOptions>;
   worktreeOptions: readonly ReuseThreadOption[];
   keepEditorFocus: KeepEditorFocus;
   onPick: (pick: WherePick) => void;
@@ -669,82 +864,66 @@ function WhereLine({
     newWorktreeAvailable,
     otherProviders,
     selectedProvider,
-    rows,
-    hostless,
     disabled,
-  } = whereOptions(where, projectless, environment);
+  } = targets;
 
   return (
-    <>
-      <MachineMenu
-        where={where}
-        automatic={environment.machineRouting?.choice === "default"}
-        rows={rows}
-        localHostId={environment.machines?.localDaemonHostId ?? null}
-        hostless={hostless}
-        disabled={disabled}
-        keepEditorFocus={keepEditorFocus}
-        onPickHost={(hostId) => onPick({ kind: "host", hostId })}
-        onPickHostless={(providerId) =>
-          onPick({ kind: "hostless", providerId })
-        }
-        onSetup={(target) => environment.onRequestMachineSetup?.(target)}
-        variant={variant}
-      />
-      <div
-        data-new-chat-where=""
-        className={cn(
-          "flex flex-wrap items-center justify-center empty:hidden",
-          isCompactAbove ? "gap-1.5" : "gap-1",
-        )}
-      >
-        {!projectless && host !== null && projectId !== null ? (
-          <>
-            <WorkspaceMenu
-              projectId={projectId}
-              host={host}
-              workspace={where.workspace}
-              worktreeOptions={worktreeOptions}
-              newWorktreeAvailable={newWorktreeAvailable}
-              otherProviders={otherProviders}
+    <div
+      data-new-chat-where=""
+      className={cn(
+        "new-chat-workspace flex flex-wrap items-center empty:hidden",
+        isCompactAbove ? "gap-1.5" : "gap-1",
+      )}
+    >
+      {host !== null && projectId !== null ? (
+        <>
+          <span className="w-full px-2 text-xs text-muted-foreground">
+            Workspace
+          </span>
+          <WorkspaceMenu
+            projectId={projectId}
+            host={host}
+            workspace={where.workspace}
+            worktreeOptions={worktreeOptions}
+            newWorktreeAvailable={newWorktreeAvailable}
+            otherProviders={otherProviders}
+            disabled={disabled}
+            onPick={(workspace) => onPick({ kind: "workspace", workspace })}
+            variant={variant}
+          />
+          {newWorktreeAvailable ? (
+            <button
+              type="button"
+              aria-pressed={where.workspace.kind === "new-worktree"}
               disabled={disabled}
-              onPick={(workspace) => onPick({ kind: "workspace", workspace })}
-              variant={variant}
-            />
-            {newWorktreeAvailable ? (
-              <button
-                type="button"
-                aria-pressed={where.workspace.kind === "new-worktree"}
-                disabled={disabled}
-                onMouseDown={keepEditorFocus}
-                onClick={() =>
-                  onPick({
-                    kind: "workspace",
-                    workspace:
-                      where.workspace.kind === "new-worktree"
-                        ? { kind: "checkout" }
-                        : { kind: "new-worktree" },
-                  })
-                }
-                className={
-                  isCompactAbove ? COMPACT_CHIP_CLASS_NAME : CHIP_CLASS_NAME
-                }
-              >
-                <Icon name="GitBranch" className="size-3.5" aria-hidden />
-                New worktree
-              </button>
-            ) : null}
-          </>
-        ) : null}
-        {selectedProvider !== undefined && selectedProvider.inputs !== null
-          ? environmentProviderInputsSlot
-          : null}
-        {selectedProvider?.machineInputs !== undefined &&
-        selectedProvider.machineInputs !== null
-          ? machineProviderInputsSlot
-          : null}
-      </div>
-    </>
+              onMouseDown={keepEditorFocus}
+              onClick={() =>
+                onPick({
+                  kind: "workspace",
+                  workspace:
+                    where.workspace.kind === "new-worktree"
+                      ? { kind: "checkout" }
+                      : { kind: "new-worktree" },
+                })
+              }
+              className={
+                isCompactAbove ? COMPACT_CHIP_CLASS_NAME : CHIP_CLASS_NAME
+              }
+            >
+              <Icon name="GitBranch" className="size-3.5" aria-hidden />
+              New worktree
+            </button>
+          ) : null}
+        </>
+      ) : null}
+      {selectedProvider !== undefined && selectedProvider.inputs !== null
+        ? environmentProviderInputsSlot
+        : null}
+      {selectedProvider?.machineInputs !== undefined &&
+      selectedProvider.machineInputs !== null
+        ? machineProviderInputsSlot
+        : null}
+    </div>
   );
 }
 
@@ -827,42 +1006,24 @@ function machineDescription(choice: MachineChoice) {
     : (label ?? choice.detail ?? undefined);
 }
 
-function MachineMenu({
+function machineChoices({
   where,
   automatic,
   rows,
-  localHostId,
   hostless,
-  disabled,
-  keepEditorFocus,
   onPickHost,
   onPickHostless,
   onSetup,
-  variant = "default",
 }: {
   where: NewChatWhere;
   automatic: boolean;
-  rows: readonly NewChatMachineOption[] | null;
-  localHostId: string | null;
+  rows: readonly NewChatMachineOption[];
   hostless: readonly NewChatHostlessProvider[];
-  disabled: boolean;
-  keepEditorFocus: KeepEditorFocus;
   onPickHost: (hostId: string) => void;
   onPickHostless: (providerId: string) => void;
   onSetup: (host: Host) => void;
-  variant?: NewChatDockVariant;
-}) {
-  const isCompactAbove = variant === "compact-above";
-
-  if (rows === null) {
-    return (
-      <span role="status" className="self-center text-xs text-muted-foreground">
-        Loading machines…
-      </span>
-    );
-  }
-
-  const choices: MachineChoice[] = [
+}): MachineChoice[] {
+  return [
     ...rows.map((row): MachineChoice => {
       const selected =
         !automatic &&
@@ -899,6 +1060,53 @@ function MachineMenu({
       };
     }),
   ];
+}
+
+function MachineState({ choice }: { choice: MachineChoice }) {
+  if (choice.selected)
+    return (
+      <Icon name="Check" aria-hidden className="ml-auto size-4 shrink-0" />
+    );
+
+  if (!choice.detail) return null;
+
+  const label =
+    choice.row?.state === "setup"
+      ? "Set up"
+      : choice.row?.state === "offline"
+        ? "Offline"
+        : "Unavailable";
+
+  return (
+    <span
+      aria-hidden
+      className="ml-auto shrink-0 text-xs text-muted-foreground"
+    >
+      {label}
+    </span>
+  );
+}
+
+function MachineMenu({
+  choices,
+  localHostId,
+  loading,
+  disabled,
+  keepEditorFocus,
+}: {
+  choices: MachineChoice[];
+  localHostId: string | null;
+  loading: boolean;
+  disabled: boolean;
+  keepEditorFocus: KeepEditorFocus;
+}) {
+  if (loading) {
+    return (
+      <span role="status" className="self-center text-xs text-muted-foreground">
+        Loading machines…
+      </span>
+    );
+  }
 
   if (!choices.length) {
     return (
@@ -916,30 +1124,13 @@ function MachineMenu({
   const overflow = choices.slice(visible.length);
   const hiddenSelection = overflow.find((choice) => choice.selected);
 
-  const itemClassName = isCompactAbove
-    ? COMPACT_MACHINE_CHIP_CLASS_NAME
-    : CELL_CLASS_NAME;
-
-  const iconClassName = isCompactAbove ? "size-4" : "size-5";
-
-  const labelClassName = isCompactAbove
-    ? "min-w-0 truncate"
-    : "max-w-full truncate";
-
   return (
-    <div
-      role="group"
-      aria-label="Machines"
-      className={cn(
-        "flex flex-wrap justify-center",
-        isCompactAbove ? "gap-1.5" : "gap-1",
-      )}
-    >
+    <div role="group" aria-label="Machines">
       {visible.map((choice) => (
         <button
           key={choice.key}
           type="button"
-          className={itemClassName}
+          className={CELL_CLASS_NAME}
           aria-label={`Machine: ${choice.name}`}
           aria-description={machineDescription(choice)}
           aria-pressed={choice.selected}
@@ -950,16 +1141,17 @@ function MachineMenu({
           <MachineChoiceIcon
             localHostId={localHostId}
             choice={choice}
-            className={iconClassName}
+            className="size-4 shrink-0"
           />
           <span
-            className={labelClassName}
+            className="min-w-0 truncate"
             title={[choice.name, machineDescription(choice)]
               .filter(Boolean)
               .join(" · ")}
           >
             {choice.name}
           </span>
+          <MachineState choice={choice} />
         </button>
       ))}
       {overflow.length > 0 ? (
@@ -967,7 +1159,7 @@ function MachineMenu({
           <DropdownMenuTrigger asChild disabled={disabled}>
             <button
               type="button"
-              className={itemClassName}
+              className={CELL_CLASS_NAME}
               aria-label={
                 hiddenSelection
                   ? `More machines: ${hiddenSelection.name}`
@@ -982,9 +1174,9 @@ function MachineMenu({
               <MachineChoiceIcon
                 localHostId={localHostId}
                 choice={hiddenSelection}
-                className={iconClassName}
+                className="size-4 shrink-0"
               />
-              <span className={labelClassName}>
+              <span className="min-w-0 truncate">
                 {hiddenSelection?.name ?? "More"}
               </span>
             </button>
@@ -992,7 +1184,7 @@ function MachineMenu({
           <DropdownMenuContent
             align="center"
             mobileTitle="Machine"
-            className="min-w-60"
+            className="max-w-[min(90vw,28rem)] min-w-60"
           >
             {overflow.map((choice) => (
               <DropdownMenuItem
@@ -1008,7 +1200,7 @@ function MachineMenu({
                 />
                 <span className="min-w-0 flex-1 truncate">{choice.name}</span>
                 {choice.detail ? (
-                  <span className="text-xs text-subtle-foreground">
+                  <span className="max-w-40 truncate text-xs text-subtle-foreground">
                     {choice.detail}
                   </span>
                 ) : null}

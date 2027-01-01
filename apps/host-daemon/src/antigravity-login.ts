@@ -8,6 +8,7 @@ import {
   type AntigravityLoginResult,
 } from "@omnyo/domain";
 import {
+  hasInteractiveWindowsSession,
   resolveExecutable,
   sanitizeInheritedChildProcessEnv,
 } from "@omnyo/process-utils";
@@ -75,7 +76,13 @@ export class AntigravityLogin {
           };
 
           this.active = attempt;
-          this.launch(attempt, "status");
+          void hasInteractiveWindowsSession().then((allowed) => {
+            if (this.active !== attempt) return;
+
+            if (!allowed)
+              return this.finish(attempt, "interactive_session_required");
+            this.launch(attempt, "status");
+          });
         });
       } catch {
         return { status: "unavailable" };
