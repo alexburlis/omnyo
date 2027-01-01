@@ -134,6 +134,128 @@ export async function ChartHint() {
   }
 }
 
+export async function ShortWorkspace() {
+  return workspaceLayers(true);
+}
+
+export async function WorkspaceOverlays() {
+  return workspaceLayers(false);
+}
+
+async function workspaceLayers(short) {
+  const { Scene } = await import("../.ladle/playground/scene");
+  const { DEFAULTS } = await import("../.ladle/playground/settings");
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "position:fixed;inset:0";
+  const root = createRoot(host);
+  const samples = [];
+
+  async function panel(selector) {
+    for (let i = 0; i < 100 && !document.querySelector(selector); i++)
+      await nextFrame();
+    await settle();
+    const surface = document.querySelector(selector);
+
+    if (!surface || host.contains(surface))
+      throw new Error("Missing portaled workspace layer " + selector);
+    samples.push(window.inspectGeometry(surface));
+
+    return surface;
+  }
+
+  async function dismiss(surface) {
+    surface.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    for (let i = 0; i < 80 && surface.isConnected; i++) await nextFrame();
+    await settle();
+
+    if (surface.isConnected) throw new Error("Workspace overlay did not close");
+  }
+
+  function open(selector) {
+    const button = document.querySelector(selector);
+    assertReachable(button);
+    button.focus();
+    button.click();
+  }
+
+  try {
+    root.render(
+      <TooltipProvider>
+        <Scene
+          settings={DEFAULTS}
+          composer="inbox"
+          example="pilot"
+          compactLayout
+          replay={0}
+          glanceToggle={0}
+          sidebarToggle={0}
+        />
+      </TooltipProvider>,
+    );
+    await settle();
+
+    if (short) {
+      open('[data-summary="Goal"]');
+      const surface = await panel('[role="dialog"]');
+      assertReachable(surface.querySelector("button"));
+      await dismiss(surface);
+
+      return samples;
+    }
+
+    const row = host.querySelector('[data-sidebar-thread-id="2"]');
+    assertReachable(row);
+    const { x, y } = row.getBoundingClientRect();
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        clientX: x + 24,
+        clientY: y + 8,
+      }),
+    );
+    await dismiss(await panel('[role="menu"]'));
+
+    for (const selector of [
+      '[data-summary="Goal"]',
+      'button[aria-label="Add context"]',
+      'button[aria-label="Expand preview"]',
+    ]) {
+      const trigger = host.querySelector(selector);
+      trigger.scrollIntoView({ block: "center" });
+      await settle();
+      open(selector);
+      const surface = await panel('[role="dialog"]');
+      assertReachable(surface.querySelector("button"));
+      await dismiss(surface);
+    }
+
+    open('button[aria-label="New chat"]');
+    const dialog = await panel(".nc-dialog");
+    open('.nc-dialog button[aria-label="More chat options"]');
+    const nested = await panel(".nc-menu");
+    assertReachable(nested.querySelector("button"));
+    await dismiss(nested);
+
+    if (!dialog.isConnected) throw new Error("Dismissed both layers");
+    await dismiss(dialog);
+
+    return samples;
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+}
+
 export async function Playground() {
   const { Preview } = await import("../.ladle/playground/preview");
   const host = document.body.appendChild(document.createElement("div"));

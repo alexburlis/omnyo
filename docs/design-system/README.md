@@ -19,10 +19,33 @@ detail behind them. When the two disagree, the code is right; fix the page.
 
 Run `pnpm design:play` from the repository root and open
 [the playground](http://127.0.0.1:61019/). This starts a loopback-only Vite
-server with hot reload. The same editor is in **Start here → Playground**
-in the [component catalog](../../apps/app/.ladle/catalog/README.md).
+server that bundles the UI for local and managed previews. Saving a source
+change queues a rebuild. The editor reloads automatically when it succeeds.
+The selected design and device stay in the URL. Sample conversations reset.
 
-1. A fresh preview opens with the Onyx glass composer over a transit map.
+**Live** means the page matches the latest successful build. **Updating**
+keeps the previous preview available while the build waits or runs.
+**Build failed** leaves that preview open until the next successful edit.
+**Disconnected** means the connection dropped. A **Static build** is a
+snapshot without automatic updates.
+
+- **Current app** opens by default. It mounts the app's route tree, styles,
+  sidebar plugins, timeline and composer against local sample data. Select
+  a chat, change device size or open Settings to inspect the UI. The
+  preview follows this checkout, including uncommitted changes saved to disk.
+  It never updates Git or connects to a coordinator. Actions that need a
+  real server and native desktop integrations are unavailable.
+- **[Prototype](http://127.0.0.1:61019/?composer=inbox&case=pilot)** keeps the experimental
+  icon rail, usage footer and design controls. Open the [chat workspace guide](chat-workspace.md) for all 128 interaction cases. Switch between views to compare
+  them. The controls below apply to this view. Saved scenario links still
+  open here. The same editor is in **Start here → Playground** in the
+  [component catalog](../../apps/app/.ladle/catalog/README.md).
+
+For changes to the current app, edit production components. Keep sample
+responses in the shared story fixtures. Use a prototype only for deliberate
+design variations.
+
+1. A fresh prototype opens with the Onyx glass composer over a transit map.
    Scroll the chat to see the colours change beneath the composer or select
    **Latest** to reach the last message. Adjust composer blur, opacity and
    reflection, header blur, and the opacity and blur of menus and toasts.
@@ -69,6 +92,28 @@ in the [component catalog](../../apps/app/.ladle/catalog/README.md).
 The preview changes only the sample. It cannot change a saved theme, send a
 chat, write source or publish a release. It renders browser menus. macOS
 controls native menu layout and timing.
+
+### Inbox flows
+
+Open [Inbox flows](http://127.0.0.1:61019/?composer=inbox) or choose it
+under **Glass → Scenarios**. The conversation and sidebar share local sample
+data. Reload the page to start over. Nothing is sent to a bot or saved to a
+real chat.
+
+- **Reply in place.** Answer the Sentry question or type a reply. The same
+  conversation stays open while its row moves from Needs you to Bots. For a
+  normal chat, try Retry failed uploads. Its row moves to Working.
+- **Follow a run.** Replies and retries finish after eight seconds. Before
+  then, try **Ask again**, **Wait**, **Fail** or **Finish**. A new question
+  or failure moves the same row back to Needs you. Resume a wait or retry a
+  failure. Bots keeps the full run list across projects.
+- **Read a result.** Open another conversation before a run finishes. Its
+  result gets a green dot. Opening the row clears it. Mark a result unread
+  or move it to Shelf. Working, Waiting and Shelf start collapsed.
+- **Browse Chats.** Ordinary conversations appear newest activity first with
+  their times visible. Reading, shelving and restoring preserve that order.
+  Switch projects or search to narrow the list. Use **Archived** in Chats or
+  Bots to find and restore archived items.
 
 ## Change a shared default
 

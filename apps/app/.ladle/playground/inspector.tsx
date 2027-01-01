@@ -9,6 +9,7 @@ import type { NotificationDemo } from "./notifications";
 import {
   BASIC_SAMPLES,
   STRESS_SAMPLES,
+  workspaceExamples,
   SCENARIO_NOTES,
   COMPOSER_SAMPLES,
   type ComposerSample,
@@ -294,6 +295,8 @@ function GlanceCompare({
 }
 
 export function Inspector({
+  example,
+  onExample,
   settings,
   update,
   composer,
@@ -304,6 +307,8 @@ export function Inspector({
 }: EditorProps & {
   composer: ComposerSample;
   onComposer: (sample: ComposerSample) => void;
+  example: string;
+  onExample: (value: string) => void;
   sample: NotificationDemo;
   onToast: (demo: NotificationDemo) => void;
   onToggleGlance: () => void;
@@ -369,6 +374,22 @@ export function Inspector({
                     </div>
                   </div>
                 ))}
+                {composer === "inbox" && (
+                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    Workspace state
+                    <select
+                      value={example}
+                      onChange={(event) => onExample(event.target.value)}
+                      className="w-full rounded-md border border-border bg-background p-2 text-foreground"
+                    >
+                      {Object.entries(workspaceExamples).map(([key, title]) => (
+                        <option key={key} value={key}>
+                          {title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 {Object.hasOwn(SCENARIO_NOTES, composer) ? (
                   <p className="lab-note">
                     {SCENARIO_NOTES[composer as keyof typeof SCENARIO_NOTES]}
@@ -382,10 +403,14 @@ export function Inspector({
                 )}
               </section>
             )}
-            <p className="lab-note">{notes[section]}</p>
+            <p className="lab-note">
+              {composer === "inbox" && section === "Glass"
+                ? "Press N in the preview to write a message. Open Knock Twice pilot for the recording review. Changing workspace state resets sample data."
+                : notes[section]}
+            </p>
             {section === "Motion" && (
               <GlanceCompare
-                disabled={composer === "empty"}
+                disabled={composer === "empty" || composer === "inbox"}
                 settings={settings}
                 update={update}
                 onToggleGlance={onToggleGlance}

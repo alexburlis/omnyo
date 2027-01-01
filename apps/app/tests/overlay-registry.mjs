@@ -256,6 +256,25 @@ export const overlayRegistry = [
     activateLast: "click",
   },
   {
+    id: "WorkspaceOverlays",
+    kind: "flow",
+    viewports: [[1120, 760, 1]],
+    sites: [
+      "apps/app/.ladle/playground/inbox-list.tsx#Row ContextMenuContent",
+      "apps/app/.ladle/playground/new-chat.tsx#NewChat DialogContent",
+      "apps/app/.ladle/playground/new-chat.tsx#NewChat PopoverContent",
+      "apps/app/.ladle/playground/reply.tsx#Recording DialogContent",
+      "apps/app/.ladle/playground/reply.tsx#ReplyTool PopoverContent",
+      "apps/app/.ladle/playground/reply.tsx#Progress PopoverContent",
+    ],
+  },
+  {
+    id: "ShortWorkspace",
+    kind: "flow",
+    viewports: [[1080, 524, 1]],
+    sites: ["apps/app/.ladle/playground/reply.tsx#Progress DialogContent"],
+  },
+  {
     id: "Playground",
     kind: "flow",
     viewports: [[1120, 760, 1]],

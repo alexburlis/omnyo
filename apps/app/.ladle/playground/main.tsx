@@ -2,7 +2,6 @@ import { createRoot } from "react-dom/client";
 import "@omnyo/shared-ui/icon-extended";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { Playground } from "./playground";
-import { Preview } from "./preview";
 import iconUrl from "../../public/favicon-32x32-dev.png?inline";
 import "./standalone.css";
 
@@ -20,8 +19,10 @@ if (!root) throw new Error("Missing playground root");
 
 const frame = new URLSearchParams(location.search).has("scene");
 
+const Preview = frame ? (await import("./preview")).Preview : null;
+
 createRoot(root).render(
   <TooltipProvider>
-    {frame ? <Preview standalone /> : <Playground standalone />}
+    {Preview ? <Preview standalone /> : <Playground standalone />}
   </TooltipProvider>,
 );
