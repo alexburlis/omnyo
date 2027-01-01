@@ -246,7 +246,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   flex: none;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
+  gap: calc(var(--spacing) * 0.5);
 }
 .ct-rail {
   position: relative;
@@ -282,7 +282,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   :is(.ct-row, .ctf-row-main, .ctf-kid-row)
     > :is(.ct-row-link[data-sidebar-thread-id], .ctf-row-link, .ctf-kid) {
     position: static;
-    padding-inline-end: 9px;
+    padding-inline-end: calc(var(--spacing) * 2.25);
   }
   :is(.ct-row-link, .ctf-row-link, .ctf-kid)
     > :is(.ct-age-slot, .ct-remote-machine, .ctf-row-mark) {
@@ -419,7 +419,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 }
 .ct-item[data-kind="section"]:not([data-first]),
 .ctf-cluster + .ctf-cluster {
-  padding-block-start: 12px;
+  padding-block-start: calc(var(--spacing) * 3);
 }
 .ct-project {
   display: flex;
@@ -537,7 +537,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   transform: rotate(90deg);
 }
 .ct-section {
-  gap: 4px;
+  gap: var(--spacing);
   min-height: 28px;
   padding: 0 var(--ct-edge);
   border-radius: 8px;
@@ -1599,7 +1599,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
   max-width: 100%;
 }
 .ctf-kids-list {
-  margin-block-end: 4px;
+  margin-block-end: var(--spacing);
   margin-inline-start: calc(var(--ct-leading) + 9px);
   --ct-text: calc(var(--ct-leading) + 24px);
 }
@@ -1648,7 +1648,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 }
 .ctf-parent-clock {
   color: var(--muted-foreground);
-  padding: 2px;
+  padding: calc(var(--spacing) * 0.5);
 }
 .ctf-kid-status {
   overflow: hidden;
@@ -2021,7 +2021,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ctf-progress-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: calc(var(--spacing) * 2.5);
   margin: -4px var(--ct-edge) 5px var(--ct-text);
 }
 .ctf-progress-count {
@@ -2363,7 +2363,7 @@ html[data-reduced-transparency="true"] .ct-list-frame::before,
 .ct-departure {
   z-index: 1;
   display: block;
-  padding-inline: 12px;
+  padding-inline: calc(var(--spacing) * 3);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

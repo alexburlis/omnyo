@@ -214,7 +214,6 @@ apps/app/src/components/thread/timeline/TurnGitPill.tsx#TurnGitPill PopoverConte
 apps/app/src/components/thread/timeline/TurnGitPill.tsx#TurnGitPushRow ContextMenuContent
 apps/app/src/components/thread/timeline/message-actions.tsx#MessageDesktopContextMenu ContextMenuContent
 apps/app/src/components/thread/toc/ThreadTableOfContents.tsx#ThreadTableOfContents ResponsiveDrawerShell
-apps/app/src/components/thread/toc/ThreadTableOfContents.tsx#ThreadTableOfContents TooltipContent
 apps/app/src/components/thread/toc/ThreadTableOfContents.tsx#TocPanelContents ContextMenuContent
 apps/app/src/components/tools/PluginDetail.tsx#PluginLocalSource TooltipContent
 apps/app/src/components/tools/plugin-detail-table.tsx#PluginDetailGlyph TooltipContent

@@ -50,11 +50,6 @@
   }
 }
 
-[data-chat-scroll-under]:has([data-sticky-user-message][data-state="open"])
-  .chat-page-header[data-scrolled="true"]::before {
-  background: var(--material-header-tint);
-}
-
 /* Extend the split group's clip to the title. Its padding keeps the inspector
  * and resize handle in place. Only the first panel contains the transcript. */
 [data-chat-scroll-under] [data-chat-header] + [data-split-resize-grid-root] {
@@ -81,51 +76,10 @@
     & > div {
       padding-top: var(--chat-scroll-inset);
     }
-
-    & [data-sticky-user-message] {
-      top: var(--chat-scroll-inset);
-    }
   }
 
   & > [data-bottom-anchored-scroll] > [data-scroll-overlay] {
     margin-top: var(--chat-scroll-inset);
-  }
-}
-
-@media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
-  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-    [data-chat-scroll-under]
-      [data-sticky-user-message][data-state="open"]
-      > [data-sticky-user-strip] {
-      background: transparent;
-
-      &::before {
-        content: "";
-        position: absolute;
-        inset: 0 0 -1rem 0;
-        z-index: -1;
-        pointer-events: none;
-        background: var(--material-header-tint);
-        -webkit-backdrop-filter: var(--material-header-filter);
-        backdrop-filter: var(--material-header-filter);
-        -webkit-mask-image: linear-gradient(
-          to bottom,
-          black 0%,
-          black 64%,
-          transparent 100%
-        );
-        mask-image: linear-gradient(
-          to bottom,
-          black 0%,
-          black 64%,
-          transparent 100%
-        );
-      }
-
-      & > [data-overflow-fade="below"] {
-        display: none;
-      }
-    }
   }
 }
 
@@ -165,20 +119,6 @@
     background: color-mix(in oklab, var(--canvas) 80%, transparent);
     -webkit-backdrop-filter: blur(20px) saturate(180%);
     backdrop-filter: blur(20px) saturate(180%);
-  }
-
-  html[data-native-platform="ios"]
-    :is(
-      [data-app-page-header][data-scroll-under][data-scrolled],
-      [data-toolbar-scrolled] [data-app-page-header][data-scroll-under]
-    ):has(
-      ~ [data-toolbar-scroll-edge]
-        [data-sticky-user-message][data-state="open"],
-      ~ *
-        [data-toolbar-scroll-edge]
-        [data-sticky-user-message][data-state="open"]
-    ) {
-    border-bottom-color: transparent;
   }
 
   @media (prefers-reduced-transparency: reduce) {

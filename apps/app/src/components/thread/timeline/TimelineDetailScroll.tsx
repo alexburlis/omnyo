@@ -1,4 +1,4 @@
-import { createContext, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -7,8 +7,6 @@ import {
 } from "../../ui/detail-scroll-size.js";
 import { useStickyBottomScroll } from "./useStickyBottomScroll.js";
 import { useScrollOverflowState } from "./useScrollOverflowState.js";
-
-export const InsideTimelineDetailScrollContext = createContext(false);
 
 interface TimelineDetailScrollProps {
   size: DetailScrollSize;
@@ -73,11 +71,7 @@ export function TimelineDetailScroll({
           aria-hidden
           className="-mb-px h-px w-full"
         />
-        <div ref={sticky.contentRef}>
-          <InsideTimelineDetailScrollContext.Provider value>
-            {children}
-          </InsideTimelineDetailScrollContext.Provider>
-        </div>
+        <div ref={sticky.contentRef}>{children}</div>
         <div
           ref={overflow.bottomSentinelRef}
           aria-hidden
