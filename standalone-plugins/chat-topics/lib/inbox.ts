@@ -860,6 +860,12 @@ export function runningProgress(entry: InboxEntry): RunningProgress | null {
 }
 
 export function runningStep(entry: InboxEntry, card: GlanceCard | null): string | null {
+  if (entry.running?.queued) {
+    const reason = cleanNeedsYouSubtitle(entry.running.label, entry.title);
+
+    return reason ? `Queued · ${reason}` : "Queued";
+  }
+
   if (card !== null && !card.stale && card.status === "working") {
     const step = cleanNeedsYouSubtitle(card.sidebarSummary ?? card.headline, entry.title);
 
@@ -926,9 +932,9 @@ export function rowMark(
 
   if (dot === "need" || dot === "blk" || dot === "run" || dot === "stop") return dot;
 
-  if (entry.state === "working") return "run";
-
   if (dot === "que") return "wait";
+
+  if (entry.state === "working") return "run";
 
   if (entry.state === "finished") return entry.archiveReady ? "ready" : "done";
 

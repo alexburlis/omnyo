@@ -8,12 +8,15 @@ import {
   advanceThreadHistoryRewriteRevision,
   advanceThreadWorkObligationRevision,
   invalidateArchiveAssessment,
+  hosts,
   installedPlugins,
+  terminalSessions,
+  threadWaitResults,
+  threads,
   listRetryingFailures,
   pendingInteractions,
   readStoredThreadWork,
   readThreadAttentionFacts,
-  terminalSessions,
   threadPluginMetadata,
   threadTurnMarks,
   threadWaitConditions,
@@ -23,7 +26,9 @@ import {
   type ThreadConversationSequences,
 } from "@omnyo/db";
 import {
+  INBOX_TERMINAL_EXIT_EVENT_PREFIX,
   chatsWaitingPhrase,
+  explicitHandleSchema,
   describeExplicitWaitDeferral,
   isChatStallReceipt,
   isGenericFailureReason,
@@ -40,14 +45,15 @@ import {
   type ThreadRuntimeState,
   type ThreadStatus,
   type ThreadVisibility,
+  type ThreadWorkActivity,
   type ThreadWorkActor,
   type ThreadWorkEvidence,
   type ThreadWorkSummary,
   type ThreadWorkWait,
 } from "@omnyo/domain";
+import type { AppDeps } from "../../types.js";
 import type { NotificationHub } from "../../ws/hub.js";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
-import { terminalWaitConditionJoin } from "../terminals/terminal-retention.js";
 import {
   listActiveProducers,
   listExpiredAgentEventWaits,
@@ -58,6 +64,7 @@ import {
   type FailureRow,
   type ProducerRow,
 } from "../inbox/store.js";
+import { readableChatSource } from "../inbox/chat-requests.js";
 import { getLastThreadErrorMessage } from "./thread-data.js";
 import {
   loadFailedTurnErrorMessage,
@@ -309,10 +316,10 @@ function proposalLabelForWait(
 }
 
 interface PendingWaitCondition {
+  conditionKey: string;
   kind: string;
   target: string | null;
   label: string;
-  runningCommandThreadId: string | null;
 }
 
 function explicitDeferralActor(
@@ -370,9 +377,121 @@ function inboxWaitActor(
   };
 }
 
+function readPendingCommands(
+  db: DbConnection,
+  pending: Map<string, PendingWaitCondition[]>,
+) {
+  const ids = new Set<string>();
+
+  for (const conditions of pending.values()) {
+    for (const { kind, target } of conditions) {
+      if (kind !== "event" || !target) continue;
+
+      if (target.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX))
+        ids.add(target.slice(INBOX_TERMINAL_EXIT_EVENT_PREFIX.length));
+      else if (target.startsWith("terminal:"))
+        ids.add(target.slice("terminal:".length));
+    }
+  }
+
+  const commands = new Map<string, ThreadWorkActivity>();
+
+  if (ids.size === 0) return commands;
+
+  for (const job of db
+    .select({
+      id: terminalSessions.id,
+      threadId: terminalSessions.threadId,
+      host: hosts.name,
+      status: terminalSessions.status,
+    })
+    .from(terminalSessions)
+    .innerJoin(hosts, eq(hosts.id, terminalSessions.hostId))
+    .innerJoin(threads, eq(threads.id, terminalSessions.threadId))
+    .where(
+      and(
+        inArray(terminalSessions.id, [...ids]),
+        eq(terminalSessions.singleCommand, true),
+        inArray(terminalSessions.status, ["starting", "running"]),
+        isNull(terminalSessions.exitedAt),
+        eq(hosts.ownerUserId, threads.ownerUserId),
+        isNull(hosts.destroyedAt),
+        eq(hosts.phase, "active"),
+      ),
+    )
+    .all()) {
+    const phase = job.status === "starting" ? "queued" : "running";
+    commands.set(job.id, {
+      id: job.id,
+      kind: "command",
+      phase,
+      label:
+        `${phase === "queued" ? "Starting" : "Running"} command on ${job.host}`.slice(
+          0,
+          1000,
+        ),
+      actor: { kind: "agent", id: job.threadId, label: "Command" },
+    });
+  }
+
+  return commands;
+}
+
+function explicitChatActor(
+  db: DbConnection,
+  threadId: string,
+  conditions: PendingWaitCondition[],
+  config: Pick<AppDeps["config"], "crossHostAllowedCallerHosts"> | undefined,
+): ThreadWorkActor | null {
+  for (const condition of conditions) {
+    if (!condition.target?.startsWith("chat:")) continue;
+    let key: unknown;
+
+    try {
+      key = JSON.parse(condition.conditionKey);
+    } catch {
+      continue;
+    }
+
+    const parsed = explicitHandleSchema.safeParse(key);
+
+    if (!parsed.success || parsed.data.kind !== "chat") continue;
+    const handle = parsed.data;
+
+    const result = db
+      .select()
+      .from(threadWaitResults)
+      .where(
+        and(
+          eq(threadWaitResults.threadId, threadId),
+          eq(threadWaitResults.handleKind, "chat"),
+          eq(threadWaitResults.correlationId, handle.id),
+          eq(threadWaitResults.producerAttempt, handle.generation),
+        ),
+      )
+      .get();
+
+    const source = result && readableChatSource(db, result, config);
+
+    if (!source) continue;
+
+    return {
+      kind: "thread",
+      id: source.id,
+      label: (
+        source.title?.trim() ||
+        source.titleFallback?.trim() ||
+        "Another chat"
+      ).slice(0, 1000),
+    };
+  }
+
+  return null;
+}
+
 interface ReadThreadWorkWaitsResult {
+  commandsByThread: Map<string, ThreadWorkActivity[]>;
   waitsByThread: Map<string, ThreadWorkWait[]>;
-  runningCommandsByThread: Map<string, number>;
   snoozesByThread: Map<
     string,
     Array<{ questionId: string; until: number | null }>
@@ -384,9 +503,10 @@ interface ReadThreadWorkWaitsResult {
 function readThreadWorkWaits(
   db: DbConnection,
   ids: readonly string[],
+  config: Pick<AppDeps["config"], "crossHostAllowedCallerHosts"> | undefined,
 ): ReadThreadWorkWaitsResult {
+  const commandsByThread = new Map<string, ThreadWorkActivity[]>();
   const waitsByThread = new Map<string, ThreadWorkWait[]>();
-  const runningCommandsByThread = new Map<string, number>();
 
   const snoozesByThread = new Map<
     string,
@@ -462,20 +582,12 @@ function readThreadWorkWaits(
     for (const condition of db
       .select({
         waitId: threadWaitConditions.waitId,
+        conditionKey: threadWaitConditions.conditionKey,
         kind: threadWaitConditions.kind,
         target: threadWaitConditions.target,
         label: threadWaitConditions.label,
-        runningCommandThreadId: terminalSessions.threadId,
       })
       .from(threadWaitConditions)
-      .leftJoin(
-        terminalSessions,
-        and(
-          terminalWaitConditionJoin(),
-          eq(terminalSessions.singleCommand, true),
-          eq(terminalSessions.status, "running"),
-        ),
-      )
       .where(
         and(
           inArray(
@@ -491,6 +603,8 @@ function readThreadWorkWaits(
       pending.set(condition.waitId, entries);
     }
 
+    const commands = readPendingCommands(db, pending);
+
     for (const row of liveRows) {
       const explicitDeferral =
         row.explicitPhase !== null &&
@@ -500,18 +614,33 @@ function readThreadWorkWaits(
           : null;
 
       const conditions = pending.get(row.id) ?? [];
+      const explicit = row.explicitPhase !== null;
+      const prefix = explicit ? "terminal:" : INBOX_TERMINAL_EXIT_EVENT_PREFIX;
 
-      if (
-        row.status === "live" &&
-        row.explicitPhase === "waiting" &&
-        explicitDeferral === null
-      ) {
-        const count = conditions.filter(
-          (condition) => condition.runningCommandThreadId === row.threadId,
-        ).length;
+      const dependencies = conditions.filter(({ kind, target }) => {
+        if (
+          row.status !== "live" ||
+          explicitDeferral !== null ||
+          (explicit && row.explicitPhase !== "waiting") ||
+          kind !== "event" ||
+          !target?.startsWith(prefix)
+        )
+          return true;
+        const command = commands.get(target.slice(prefix.length));
 
-        if (count > 0) runningCommandsByThread.set(row.threadId, count);
-      }
+        if (!command || command.actor.id !== row.threadId) return true;
+        const activity = commandsByThread.get(row.threadId) ?? [];
+
+        if (!activity.includes(command)) activity.push(command);
+        commandsByThread.set(row.threadId, activity);
+
+        return false;
+      });
+
+      const chat =
+        explicit && explicitDeferral === null
+          ? explicitChatActor(db, row.threadId, dependencies, config)
+          : null;
 
       const wait: ThreadWorkWait = {
         id: row.id,
@@ -522,7 +651,10 @@ function readThreadWorkWaits(
         actor:
           explicitDeferral !== null
             ? explicitDeferralActor(explicitDeferral)
-            : inboxWaitActor(row.kind, conditions),
+            : (chat ??
+              (dependencies.length === 0 && conditions.length > 0
+                ? { kind: "agent", id: row.threadId, label: "Command" }
+                : inboxWaitActor(row.kind, dependencies))),
       };
 
       const waits = waitsByThread.get(row.threadId) ?? [];
@@ -536,8 +668,8 @@ function readThreadWorkWaits(
   }
 
   return {
+    commandsByThread,
     waitsByThread,
-    runningCommandsByThread,
     snoozesByThread,
     proposalsByThread,
     checkingWaitById,
@@ -547,9 +679,11 @@ function readThreadWorkWaits(
 export function buildThreadWorkSummaries(
   {
     db,
+    config,
     providerRegistry,
   }: {
     db: DbConnection;
+    config?: Pick<AppDeps["config"], "crossHostAllowedCallerHosts">;
     providerRegistry?: Pick<ProviderRegistryService, "isInteractiveOnly">;
   },
   roots: readonly ThreadWorkSource[],
@@ -566,12 +700,12 @@ export function buildThreadWorkSummaries(
   const { maintenanceBases, parentQuestions } = readWorkMetadata(db, ids);
 
   const {
+    commandsByThread,
     waitsByThread: inboxWaits,
-    runningCommandsByThread,
     snoozesByThread,
     proposalsByThread,
     checkingWaitById,
-  } = readThreadWorkWaits(db, ids);
+  } = readThreadWorkWaits(db, ids, config);
 
   const retryingFailures = listRetryingFailures(db, ids);
   const openFailureByThread = new Map<string, FailureRow>();
@@ -850,6 +984,7 @@ export function buildThreadWorkSummaries(
     if (lifecycle.turn !== null) evidence.activity.unshift(lifecycle.turn);
 
     if (lifecycle.hostWait !== null) evidence.waits.push(lifecycle.hostWait);
+    else evidence.activity.push(...(commandsByThread.get(source.id) ?? []));
 
     if (lifecycle.provisioning !== null)
       evidence.activity.push(lifecycle.provisioning);
@@ -1032,15 +1167,16 @@ export function buildThreadWorkSummaries(
       ["agent", source.activity.activeBackgroundAgentCount, "Background agent"],
       [
         "command",
-        source.activity.activeBackgroundCommandCount +
-          (runningCommandsByThread.get(source.id) ?? 0),
+        source.activity.activeBackgroundCommandCount,
         "Background command",
       ],
     ] as const) {
       if (
         lifecycle.hostWait === null &&
         count > 0 &&
-        !evidence.activity.some((activity) => activity.kind === kind)
+        !evidence.activity.some(
+          (activity) => activity.kind === kind && activity.phase === "running",
+        )
       )
         evidence.activity.push({
           id: `${kind}:${source.id}`,
@@ -1210,6 +1346,9 @@ export function buildThreadWorkSummaries(
 
     const checkingWait =
       evidence.activity.length > 0 &&
+      !evidence.activity.some(
+        (item) => item.kind === "command" && item.phase === "running",
+      ) &&
       openMark?.waitId !== null &&
       openMark?.waitId !== undefined &&
       !turnHasOwnerInput

@@ -1088,6 +1088,7 @@ describe("rowMark", () => {
     for (const [dot, state, archiveReady, expected] of [
       ["need", "needs-you", false, "need"],
       ["idle", "working", false, "run"],
+      ["que", "working", false, "wait"],
       ["stop", "working", false, "stop"],
       ["que", "waiting", false, "wait"],
       ["done", "finished", false, "done"],
@@ -1361,6 +1362,15 @@ describe("runningStep", () => {
       running: { label: "Editing files", progress: { done: 9, total: 4 } },
       ...change,
     });
+
+  it("shows a queued job before a working card until execution starts", () => {
+    const queued = running({
+      running: { queued: true, label: "Waiting for capacity", progress: null },
+    });
+
+    assert.equal(runningStep(queued, glance()), "Queued · Waiting for capacity");
+    assert.equal(runningStep(running(), glance()), "Building the sidebar");
+  });
 
   it("takes the running step from a fresh working glance card, else from the run label", () => {
     assert.equal(runningStep(running(), glance()), "Building the sidebar");

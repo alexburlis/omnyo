@@ -11,6 +11,7 @@ import {
 } from "@omnyo/db";
 import {
   changedMessageSchema,
+  chatRequestResponseSchema,
   threadAttentionResultSchema,
 } from "@omnyo/domain";
 import { threadResponseSchema } from "@omnyo/server-contract";
@@ -835,6 +836,77 @@ import { runInboxDueSweep } from "../../src/services/inbox/waits.js";
 import { getWait } from "../../src/services/inbox/store.js";
 
 describe("explicit yield transitions", () => {
+  it("shows a yielded command until only the named chat dependency remains", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-mixed-jobs");
+      enableWaits(world);
+      const { id } = seedChat(world);
+      const source = seedChat(world);
+      harness.db
+        .update(threads)
+        .set({ title: "Migration" })
+        .where(eq(threads.id, source.id))
+        .run();
+      await ownerSend(world, id, "Build and await migration");
+      const turn = await startSubmittedTurn(world, id);
+
+      const reply = await agentRequest(
+        world,
+        id,
+        `/threads/${id}/chat-requests`,
+        {
+          action: "request",
+          sourceThreadId: source.id,
+          text: "Check migration",
+        },
+      );
+
+      const request = chatRequestResponseSchema.parse(await reply.json());
+
+      if (request.kind !== "requested") throw new Error("Missing chat request");
+      const job = seedJob(world, id);
+
+      const answer = await yieldFor(world, turn, [
+        request.handle,
+        { kind: "terminal", id: job.id },
+      ]);
+
+      if (answer.kind !== "yielding") throw new Error("Missing suspension");
+      const row = async () => entryOf(await snapshot(world), id);
+
+      const work = async () =>
+        threadResponseSchema.parse(
+          await readJson(await harness.app.request(`/api/v1/threads/${id}`)),
+        ).work;
+
+      expect(await row()).toMatchObject({
+        view: "running",
+        state: "working",
+        running: { label: "Running command on Test Host" },
+      });
+      expect(await work()).toMatchObject({
+        primary: { label: "working" },
+        activity: [{ kind: "command", phase: "running" }],
+        waits: [
+          {
+            id: answer.waitId,
+            actor: { kind: "thread", id: source.id, label: "Migration" },
+          },
+        ],
+      });
+      await finishJob(world, job);
+      expect(await row()).toMatchObject({
+        state: "waiting",
+        waiting: { kind: "chat", behind: "Migration" },
+      });
+      expect(await work()).toMatchObject({
+        primary: { label: "waiting" },
+        activity: [],
+      });
+      expect(pendingSubmitCount(world, id)).toBe(0);
+    });
+  });
+
   it("shows a running command only while the exact terminal awaited by the chat is running", async () => {
     await withTestHarness(async (harness) => {
       const world = seedInboxWorld(harness, "host-yield-running");
@@ -850,7 +922,7 @@ describe("explicit yield transitions", () => {
 
       if (answer.kind !== "yielding") throw new Error("Missing proposal");
       const row = async () => entryOf(await snapshot(world), id);
-      const label = "Background command running.";
+      const label = "Running command on Test Host";
       expect(await row()).toMatchObject({
         view: "running",
         state: "working",

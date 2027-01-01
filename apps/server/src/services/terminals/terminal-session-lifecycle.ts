@@ -983,7 +983,7 @@ export class TerminalSessionLifecycle {
       });
 
       if (exited) {
-        this.notifyTerminalSessionChanged(exited);
+        this.notifyTerminalStatusChanged(exited);
         this.notifyCommandExit(exited);
       }
 
@@ -1015,7 +1015,7 @@ export class TerminalSessionLifecycle {
           );
 
           if (exited) {
-            this.notifyTerminalSessionChanged(exited);
+            this.notifyTerminalStatusChanged(exited);
             this.notifyCommandExit(exited);
           }
         }
@@ -1033,7 +1033,7 @@ export class TerminalSessionLifecycle {
         });
 
         if (exited) {
-          this.notifyTerminalSessionChanged(exited);
+          this.notifyTerminalStatusChanged(exited);
           this.notifyCommandExit(exited);
         }
       }
@@ -1100,7 +1100,7 @@ export class TerminalSessionLifecycle {
       );
     }
 
-    this.notifyTerminalSessionChanged(runningSession);
+    this.notifyTerminalStatusChanged(runningSession);
 
     return toTerminalSession(runningSession);
   }
@@ -1684,7 +1684,7 @@ export class TerminalSessionLifecycle {
         { terminalId: reconnected.id, sessionId: args.daemonSessionId },
         "Terminal session reattached to reconnected daemon",
       );
-      this.notifyTerminalSessionChanged(reconnected, reconnected.singleCommand);
+      this.notifyTerminalStatusChanged(reconnected);
       this.options.hub.sendTerminalClientMessage(reconnected.id, {
         type: "session-updated",
         session: toTerminalSession(reconnected),
@@ -2289,7 +2289,7 @@ export class TerminalSessionLifecycle {
   ): void {
     this.forwardedNextSeqByTerminalId.delete(args.session.id);
     this.outputFlow.forgetTerminal(args.session.id);
-    this.notifyTerminalSessionChanged(args.session, args.session.singleCommand);
+    this.notifyTerminalStatusChanged(args.session);
     this.notifyCommandExit(args.session);
     this.options.hub.sendTerminalClientMessage(args.session.id, {
       type: "exited",
@@ -2509,7 +2509,7 @@ export class TerminalSessionLifecycle {
         { terminalId: session.id, sessionId: args.daemonSessionId },
         "Terminal session disconnected with daemon session",
       );
-      this.notifyTerminalSessionChanged(session, session.singleCommand);
+      this.notifyTerminalStatusChanged(session);
       this.options.hub.sendTerminalClientMessage(session.id, {
         type: "session-updated",
         session: toTerminalSession(session),
@@ -2751,6 +2751,10 @@ export class TerminalSessionLifecycle {
       code: args.code,
       message: args.message,
     });
+  }
+
+  private notifyTerminalStatusChanged(session: TerminalSessionRow): void {
+    this.notifyTerminalSessionChanged(session, session.singleCommand);
   }
 
   private notifyTerminalSessionChanged(

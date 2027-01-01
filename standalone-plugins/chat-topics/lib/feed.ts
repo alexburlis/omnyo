@@ -1,4 +1,4 @@
-import { rootAttention, type ChatNode, type ChatState } from "./grouping.ts";
+import { queuedOnly, rootAttention, type ChatNode, type ChatState } from "./grouping.ts";
 import { sidebarSubtitle } from "./subtitle.ts";
 
 type FeedState = "failed" | "need" | "blk" | "run" | "wait";
@@ -92,7 +92,10 @@ function reconnectReason(node: ChatNode): string | null {
 export function rowLine(node: ChatNode): RowLine {
   const work = node.thread.work;
 
-  const verb = CARD_LABEL[cardStateOf(node.state)];
+  const verb =
+    node.state === "run" && queuedOnly(node.thread)
+      ? "Queued"
+      : CARD_LABEL[cardStateOf(node.state)];
 
   if (work === null)
     return {

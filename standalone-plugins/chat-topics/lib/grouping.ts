@@ -205,6 +205,12 @@ export function isStopping(thread: Pick<GroupThread, "status">, state: ChatState
   return state === "run" && thread.status === "stopping";
 }
 
+export function queuedOnly(thread: Pick<GroupThread, "work">): boolean {
+  const activity = thread.work?.activity ?? [];
+
+  return activity.length > 0 && activity.every((item) => item.phase === "queued");
+}
+
 export function hasOwnActivity(thread: Pick<GroupThread, "work">): boolean {
   return (thread.work?.activity.length ?? 0) > 0;
 }

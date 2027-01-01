@@ -3,6 +3,7 @@ import { ChatSpinner } from "./chat-spinner.tsx";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
 import {
   isStopping,
+  queuedOnly,
   rootAttention,
   type ChatMarker,
   type ChatNode,
@@ -42,7 +43,9 @@ export const SHARED_MARK: Readonly<Partial<Record<DotKind, StatusTone>>> = {
 };
 
 export function nodeDot(node: Pick<ChatNode, "state" | "thread">): DotKind {
-  return isStopping(node.thread, node.state) ? "stop" : DOT_OF_STATE[node.state];
+  if (isStopping(node.thread, node.state)) return "stop";
+
+  return node.state === "run" && queuedOnly(node.thread) ? "que" : DOT_OF_STATE[node.state];
 }
 
 export function rootDot(node: ChatNode): DotKind {
