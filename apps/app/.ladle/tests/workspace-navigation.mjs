@@ -125,6 +125,17 @@ export async function checkWorkspaceNavigation(run, expect) {
   });
   await run("S19", async (p) => {
     await btn(p, "Open sidebar").click();
+    await btn(p, "Search").tap();
+    const filter = p.getByLabel("Search chats", { exact: true });
+    await expect(filter).toBeFocused();
+    await filter.fill("legend contrast");
+    await expect(
+      p.getByText("Map legend contrast", { exact: true }),
+    ).toBeInViewport();
+    await expect(row(p, 3)).toBeInViewport();
+    await expect(row(p, 2)).toHaveCount(0);
+    await btn(p, "Search").tap();
+    await expect(filter).toHaveCount(0);
     await row(p, 2).tap();
     await expect(
       p.locator('[data-sidebar="panel"][role="dialog"]'),

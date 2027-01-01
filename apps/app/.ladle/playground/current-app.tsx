@@ -160,7 +160,7 @@ export function SampleApp({
   children?: ReactNode;
 }) {
   return (
-    <MemoryRouter initialEntries={[route]}>
+    <MemoryRouter initialEntries={[route]} useTransitions={false}>
       <Provider>
         <SettingsStoryFixtures hosts={SHELL_STORY_HOSTS}>
           <ShellStoryFixtures scope={INBOX_SIDEBAR_SCOPE} routePath={route}>

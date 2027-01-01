@@ -15,7 +15,7 @@ To check a change to an existing menu, open it in both views with defaults selec
 - **Knock Twice pilot** shows the recording preview, review details, a goal and a checklist. The toolbar adapts to the pane. Choose **Working + queue** to try adding replies, finishing one task or stopping with text in the editor.
 - **Inbox** separates action requests from read status. Answer a question and switch to another conversation while the eight-second sample runs. Return to clear the unread result. Use **Ask again**, **Wait**, **Fail** and **Finish** to exercise transitions immediately.
 - **Bots** contains automation and plugin runs across projects. Bot questions and failures enter **Needs you** only. Non-actionable runs remain in the Inbox **Bots** group unless shelved or archived.
-- **Current app** uses the web routes and local shell fixtures. The focused component samples remain available under Glass. They exercise individual controls independently of the combined workspace.
+- **Current app** uses the web routes and local shell fixtures. The focused component samples remain available under Studies. They exercise individual controls independently of the combined workspace.
 
 ## Coverage changes
 
@@ -117,7 +117,7 @@ The final column marks the 27 cases that required a design correction during the
 | S16 | New Chat over an archive notice | 1060 × 680 | No stale notification covers the new message or picker. | Yes |
 | S17 | Close narrow details | 1110 × 750 | After narrowing the pane, the title and close button remain reachable. | Yes |
 | S18 | Mobile drawer | 390 × 844 | Opening the drawer isolates background focus. The current row stays visible. | Yes |
-| S19 | Select the current chat | 390 × 770 | Tapping the already active row dismisses the drawer. | Yes |
+| S19 | Select the current chat | 390 × 770 | Touch search shows a child with its parent. After closing search, tapping the active row dismisses the drawer. | Yes |
 | S20 | Keep reading across chats | 1210 × 670 | Opening another chat and returning restores the saved timeline anchor. | Yes |
 | S21 | Keep reading on resize | 1290 × 744 | Resizing a conversation at the top does not jump to the bottom. | Yes |
 | S22 | Hidden sidebar | 1120 × 720 | Hide and reopen leave the original thread and draft selected. |  |

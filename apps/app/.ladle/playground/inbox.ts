@@ -275,6 +275,8 @@ export function workspaceChats(example: string): Chat[] {
     : rows;
 }
 
+export const sampleRunMs = 8000;
+
 export function startConversation(
   rows: Chat[],
   text: string,
@@ -297,7 +299,7 @@ export function startConversation(
     setup: { ...setup, files: [] },
     flow: {
       ...initialFlow("Working", "Working on your message."),
-      finishAt: now + 8000,
+      finishAt: now + sampleRunMs,
     },
   };
 
@@ -408,7 +410,9 @@ export function advance(
         flow: {
           ...row.flow,
           finishAt:
-            !closing && row.flow.phase === "Working" ? now + 8000 : undefined,
+            !closing && row.flow.phase === "Working"
+              ? now + sampleRunMs
+              : undefined,
         },
       };
     });
@@ -461,7 +465,7 @@ export function advance(
     summary,
     shelf: false,
     unread: id !== selected && phase !== "Working",
-    finishAt: phase === "Working" ? now + 8000 : undefined,
+    finishAt: phase === "Working" ? now + sampleRunMs : undefined,
     messages: [
       ...flow.messages,
       message

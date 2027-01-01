@@ -498,7 +498,10 @@ export async function checkNewChat(run, expect) {
               .filter({ hasText: "Only once" }),
           ).toHaveCount(1);
           await expect(
-            page.getByText("recording-overlay.png", { exact: true }),
+            page.getByRole("button", {
+              name: "recording-overlay.png",
+              exact: true,
+            }),
           ).toBeVisible();
         }
       },
@@ -512,8 +515,23 @@ export async function checkNewChat(run, expect) {
     await host(page, "Shilu Macbook Pro").click();
     await reachable(start(page));
     await start(page).click();
-    await expect(
-      page.getByRole("heading", { name: /^Line 0 of my draft/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "New chat" })).toHaveCount(0);
+
+    const sheet = page
+      .locator('[role="dialog"]')
+      .filter({ has: page.locator(".nc-dialog") });
+
+    await expect(sheet).toHaveAttribute("data-state", "closed");
+    await expect(sheet).toHaveAttribute("inert", "");
+    await expect(sheet).toHaveCSS("opacity", "0");
+
+    const timeline = page.locator(
+      "[data-timeline-row-list='top-level']:visible",
+    );
+
+    await expect(timeline).toContainText("Line 0 of my draft");
+    await timeline.getByText("Show more", { exact: true }).click();
+    await expect(timeline).toContainText("Line 27 of my draft");
+    await expect(button(page, "Queue message in mockup")).toBeInViewport();
   });
 }

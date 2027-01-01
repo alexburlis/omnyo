@@ -353,6 +353,7 @@ export function AppSidebar({
       <SidebarListHeader
         app="agents"
         testId="app-sidebar-top-reserve-row"
+        onSearch={overrides?.search}
         isChatOnlyMember={isChatOnlyMember}
         onNewChat={handleNewChat}
       />

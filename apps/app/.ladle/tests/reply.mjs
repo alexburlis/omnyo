@@ -128,7 +128,9 @@ export async function checkReply(run, expect) {
   await run("P03", async (page) => {
     await row(page, 3).click();
     await verifyProgress(page, expect, 1);
-    await expect(summary(page, "Glance")).toContainText("Working");
+    await expect(summary(page, "Glance")).toContainText(
+      "Comparing downtown tiles",
+    );
   });
   await run("P04", async (page) => {
     await summary(page, "Glance").click();

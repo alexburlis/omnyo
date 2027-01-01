@@ -502,7 +502,11 @@ export function FlowActions({
   return (
     <div className="flex flex-col gap-3" data-flow-actions="">
       <div
-        className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+        className={
+          running && !chat.archived && !flow.shelf
+            ? "sr-only"
+            : "flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+        }
         role="status"
       >
         <StatusDot

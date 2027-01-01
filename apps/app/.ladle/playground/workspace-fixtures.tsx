@@ -34,7 +34,7 @@ import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
 import { SHELL_STORY_NAVIGATION } from "../sidebar-shell-fixtures";
 import { makeThreadListEntry } from "../story-fixtures";
 import { installStoryApiResponses } from "../story-shell-stubs";
-import { inboxProjects, type Chat } from "./inbox";
+import { inboxProjects, sampleRunMs, type Chat } from "./inbox";
 import { Recording } from "./reply";
 
 const start = Date.now();
@@ -190,6 +190,10 @@ function timeline(chat: Chat) {
   const rows: ReturnType<typeof conversationRow>[] = [];
   let turn = 0;
 
+  const lastMessage = chat.flow?.messages.length
+    ? "run-" + (chat.flow.messages.length - 1)
+    : "u-main";
+
   function add(
     id: string,
     role: "user" | "assistant",
@@ -200,7 +204,12 @@ function timeline(chat: Chat) {
 
     if (role === "user") turn++;
     const seq = rows.length + 1;
-    const at = start - 60_000 + seq;
+
+    const at =
+      id === lastMessage && chat.flow?.finishAt
+        ? chat.flow.finishAt - sampleRunMs
+        : start - 60_000 + seq;
+
     rows.push(
       conversationRow({
         id,

@@ -161,7 +161,7 @@ function Summaries({ chat, update, scenario, dispatch }: ReplyProps) {
   const status = working
     ? review
       ? "Checking the preview"
-      : "Working"
+      : chat.flow?.summary || "Working"
     : "Ready for review";
 
   return (
@@ -179,7 +179,7 @@ function Summaries({ chat, update, scenario, dispatch }: ReplyProps) {
             )
           }
           summary={status}
-          mini={working ? "Working" : "Review"}
+          mini={working ? "Glance" : "Review"}
           detailLabel={working ? undefined : "12 checks passed"}
           extra={
             !working && (
