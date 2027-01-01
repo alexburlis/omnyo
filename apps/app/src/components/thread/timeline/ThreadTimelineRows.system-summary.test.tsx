@@ -9,26 +9,45 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { TimelineRow } from "@omnyo/server-contract";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
-import { systemRow } from "@/test/fixtures/thread-timeline-rows";
+import {
+  conversationRow,
+  systemRow,
+  turnRow,
+} from "@/test/fixtures/thread-timeline-rows";
 import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
 import { ThreadTimelineRows } from "./ThreadTimelineRows";
 
-function renderRow(row: TimelineRow) {
-  return render(
+function timeline(rows: TimelineRow[], running = false) {
+  return (
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
-        <ThreadTimelineRows
-          timelineRows={[row]}
-          threadRuntimeDisplayStatus="idle"
-          workspaceRootPath={undefined}
-        />
+        <TooltipProvider>
+          <ThreadTimelineRows
+            timelineRows={rows}
+            threadRuntimeDisplayStatus={running ? "active" : "idle"}
+            workspaceRootPath={undefined}
+          />
+        </TooltipProvider>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderRow(row: TimelineRow) {
+  return render(timeline([row]));
 }
 
 beforeEach(() => {
@@ -54,6 +73,127 @@ function measureSummary(height: number) {
     },
   );
 }
+
+describe("chat recovery", () => {
+  const failure = systemRow({
+    id: "failure",
+    turnId: "attempt",
+    seq: 10,
+    systemKind: "error",
+    status: "error",
+    title: "Connection failed",
+    detail: "Bad gateway",
+    errorCode: "provider_timeout",
+  });
+
+  const answer = conversationRow({
+    id: "answer",
+    seq: 20,
+    turnId: "retry",
+    text: "Back online",
+    phase: "final_answer",
+  });
+
+  assert(answer.role === "assistant");
+
+  const reply = { ...answer, status: "completed" as const };
+
+  it("collapses only after the retry answers and keeps the original diagnostics accessible", async () => {
+    const view = render(timeline([failure]));
+    const header = screen.getByRole("button", { name: /Connection failed/ });
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+
+    view.rerender(timeline([failure, { ...reply, status: "streaming" }], true));
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByText("Recovered")).toBeNull();
+
+    view.rerender(timeline([failure, reply]));
+    expect(screen.getByRole("button", { name: /Recovered/ })).toBe(header);
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(header.querySelector(".text-destructive-text")).toBeNull();
+    fireEvent.click(header);
+    expect(await screen.findByText("Connection failed")).toBeTruthy();
+    expect(screen.getByText("provider_timeout")).toBeTruthy();
+    expect(screen.getByText("Bad gateway")).toBeTruthy();
+  });
+
+  it("distinguishes a recovered title-only error from a new failure on reload", () => {
+    render(
+      timeline([
+        { ...failure, detail: null },
+        reply,
+        {
+          ...failure,
+          id: "latest",
+          turnId: "new",
+          sourceSeqStart: 30,
+          sourceSeqEnd: 30,
+          title: "New failure",
+        },
+      ]),
+    );
+    const old = screen.getByRole("button", { name: /Recovered/ });
+    expect(old.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      screen
+        .getByRole("button", { name: /New failure/ })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    fireEvent.click(old);
+    expect(screen.getByText("Connection failed")).toBeTruthy();
+  });
+
+  it("does not mistake commentary, other chats or a failed retry for recovery", () => {
+    render(
+      timeline([
+        failure,
+        { ...reply, id: "progress", turnId: "progress", phase: "commentary" },
+        { ...reply, id: "child", turnId: "other", threadId: "other" },
+        reply,
+        {
+          ...failure,
+          id: "retry-failed",
+          title: "Retry failed",
+          turnId: "retry",
+          sourceSeqStart: 21,
+          sourceSeqEnd: 21,
+        },
+      ]),
+    );
+    expect(screen.queryByText("Recovered")).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: /Connection failed/ })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+  });
+
+  it("clears the failed appearance of the matching folded turn", () => {
+    render(
+      timeline([
+        turnRow({
+          id: "failed-turn",
+          turnId: "attempt",
+          seq: 5,
+          sourceSeqEnd: 11,
+          status: "error",
+          children: [],
+        }),
+        failure,
+        reply,
+      ]),
+    );
+    expect(screen.queryByText(/ended with an error/)).toBeNull();
+    expect(
+      document.querySelector('[data-turn-outcome="recovered"]'),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: /^Recovered/ })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+});
 
 const summary =
   "This session was recorded with model `gpt-6-astra` but is resuming with `gpt-5.6-luna`. Consider switching back to `gpt-6-astra` as it may affect Codex performance.";

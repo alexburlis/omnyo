@@ -53,6 +53,7 @@ interface ExpandableTimelineRowProps {
   expansionKey?: string;
   chevronAlwaysVisible?: boolean;
   autoExpanded?: boolean;
+  lingerOnCollapse?: boolean;
   forceExpanded?: boolean;
   renderBody: () => ReactNode;
   title: TimelineTitle;
@@ -149,6 +150,7 @@ function useRowIntentHandlers(
 
 function ExpandableTimelineRowComponent({
   autoExpanded = false,
+  lingerOnCollapse = true,
   chevronAlwaysVisible = false,
   collapsedPreview,
   contentClassName,
@@ -190,7 +192,11 @@ function ExpandableTimelineRowComponent({
     [renderBody],
   );
 
-  const lingering = useLingeringAutoExpansion(autoExpanded, rowRef);
+  const lingering = useLingeringAutoExpansion(
+    autoExpanded,
+    rowRef,
+    lingerOnCollapse,
+  );
 
   const isExpanded =
     expandable &&
