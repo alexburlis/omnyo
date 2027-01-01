@@ -198,6 +198,7 @@ it("does not emit dirty notifications when onWatchError fires before onReady and
 
 it.each([
   "Watched path does not exist yet: /work/.agents",
+  "error watching /work/.codex: No such file or directory",
   "inotify_add_watch on '/work/.codex' failed: No such file or directory",
 ])(
   "re-resolves an optional root after a registration race (%s)",
@@ -230,7 +231,7 @@ it.each([
   },
 );
 
-it("preserves shallow flag and separates shallow from recursive subscriptions on the same root", async () => {
+it("separates shallow from recursive subscriptions on the same root", async () => {
   const { owner, opened } = fixture();
 
   const openedCalls: WatchPathRootArgs[] = [];
@@ -265,7 +266,7 @@ it("preserves shallow flag and separates shallow from recursive subscriptions on
     );
 
     await vi.waitFor(() => expect(openedCalls).toHaveLength(1));
-    expect(openedCalls[0]?.shallow).toBe(true);
+    expect(openedCalls[0]?.mode).toBe("shallow");
     openedCalls[0]?.onReady();
     await expect(shallowRead).resolves.toBe("shallow");
 
@@ -278,7 +279,7 @@ it("preserves shallow flag and separates shallow from recursive subscriptions on
     );
 
     await vi.waitFor(() => expect(openedCalls).toHaveLength(2));
-    expect(openedCalls[1]?.shallow).toBeUndefined();
+    expect(openedCalls[1]?.mode).toBe("recursive");
     openedCalls[1]?.onReady();
     await expect(recursiveRead).resolves.toBe("recursive");
     expect(opened.size).toBe(0);

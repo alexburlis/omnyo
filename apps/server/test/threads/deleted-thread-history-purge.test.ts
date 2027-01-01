@@ -119,46 +119,42 @@ describe("deleted thread history purge", () => {
         return thread.id;
       });
 
-      const warnings = vi.spyOn(h.deps.logger, "warn");
+      const debug = vi.spyOn(h.deps.logger, "debug");
 
       const visits = vi.spyOn(
         h.deps.terminalSessions,
         "closeDeletedThreadTerminals",
       );
 
-      await runThreadLifecycleSweep(h.deps);
-      await expect
-        .poll(
-          () =>
-            warnings.mock.calls.filter(
-              ([, message]) =>
-                message ===
-                "Thread storage deletion is waiting for its host to reconnect",
-            ).length,
-        )
-        .toBe(3);
-      visits.mockClear();
-      let clock = 0;
-
-      const now = vi.spyOn(performance, "now").mockImplementation(() => {
-        clock += 1000;
-
-        return clock;
-      });
+      const now = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => visits.mock.calls.length * 1_000);
 
       try {
-        for (let pass = 0; pass < 4; pass++) {
+        for (let pass = 0; pass < deleted.length * 2; pass++) {
           await runThreadLifecycleSweep(h.deps);
           expect(eventCount(h, deleted[2]!)).toBe(pass < 2 ? 1 : 0);
           expect(visits).toHaveBeenCalledTimes(pass + 1);
           expect(visits).toHaveBeenLastCalledWith({
-            threadId: deleted[pass % 3],
+            threadId: deleted[pass % deleted.length],
           });
         }
       } finally {
         now.mockRestore();
+        visits.mockRestore();
       }
 
+      const waiting =
+        "Thread storage deletion is waiting for its host to reconnect";
+
+      expect(
+        debug.mock.calls.filter(([, message]) => message === waiting),
+      ).toEqual([
+        [
+          { environmentId: env.id, hostId: host.id, threadId: deleted[0] },
+          waiting,
+        ],
+      ]);
       expect(eventCount(h, deleted[0]!)).toBe(1);
       expect(eventCount(h, deleted[1]!)).toBe(1);
     });
@@ -190,6 +186,46 @@ describe("deleted thread history purge", () => {
       }
     });
   });
+  it("yields between costly teardown transactions without abandoning the pass", async () => {
+    await withTestHarness(async (h) => {
+      const { host } = seedHostSession(h.deps);
+      const { project } = seedProjectWithSource(h.deps, { hostId: host.id });
+
+      const ids = Array.from({ length: 3 }, () => {
+        const thread = seedThread(h.deps, { projectId: project.id });
+        markThreadDeleted(h.db, h.hub, { threadId: thread.id, deletedAt: 123 });
+        markThreadStorageDeleted(h.db, { threadId: thread.id });
+
+        return thread.id;
+      });
+
+      const visits = vi.spyOn(
+        h.deps.terminalSessions,
+        "closeDeletedThreadTerminals",
+      );
+
+      const clock = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => visits.mock.calls.length * 25);
+
+      const remaining = () =>
+        ids.filter((id) => getThread(h.db, id) !== null).length;
+
+      const observed = new Promise<number>((resolve) => {
+        setImmediate(() => resolve(remaining()));
+      });
+
+      try {
+        await runThreadLifecycleSweep(h.deps);
+        expect(await observed).toBe(2);
+        expect(remaining()).toBe(0);
+      } finally {
+        clock.mockRestore();
+        visits.mockRestore();
+      }
+    });
+  });
+
   it("stops purging deleted histories once a sweep spends its time budget", async () => {
     await withTestHarness(async (harness) => {
       const { host } = seedHostSession(harness.deps);

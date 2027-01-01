@@ -71,10 +71,14 @@ export interface HostPathWatchChange {
   type: HostPathWatchChangeType;
 }
 
+export const pathWatchModes = ["recursive", "shallow", "exact"] as const;
+
+export type PathWatchMode = (typeof pathWatchModes)[number];
+
 export interface WatchPathRootArgs {
   rootPath: string;
   ignoredPaths: readonly string[];
-  shallow?: boolean;
+  mode?: PathWatchMode;
   onChange: (changes: readonly HostPathWatchChange[]) => void;
   onReady: () => void;
   onRescanRequired: () => void;

@@ -264,6 +264,44 @@ describe("RootSubscription shallow watches and backoff stability", () => {
     }
   });
 
+  it("reports a lost watch to new listeners until the shared root recovers", async () => {
+    const root = await makeTempDir("omnyo-recover-root-");
+
+    const subscribe = vi.spyOn(parcelWatcher, "subscribe").mockResolvedValue({
+      unsubscribe: async () => undefined,
+    });
+
+    const onReady = vi.fn();
+    const onWatchError = vi.fn();
+
+    const args = {
+      rootPath: root,
+      retryDelayMs: 200,
+      maxRetryDelayMs: 200,
+      onEvents: () => undefined,
+      onReady,
+      onWatchError,
+      onDroppedEvents: () => undefined,
+    };
+
+    const first = acquireSharedRootSubscription(args);
+    let second: typeof first | undefined;
+
+    try {
+      await vi.waitFor(() => expect(onReady).toHaveBeenCalledTimes(1));
+      subscribe.mock.calls[0]![1](new Error("ENOENT: root moved"), []);
+      second = acquireSharedRootSubscription(args);
+      await Promise.resolve();
+      expect(onWatchError).toHaveBeenCalledTimes(2);
+      expect(onReady).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(onReady).toHaveBeenCalledTimes(3));
+      expect(subscribe).toHaveBeenCalledTimes(2);
+    } finally {
+      await first.dispose();
+      await second?.dispose();
+    }
+  });
+
   it("shares one underlying subscription across identical consumers until the last disposes", async () => {
     const root = await makeTempDir("omnyo-shared-sub-");
     const unsubscribe = vi.fn(async () => undefined);
@@ -331,6 +369,41 @@ describe("RootSubscription shallow watches and backoff stability", () => {
 describe.skipIf(process.platform !== "darwin")(
   "kqueue shallow integration on darwin",
   () => {
+    it("does not lose direct updates because a sibling link is dangling", async () => {
+      const root = await makeTempDir("omnyo-shallow-dangling-");
+      await fs.symlink("missing", path.join(root, "broken"));
+      const target = path.join(root, "config.toml");
+      await fs.writeFile(target, "before");
+      const onReady = vi.fn();
+      const onWatchError = vi.fn();
+      const onEvents = vi.fn();
+
+      const sub = new RootSubscription({
+        rootPath: root,
+        shallow: true,
+        retryDelayMs: 250,
+        maxRetryDelayMs: 500,
+        onEvents,
+        onReady,
+        onDroppedEvents: () => undefined,
+        onWatchError,
+      });
+
+      try {
+        sub.start();
+        await vi.waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+        await fs.writeFile(target, "after");
+        await vi.waitFor(() =>
+          expect(onEvents).toHaveBeenCalledWith(
+            expect.arrayContaining([expect.objectContaining({ path: target })]),
+          ),
+        );
+        expect(onWatchError).not.toHaveBeenCalled();
+      } finally {
+        await sub.dispose();
+      }
+    });
+
     it("reports direct file updates and new child dirs while ignoring nested writes", async () => {
       const root = await makeTempDir("omnyo-kqueue-shallow-");
       const existingDir = path.join(root, "existing-dir");

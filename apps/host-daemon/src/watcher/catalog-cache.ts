@@ -15,7 +15,7 @@ export interface CatalogWatch {
   rootPath: string;
   ignoredPaths: string[];
   shallow?: boolean;
-  targets: { path: string; shallow: boolean }[];
+  targets: { path: string; shallow: boolean; symbolicLink?: boolean }[];
 }
 
 export interface CatalogSnapshot<T> {
@@ -44,6 +44,12 @@ export function catalogWatchTouches(
   );
 }
 
+interface TargetStamp {
+  shallow: boolean;
+  value: string;
+  symbolicLink: boolean;
+}
+
 interface Entry<T> {
   scope: CatalogCacheScope | null;
   retained: boolean;
@@ -54,7 +60,7 @@ interface Entry<T> {
   snapshot: CatalogSnapshot<T> | undefined;
   bytes: number;
   pending: Promise<CatalogSnapshot<T>> | null;
-  stamps: Map<string, { shallow: boolean; value: string }>;
+  stamps: Map<string, TargetStamp>;
 }
 
 interface ObservedRoot {
@@ -184,23 +190,17 @@ export class CatalogCache<T> {
       for (let attempt = 0; attempt < 3; attempt++) {
         await waitForInvalidationSettle();
         const rescanVersion = current.rescanVersion;
-        const stamps = new Map<string, { shallow: boolean; value: string }>();
+        const stamps = new Map<string, TargetStamp>();
         const roots = new Map<string, ObservedRoot>();
         const rootKeys = new Set<string>();
 
         const value = await build(async (target, shallow = false) => {
           await this.observe(rootKeys, roots, target, shallow);
-          stamps.set(path.resolve(target), {
-            shallow,
-            value: await this.stamp(target, shallow),
-          });
+          stamps.set(path.resolve(target), await this.stamp(target, shallow));
           const physical = await fs.realpath(target).catch(() => target);
 
           if (physical !== target)
-            stamps.set(physical, {
-              shallow,
-              value: await this.stamp(physical, shallow),
-            });
+            stamps.set(physical, await this.stamp(physical, shallow));
         });
 
         if (this.disposed) throw new Error("Command catalog is closed");
@@ -250,7 +250,7 @@ export class CatalogCache<T> {
 
         const snapshot = {
           value,
-          watches: this.snapshotWatches(rootKeys, roots),
+          watches: this.snapshotWatches(rootKeys, roots, stamps),
         };
 
         current.snapshot = snapshot;
@@ -285,7 +285,7 @@ export class CatalogCache<T> {
     for (const key of this.entries.keys()) this.remove(key);
   }
 
-  private async stamp(target: string, shallow: boolean): Promise<string> {
+  private async stamp(target: string, shallow: boolean): Promise<TargetStamp> {
     try {
       const stat = await fs.lstat(target);
       let value = `${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
@@ -303,7 +303,7 @@ export class CatalogCache<T> {
                 false,
               );
 
-              return `\0${entry.name}:${stamp}`;
+              return `\0${entry.name}:${stamp.value}`;
             }),
           );
 
@@ -311,7 +311,7 @@ export class CatalogCache<T> {
         }
       }
 
-      return value;
+      return { value, shallow, symbolicLink: stat.isSymbolicLink() };
     } catch (error) {
       if (
         typeof error === "object" &&
@@ -319,14 +319,12 @@ export class CatalogCache<T> {
         "code" in error &&
         error.code === "ENOENT"
       )
-        return "missing";
+        return { value: "missing", shallow, symbolicLink: false };
       throw error;
     }
   }
 
-  private async unchanged(
-    stamps: Map<string, { shallow: boolean; value: string }>,
-  ): Promise<boolean> {
+  private async unchanged(stamps: Map<string, TargetStamp>): Promise<boolean> {
     const entries = [...stamps];
 
     for (let start = 0; start < entries.length; start += 8) {
@@ -335,7 +333,7 @@ export class CatalogCache<T> {
           .slice(start, start + 8)
           .map(
             async ([target, stamp]) =>
-              (await this.stamp(target, stamp.shallow)) === stamp.value,
+              (await this.stamp(target, stamp.shallow)).value === stamp.value,
           ),
       );
 
@@ -400,14 +398,12 @@ export class CatalogCache<T> {
 
           break;
         } catch (error) {
-          if (
-            !(
-              typeof error === "object" &&
-              error !== null &&
-              "code" in error &&
-              error.code === "ENOENT"
-            )
-          )
+          if (!(
+            typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            error.code === "ENOENT"
+          ))
             throw error;
           const parent = path.dirname(rootPath);
 
@@ -456,12 +452,13 @@ export class CatalogCache<T> {
     ))
       await this.recordWatch(rootKeys, roots, target, stamp.shallow);
 
-    return this.snapshotWatches(rootKeys, roots);
+    return this.snapshotWatches(rootKeys, roots, stamps);
   }
 
   private snapshotWatches(
     rootKeys: Set<string>,
     roots: Map<string, ObservedRoot>,
+    stamps: Map<string, TargetStamp>,
   ): CatalogWatch[] {
     return [...rootKeys]
       .flatMap((rootKey) => {
@@ -477,6 +474,9 @@ export class CatalogCache<T> {
                   .map(([targetPath, shallow]) => ({
                     path: targetPath,
                     shallow,
+                    ...(root.shallow && stamps.get(targetPath)?.symbolicLink
+                      ? { symbolicLink: true }
+                      : {}),
                   }))
                   .sort((left, right) => left.path.localeCompare(right.path)),
               },

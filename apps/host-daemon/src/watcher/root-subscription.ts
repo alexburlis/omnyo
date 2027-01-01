@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { aborted } from "node:util";
 import { calculateExponentialBackoffDelay } from "@omnyo/domain";
 import {
   getParcelWatcherBackend,
@@ -179,12 +180,17 @@ async function resolveShallowSubscribeOptions(
   baseOptions: ParcelWatcherSubscribeOptions | undefined,
   platform: NodeJS.Platform,
 ): Promise<ParcelWatcherSubscribeOptions> {
-  let childDirs: string[] = [];
+  let exclusions: string[] = [];
 
   try {
     const entries = await fs.readdir(rootPath, { withFileTypes: true });
-    childDirs = entries
-      .filter((entry) => entry.isDirectory())
+
+    // INVARIANT: kqueue follows links, so one dangling child can fail registration for the entire root.
+    exclusions = entries
+      .filter(
+        (entry) =>
+          entry.isDirectory() || (platform === "darwin" && !entry.isFile()),
+      )
       .map((entry) => path.join(rootPath, entry.name))
       .sort();
   } catch (error) {
@@ -199,7 +205,7 @@ async function resolveShallowSubscribeOptions(
   }
 
   const ignore = Array.from(
-    new Set([...(baseOptions?.ignore ?? []), "*/*", ...childDirs]),
+    new Set([...(baseOptions?.ignore ?? []), "*/*", ...exclusions]),
   );
 
   if (platform === "darwin") {
@@ -396,7 +402,17 @@ export class RootSubscription {
     const platform = this.args.platform ?? process.platform;
 
     try {
-      if (!(await pathExists(this.args.rootPath))) {
+      // INVARIANT: Filesystem preflight owns no subscription and must not hold up disposal.
+      const cancelled = aborted(signal, this).then(() => undefined);
+
+      const exists = await Promise.race([
+        pathExists(this.args.rootPath),
+        cancelled,
+      ]);
+
+      if (this.isDisposed()) return;
+
+      if (!exists) {
         this.reportWatchError(
           `Watched path does not exist yet: ${this.args.rootPath}`,
         );
@@ -405,16 +421,15 @@ export class RootSubscription {
         return;
       }
 
-      if (this.isDisposed()) {
-        return;
-      }
-
       const rawOptions = this.args.shallow
-        ? await resolveShallowSubscribeOptions(
-            this.args.rootPath,
-            this.args.subscribeOptions,
-            platform,
-          )
+        ? await Promise.race([
+            resolveShallowSubscribeOptions(
+              this.args.rootPath,
+              this.args.subscribeOptions,
+              platform,
+            ),
+            cancelled,
+          ])
         : this.args.subscribeOptions;
 
       if (this.isDisposed()) {

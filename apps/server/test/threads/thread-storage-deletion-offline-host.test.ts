@@ -38,8 +38,6 @@ import {
 } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
-const SWEEPS_WHILE_DISCONNECTED = 3;
-
 function seedOffline(h: TestAppHarness, id: string) {
   const host = seedHost(h.deps, { id });
   const { project } = seedProjectWithSource(h.deps, { hostId: host.id });
@@ -381,11 +379,14 @@ describe("thread storage deletion on a disconnected host", () => {
         .run();
 
       const remaining = () =>
-        harness.db.$client
-          .prepare(
-            "SELECT count(*) AS n FROM thread_search_segments WHERE thread_id=? AND text=?",
-          )
-          .get(thread.id, "offline search marker");
+        Number(
+          harness.db.$client
+            .prepare(
+              "SELECT count(*) FROM thread_search_segments WHERE thread_id=?",
+            )
+            .pluck()
+            .get(thread.id),
+        );
 
       const ftsRows = () =>
         harness.db.$client
@@ -404,7 +405,8 @@ describe("thread storage deletion on a disconnected host", () => {
         .run(Date.now() + 10_000, thread.id);
 
       expect(retained.changes).toBe(1);
-      expect(remaining()).toEqual({ n: 120 });
+      const totalSegments = remaining();
+      expect(totalSegments).toBeGreaterThanOrEqual(120);
       markThreadDeleted(harness.db, harness.hub, { threadId: thread.id });
 
       const requestHostOnlineRpc = vi.spyOn(
@@ -412,6 +414,7 @@ describe("thread storage deletion on a disconnected host", () => {
         "requestHostOnlineRpc",
       );
 
+      const debug = vi.spyOn(harness.deps.logger, "debug");
       const warn = vi.spyOn(harness.deps.logger, "warn");
 
       const storageDeleteAttempts = () =>
@@ -424,13 +427,23 @@ describe("thread storage deletion on a disconnected host", () => {
       const warningsFor = (message: string) =>
         warn.mock.calls.filter(([, logged]) => logged === message).length;
 
-      for (let sweep = 0; sweep < SWEEPS_WHILE_DISCONNECTED; sweep += 1) {
+      for (const expectedRows of [totalSegments - 100, 0, 0]) {
         await runThreadLifecycleSweep(harness.deps);
-        await sleep(25);
+        expect(remaining()).toBe(expectedRows);
+
+        const markers = harness.db.$client
+          .prepare(
+            "SELECT count(*) FROM thread_search_segments WHERE thread_id=? AND text=?",
+          )
+          .pluck()
+          .get(thread.id, "offline search marker");
+
+        expect(ftsRows()).toBe(markers);
+
+        if (!expectedRows) expect(markers).toBe(0);
+        expect(storageDeleteAttempts()).toBe(0);
       }
 
-      expect(remaining()).toEqual({ n: 0 });
-      expect(ftsRows()).toBe(0);
       expect(
         harness.db.$client
           .prepare(
@@ -438,12 +451,14 @@ describe("thread storage deletion on a disconnected host", () => {
           )
           .all(),
       ).toEqual([]);
-      expect(storageDeleteAttempts()).toBe(1);
+
+      const waiting =
+        "Thread storage deletion is waiting for its host to reconnect";
+
       expect(
-        warningsFor(
-          "Thread storage deletion is waiting for its host to reconnect",
-        ),
-      ).toBe(1);
+        debug.mock.calls.filter(([, message]) => message === waiting),
+      ).toHaveLength(1);
+      expect(warningsFor(waiting)).toBe(0);
       expect(warningsFor("Thread storage deletion command failed")).toBe(0);
       expect(getThread(harness.db, thread.id)).toMatchObject({
         deletedAt: expect.any(Number),
@@ -473,7 +488,7 @@ describe("thread storage deletion on a disconnected host", () => {
         providerCheckpointId: null,
       });
 
-      expect(storageDeleteAttempts()).toBe(2);
+      expect(storageDeleteAttempts()).toBe(1);
       expect(getThread(harness.db, thread.id)).toBeNull();
     });
   });

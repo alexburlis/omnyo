@@ -72,23 +72,25 @@ describe("event loop work snapshots", () => {
       const failure = new Error("work failed");
 
       try {
-        nowSpy
-          .mockReturnValueOnce(0)
-          .mockReturnValueOnce(7)
-          .mockReturnValueOnce(10)
-          .mockReturnValueOnce(1_010);
+        let elapsed = 0;
+        nowSpy.mockImplementation(() => elapsed);
         cpuSpy
           .mockReturnValueOnce({ user: 0, system: 0 })
           .mockReturnValueOnce({ user: 2_000, system: 1_000 });
         expect(() =>
           runEventLoopWorkSync("failed sync", () => {
+            elapsed = 7;
             throw failure;
           }),
         ).toThrow(failure);
 
+        elapsed = 10;
+
         const completion = runEventLoopWork("async", () =>
           rejects ? Promise.reject(failure) : Promise.resolve("finished"),
         );
+
+        elapsed += 1_000;
 
         if (rejects) await expect(completion).rejects.toBe(failure);
         else await expect(completion).resolves.toBe("finished");
@@ -107,6 +109,54 @@ describe("event loop work snapshots", () => {
       }
     },
   );
+
+  it("measures blocking work before an async wait without charging the wait", async () => {
+    let elapsed = 0;
+
+    const clock = vi
+      .spyOn(nodePerformance, "now")
+      .mockImplementation(() => elapsed);
+
+    const cpu = vi
+      .spyOn(process, "threadCpuUsage")
+      .mockReturnValueOnce({ user: 0, system: 0 })
+      .mockReturnValueOnce({ user: 350_000, system: 10_000 });
+
+    let resolve!: () => void;
+
+    const promise = new Promise<void>((release) => {
+      resolve = release;
+    });
+
+    try {
+      const completion = runEventLoopWork("sweep:maintenance", () => {
+        elapsed += 400;
+
+        return promise;
+      });
+
+      elapsed += 5_000;
+      const during = takeEventLoopWorkWindowSnapshot();
+      resolve();
+      await completion;
+      expect(during).toMatchObject({
+        inFlightWorkAtObservation: "sweep:maintenance",
+        lastCompletedWork: null,
+        longestSynchronousWork: "sweep:maintenance",
+        longestSynchronousWorkWallMs: 400,
+        longestSynchronousWorkCpuMs: 360,
+      });
+      expect(takeEventLoopWorkWindowSnapshot()).toMatchObject({
+        lastCompletedWork: "sweep:maintenance",
+        lastCompletedWorkWallMs: 5_400,
+        longestSynchronousWork: null,
+      });
+    } finally {
+      resolve();
+      cpu.mockRestore();
+      clock.mockRestore();
+    }
+  });
 
   it("names the work running on the current call stack", async () => {
     expect(currentEventLoopWorkLabel()).toBeNull();

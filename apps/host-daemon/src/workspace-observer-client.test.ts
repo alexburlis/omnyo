@@ -7,7 +7,7 @@ type SentCommand = { kind: string; id: number } & Record<string, unknown>;
 
 class FakeObserverChild extends EventEmitter {
   connected = true;
-  static rejectMissing = false;
+  static watchFailure: string | undefined;
   readonly sent: SentCommand[] = [];
 
   constructor(readonly pid: number) {
@@ -19,15 +19,16 @@ class FakeObserverChild extends EventEmitter {
     callback?.(null);
 
     if (
-      FakeObserverChild.rejectMissing &&
+      FakeObserverChild.watchFailure &&
       command.kind === "watch" &&
       (command.watch as { rootPath: string }).rootPath === "/work/.agents"
     ) {
+      const message = FakeObserverChild.watchFailure;
       queueMicrotask(() =>
         this.reply({
           kind: "failure",
           id: command.id,
-          message: "Watched path does not exist yet: /work/.agents",
+          message,
         }),
       );
 
@@ -87,7 +88,7 @@ const managers: { shutdown: () => Promise<void> }[] = [];
 afterEach(async () => {
   await Promise.all(managers.splice(0).map((manager) => manager.shutdown()));
   children.length = 0;
-  FakeObserverChild.rejectMissing = false;
+  FakeObserverChild.watchFailure = undefined;
 });
 
 describe("createIsolatedWatchManager thread-storage watches", () => {
@@ -196,59 +197,73 @@ describe("createIsolatedWatchManager thread-storage watches", () => {
   });
 });
 
-it("keeps a healthy sibling when an optional root fails during observer startup", async () => {
-  FakeObserverChild.rejectMissing = true;
-  const manager = createIsolatedWatchManager({ logger: { warn: vi.fn() } });
-  managers.push(manager);
+it.each([
+  "Watched path does not exist yet: /work/.agents",
+  "Operation not permitted",
+])(
+  "keeps a healthy sibling when registration is rejected during startup (%s)",
+  async (message) => {
+    FakeObserverChild.watchFailure = message;
+    const manager = createIsolatedWatchManager({ logger: { warn: vi.fn() } });
+    managers.push(manager);
 
-  const first = vi.fn(),
-    second = vi.fn();
+    const first = vi.fn(),
+      second = vi.fn();
 
-  for (const [rootPath, onWatchError] of [
-    ["/work/.agents", first],
-    ["/other", second],
-  ] as const) {
+    for (const [rootPath, onWatchError] of [
+      ["/work/.agents", first],
+      ["/other", second],
+    ] as const) {
+      manager.hostWatcher.watchPathRoot!({
+        rootPath,
+        ignoredPaths: [],
+        onReady: vi.fn(),
+        onChange: vi.fn(),
+        onWatchError,
+        onRescanRequired: vi.fn(),
+      });
+    }
+
+    await vi.waitFor(() =>
+      expect(first).toHaveBeenCalledExactlyOnceWith({
+        rootPath: "/work/.agents",
+        message,
+      }),
+    );
+    expect(second).not.toHaveBeenCalled();
+    expect(children[0]?.sent.filter((x) => x.kind === "watch")).toHaveLength(2);
+  },
+);
+
+it.each(["shallow", "exact"] as const)(
+  "forwards %s path watches over observer IPC",
+  async (mode) => {
+    const manager = createIsolatedWatchManager({ logger: { warn: vi.fn() } });
+    managers.push(manager);
+
     manager.hostWatcher.watchPathRoot!({
-      rootPath,
-      ignoredPaths: [],
+      rootPath: "/shallow-root",
+      ignoredPaths: ["**/node_modules/**"],
+      mode,
       onReady: vi.fn(),
       onChange: vi.fn(),
-      onWatchError,
+      onWatchError: vi.fn(),
       onRescanRequired: vi.fn(),
     });
-  }
 
-  await vi.waitFor(() => expect(first).toHaveBeenCalled());
-  expect(second).not.toHaveBeenCalled();
-  expect(children[0]?.sent.filter((x) => x.kind === "watch")).toHaveLength(2);
-});
+    await vi.waitFor(() =>
+      expect(
+        children[0]?.sent.filter((command) => command.kind === "watch"),
+      ).toHaveLength(1),
+    );
 
-it("forwards shallow flag for path watches over observer IPC", async () => {
-  const manager = createIsolatedWatchManager({ logger: { warn: vi.fn() } });
-  managers.push(manager);
-
-  manager.hostWatcher.watchPathRoot!({
-    rootPath: "/shallow-root",
-    ignoredPaths: ["**/node_modules/**"],
-    shallow: true,
-    onReady: vi.fn(),
-    onChange: vi.fn(),
-    onWatchError: vi.fn(),
-    onRescanRequired: vi.fn(),
-  });
-
-  await vi.waitFor(() =>
     expect(
-      children[0]?.sent.filter((command) => command.kind === "watch"),
-    ).toHaveLength(1),
-  );
-
-  expect(
-    children[0]?.sent.find((command) => command.kind === "watch")?.watch,
-  ).toEqual({
-    kind: "path",
-    rootPath: "/shallow-root",
-    ignoredPaths: ["**/node_modules/**"],
-    shallow: true,
-  });
-});
+      children[0]?.sent.find((command) => command.kind === "watch")?.watch,
+    ).toEqual({
+      kind: "path",
+      rootPath: "/shallow-root",
+      ignoredPaths: ["**/node_modules/**"],
+      mode,
+    });
+  },
+);

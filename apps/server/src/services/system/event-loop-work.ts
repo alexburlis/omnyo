@@ -36,7 +36,7 @@ let longestSynchronousWork: CompletedEventLoopWork | null = null;
 
 let nextFrameId = 1;
 
-const MAJOR_GC_PAUSE_THRESHOLD_MS = 50;
+const LONG_PAUSE_THRESHOLD_MS = 50;
 
 let lastCompleted: CompletedEventLoopWork | null = null;
 
@@ -83,7 +83,7 @@ export function recordGcPauseForEventLoopWork(
     return;
   }
 
-  if (durationMs <= MAJOR_GC_PAUSE_THRESHOLD_MS) {
+  if (durationMs <= LONG_PAUSE_THRESHOLD_MS) {
     return;
   }
 
@@ -94,7 +94,10 @@ export function recordGcPauseForEventLoopWork(
   };
 
   lastCompleted = completed;
+  recordSynchronousWork(completed);
+}
 
+function recordSynchronousWork(completed: CompletedEventLoopWork): void {
   if (
     longestSynchronousWork === null ||
     completed.durationMs > longestSynchronousWork.durationMs
@@ -158,12 +161,7 @@ function leaveEventLoopWork(id: number, cpuMs: number | null): void {
 
   lastCompleted = completed;
 
-  if (
-    frame.blocksEventLoop &&
-    (longestSynchronousWork === null ||
-      completed.durationMs > longestSynchronousWork.durationMs)
-  )
-    longestSynchronousWork = completed;
+  if (frame.blocksEventLoop) recordSynchronousWork(completed);
 }
 
 function formatLineage(root: EventLoopWorkFrame): string {
@@ -291,6 +289,26 @@ export function runEventLoopWorkSync<T>(label: string, work: () => T): T {
   });
 }
 
+function startWork<T>(label: string, work: () => T): T {
+  const startedAt = performance.now();
+  const cpuStart = process.threadCpuUsage();
+
+  try {
+    return work();
+  } finally {
+    const durationMs = performance.now() - startedAt;
+
+    if (durationMs > LONG_PAUSE_THRESHOLD_MS) {
+      const cpu = process.threadCpuUsage(cpuStart);
+      recordSynchronousWork({
+        label,
+        durationMs,
+        cpuMs: (cpu.user + cpu.system) / 1_000,
+      });
+    }
+  }
+}
+
 export async function runEventLoopWork<T>(
   label: string,
   work: () => Promise<T> | T,
@@ -299,7 +317,7 @@ export async function runEventLoopWork<T>(
 
   return currentFrameId.run(id, async () => {
     try {
-      return await work();
+      return await startWork(label, work);
     } finally {
       leaveEventLoopWork(id, null);
     }

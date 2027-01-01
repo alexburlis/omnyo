@@ -14,15 +14,16 @@ interface SharedConsumer {
   onReady?: () => void;
   onDroppedEvents: () => void;
   onWatchError: (message: string) => void;
-  readyNotified: boolean;
 }
 
 interface SharedEntry {
   key: string;
   subscription: RootSubscription;
   consumers: Set<SharedConsumer>;
-  ready: boolean;
-  lastError: string | null;
+  status:
+    | { kind: "starting" }
+    | { kind: "ready" }
+    | { kind: "failed"; message: string };
 }
 
 const sharedEntries = new Map<string, SharedEntry>();
@@ -51,7 +52,6 @@ export function acquireSharedRootSubscription(
     onReady: args.onReady,
     onDroppedEvents: args.onDroppedEvents,
     onWatchError: args.onWatchError,
-    readyNotified: false,
   };
 
   let entry = sharedEntries.get(key);
@@ -62,8 +62,7 @@ export function acquireSharedRootSubscription(
     const created: SharedEntry = {
       key,
       consumers,
-      ready: false,
-      lastError: null,
+      status: { kind: "starting" },
       subscription: new RootSubscription({
         rootPath: args.rootPath,
         subscribeOptions: args.subscribeOptions,
@@ -87,18 +86,15 @@ export function acquireSharedRootSubscription(
           }
         },
         onReady: () => {
-          created.ready = true;
-          created.lastError = null;
+          if (created.status.kind === "ready") return;
+          created.status = { kind: "ready" };
 
           for (const target of [...created.consumers]) {
-            if (created.consumers.has(target) && !target.readyNotified) {
-              target.readyNotified = true;
-              target.onReady?.();
-            }
+            if (created.consumers.has(target)) target.onReady?.();
           }
         },
         onWatchError: (message) => {
-          created.lastError = message;
+          created.status = { kind: "failed", message };
 
           for (const target of [...created.consumers]) {
             if (created.consumers.has(target)) {
@@ -116,19 +112,18 @@ export function acquireSharedRootSubscription(
     entry.consumers.add(consumer);
     const activeEntry = entry;
 
-    if (activeEntry.ready) {
-      consumer.readyNotified = true;
+    const status = activeEntry.status;
+
+    if (status.kind !== "starting") {
       queueMicrotask(() => {
-        if (activeEntry.consumers.has(consumer)) {
-          consumer.onReady?.();
-        }
-      });
-    } else if (activeEntry.lastError !== null) {
-      const lastError = activeEntry.lastError;
-      queueMicrotask(() => {
-        if (activeEntry.consumers.has(consumer)) {
-          consumer.onWatchError(lastError);
-        }
+        if (
+          activeEntry.status !== status ||
+          !activeEntry.consumers.has(consumer)
+        )
+          return;
+
+        if (status.kind === "ready") consumer.onReady?.();
+        else consumer.onWatchError(status.message);
       });
     }
   }
