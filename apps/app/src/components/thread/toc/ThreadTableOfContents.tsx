@@ -11,6 +11,7 @@ import type {
 import { useScrollOverflowState } from "@/components/thread/timeline/useScrollOverflowState";
 import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body.js";
 import { timelineViewportTop } from "@/components/ui/bottom-anchored-scroll-snapshot.js";
+import { REVEAL_LOCAL_TIMELINE_HISTORY } from "@/components/thread/timeline/useInitialTimelineWindow";
 import { revealTimelineRow } from "@/components/thread/timeline/reveal-timeline-row.js";
 import { useThreadConversationOutline } from "@/hooks/queries/thread-queries";
 import { useSenderThreadMetadataById } from "@/hooks/useSenderThreadMetadataById";
@@ -343,9 +344,11 @@ function TocThreadMention({
 }
 
 function TocItemPreview({
+  lineClamp = "line-clamp-2",
   item,
   senderThreadMetadataById,
 }: {
+  lineClamp?: string;
   item: TocItem;
   senderThreadMetadataById: ReadonlyMap<string, { title: string | null }>;
 }) {
@@ -355,7 +358,7 @@ function TocItemPreview({
   if (source === null) {
     return (
       <CompactMessagePreview
-        className="line-clamp-2"
+        className={lineClamp}
         text={text}
         mentions={item.mentions}
       />
@@ -373,7 +376,7 @@ function TocItemPreview({
         }
       />
       <CompactMessagePreview
-        className="line-clamp-2 min-w-0"
+        className={cn("min-w-0", lineClamp)}
         text={body || "Message"}
         mentions={shiftMentionsToTextRange({
           mentions: item.mentions ?? [],
@@ -1255,6 +1258,13 @@ export function ThreadTableOfContents({
       };
 
       try {
+        // INVARIANT: The outline can precede the first paint of older local rows.
+        const viewport = getScrollElement();
+
+        if (viewport?.querySelector("[data-initial-history-pending]")) {
+          viewport.dispatchEvent(new Event(REVEAL_LOCAL_TIMELINE_HISTORY));
+        }
+
         if (timelineRows.some((timelineRow) => timelineRow.id === id)) {
           row = await waitForRenderedRow();
 
@@ -1389,9 +1399,10 @@ export function ThreadTableOfContents({
                 <TooltipContent
                   side="left"
                   sideOffset={FLOATING_PLACEMENT.gap.detached}
-                  className="max-w-72"
+                  className="max-w-[min(24rem,var(--radix-tooltip-content-available-width))] py-2 text-sm leading-5 wrap-anywhere"
                 >
                   <TocItemPreview
+                    lineClamp="line-clamp-4"
                     item={item}
                     senderThreadMetadataById={senderThreadMetadataById}
                   />

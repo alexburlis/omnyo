@@ -46,6 +46,7 @@ import {
   ThreadTableOfContents,
   type TocItem,
 } from "./ThreadTableOfContents";
+import { REVEAL_LOCAL_TIMELINE_HISTORY } from "../timeline/useInitialTimelineWindow";
 import { requestThreadOutline } from "./thread-outline-request";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
 import { makeThreadListEntry as makeThreadListEntryFixture } from "@omnyo/test-helpers/domain-fixtures";
@@ -1005,22 +1006,63 @@ describe("ThreadTableOfContents", () => {
     expect(document.activeElement).toBe(marker);
   });
 
-  it("jumps directly to a marker without opening the full outline", () => {
-    const target = timelineRowElement("row_user_2");
-    scrollElement.append(target);
-    render(<TocHost timelineRows={[1, 2, 3].map(userConversationRow)} />);
+  it("previews each hovered prompt and jumps to that row without opening the outline", async () => {
+    const rows = [1, 2, 3].map(userConversationRow);
+    const targets = rows.map((row) => timelineRowElement(row.id));
+    scrollElement.append(...targets);
+    render(<TocHost timelineRows={rows} />);
 
+    for (const [index, row] of rows.entries()) {
+      const marker = screen.getByRole("button", {
+        name: `Go to message: ${row.text}`,
+      });
+
+      fireEvent.pointerMove(marker, { pointerType: "mouse" });
+      expect((await screen.findByRole("tooltip")).textContent).toContain(
+        row.text,
+      );
+      expect(scrollElementIntoView).toHaveBeenCalledTimes(index);
+
+      fireEvent.click(marker);
+      expect(scrollElementIntoView).toHaveBeenLastCalledWith({
+        element: targets[index],
+        options: { block: "start", inline: "nearest" },
+      });
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+      expect(screen.queryByText("Your messages")).toBeNull();
+      fireEvent.pointerLeave(marker, { pointerType: "mouse" });
+    }
+  });
+
+  it("reveals a deferred marker target before requesting older pages", async () => {
+    const target = timelineRowElement("row_user_1");
+    const list = document.createElement("div");
+    list.dataset.initialHistoryPending = "";
+    scrollElement.append(list);
+    scrollElement.addEventListener(REVEAL_LOCAL_TIMELINE_HISTORY, () => {
+      list.append(target);
+    });
+    const loadOlder = vi.fn();
+
+    render(
+      <TocHost
+        timelineRows={[1, 2, 3].map(userConversationRow)}
+        hasOlderTimelineRows
+        loadOlderTimelineRows={loadOlder}
+      />,
+    );
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Go to message: Loaded after client-side navigation 2",
+        name: "Go to message: Loaded after client-side navigation 1",
       }),
     );
-
-    expect(scrollElementIntoView).toHaveBeenCalledWith({
-      element: target,
-      options: { block: "start", inline: "nearest" },
-    });
-    expect(screen.queryByText("Your messages")).toBeNull();
+    await waitFor(() =>
+      expect(scrollElementIntoView).toHaveBeenCalledWith({
+        element: target,
+        options: { block: "start", inline: "nearest" },
+      }),
+    );
+    expect(loadOlder).not.toHaveBeenCalled();
   });
 
   it("fits a short chat pane while retaining the first, last and current markers", () => {
@@ -1519,15 +1561,16 @@ describe("ThreadTableOfContents", () => {
       ],
     });
 
+    document.body.append(scrollElement);
     scrollElement.style.paddingTop = "48px";
+    const active = findActiveItemIds({ agentItems, scrollElement, userItems });
+    scrollElement.remove();
 
-    expect(findActiveItemIds({ agentItems, scrollElement, userItems })).toEqual(
-      {
-        agent: "agent-2",
-        user: "user-2",
-        position: "user-2",
-      },
-    );
+    expect(active).toEqual({
+      agent: "agent-2",
+      user: "user-2",
+      position: "user-2",
+    });
   });
 
   it("ignores conversation items above the viewport", () => {

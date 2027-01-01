@@ -17,6 +17,7 @@ import {
 import {
   BACKGROUND_REVEAL_DELAY_MS,
   LOCAL_TIMELINE_HISTORY_READY,
+  REVEAL_LOCAL_TIMELINE_HISTORY,
   useInitialTimelineWindow,
 } from "./useInitialTimelineWindow";
 
@@ -123,6 +124,13 @@ it("mounts six real bodies before first paint and exposes all older messages by 
   );
   expect(screen.getByText("Message 0")).toBeTruthy();
   expect(mounted).toHaveLength(40);
+});
+
+it("mounts local history for a jump before the background reveal", () => {
+  draw();
+  expect(screen.queryByText("Message 0")).toBeNull();
+  fireEvent(viewport, new Event(REVEAL_LOCAL_TIMELINE_HISTORY));
+  expect(screen.getByText("Message 0")).toBeTruthy();
 });
 
 function flushBackground() {

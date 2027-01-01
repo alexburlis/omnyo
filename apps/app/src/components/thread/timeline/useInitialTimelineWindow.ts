@@ -25,6 +25,9 @@ const BACKGROUND_REVEAL_IDLE_TIMEOUT_MS = 250;
 
 const SCROLL_BUFFER_ROWS = INITIAL_TIMELINE_ROWS * 4;
 
+export const REVEAL_LOCAL_TIMELINE_HISTORY =
+  "omnyo:timeline-reveal-local-history";
+
 export const LOCAL_TIMELINE_HISTORY_READY =
   "omnyo:timeline-local-history-ready";
 
@@ -326,6 +329,9 @@ export function useInitialTimelineWindow({
     viewport.addEventListener("wheel", wheel, { passive: true });
     viewport.addEventListener("scroll", scroll, { passive: true });
 
+    const revealAll = () => reveal("all");
+    viewport.addEventListener(REVEAL_LOCAL_TIMELINE_HISTORY, revealAll);
+
     const hashChange = () => {
       if (window.location.hash) reveal("all");
     };
@@ -334,6 +340,7 @@ export function useInitialTimelineWindow({
     document.addEventListener("keydown", key, true);
 
     return () => {
+      viewport.removeEventListener(REVEAL_LOCAL_TIMELINE_HISTORY, revealAll);
       viewport.removeEventListener("touchstart", touchStart);
       viewport.removeEventListener("touchmove", touchMove);
       viewport.removeEventListener("wheel", wheel);

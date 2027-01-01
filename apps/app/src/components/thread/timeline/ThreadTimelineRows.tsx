@@ -261,12 +261,10 @@ import {
   buildCodeFenceRendererRegistry,
   CodeFenceRendererRegistryProvider,
 } from "@/components/ui/markdown-code-fence-renderers.js";
-import { InsideTimelineDetailScrollContext } from "./TimelineDetailScroll.js";
 import {
   historyRowSpacerHeight,
   useHistoryRowWindow,
 } from "./useHistoryRowWindow";
-import { StickyUserMessage } from "./StickyUserMessage.js";
 import { canonicalAppOrigin } from "@/lib/canonical-app-origin";
 import { useMeasuredWidthSource } from "@/lib/measured-width-source";
 
@@ -4065,10 +4063,6 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
     [getViewRows, props.timelineRows, props.displayedPendingInteractions],
   );
 
-  const bottomAnchor = useBottomAnchoredScrollActions();
-  const isInsideDetailScroll = useContext(InsideTimelineDetailScrollContext);
-  const showStickyUserMessage = bottomAnchor !== null && !isInsideDetailScroll;
-
   const scopeActive =
     props.threadRuntimeDisplayStatus !== undefined &&
     isRunningThreadRuntimeDisplayStatus(props.threadRuntimeDisplayStatus);
@@ -4349,9 +4343,6 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
                 <TimelineTurnStateContext.Provider
                   value={turnStateContextValue}
                 >
-                  {showStickyUserMessage ? (
-                    <StickyUserMessage rows={rows} />
-                  ) : null}
                   <MarkdownTablesContainedContext.Provider value>
                     <CollapsedDecisionProseContext.Provider
                       value={collapsedDecisionProse}
