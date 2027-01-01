@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as scripts from "@omnyo/host-daemon-contract/preview-javascript";
 import { Hono } from "hono";
 import { createNodeWebSocket } from "@hono/node-ws";
 import type { PreviewTransportCommand } from "@omnyo/host-daemon-contract";
@@ -15,7 +16,7 @@ afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
 });
 
-async function fixture(accessTtlMs = 30000) {
+async function fixture(accessTtlMs = 30000, port = 4399) {
   const app = new Hono();
   app.onError((error) =>
     error instanceof ApiError
@@ -29,7 +30,7 @@ async function fixture(accessTtlMs = 30000) {
     hostId: "host_owner",
     sessionId: "session_owner",
     runId: "run_owner",
-    localUrl: "http://localhost:4399/compare/superwhisper",
+    localUrl: "http://localhost:" + port + "/compare/superwhisper",
   };
 
   const calls: PreviewTransportCommand[] = [];
@@ -140,6 +141,70 @@ async function fixture(accessTtlMs = 30000) {
 }
 
 describe("private preview transport access", () => {
+  it("uses only current matching host analysis and keeps it private across grants", async () => {
+    const f = await fixture(30000, scripts.PLAYGROUND_PORT);
+    const path = "/editor-a0b1c2d3.js";
+    const source = 'import "./a.js"; window.location.href';
+    const prepared = scripts.prepareJavaScript(source);
+
+    if (!prepared) throw new Error("No prepared script");
+
+    const read = async (
+      base: string,
+      value: string,
+      text = source,
+      header = scripts.PREVIEW_PLAN_HEADER,
+    ) => {
+      f.setResponse({
+        status: 200,
+        headers: [
+          ["content-type", "text/javascript"],
+          [header, value],
+        ],
+        bodyBase64: Buffer.from(text).toString("base64"),
+      });
+      const response = await f.app.request(base + path);
+      expect(response.status).toBe(200);
+      expect(response.headers.has(header)).toBe(false);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+
+      return response.text();
+    };
+
+    const parse = vi.spyOn(scripts, "analyzeJavaScript");
+
+    try {
+      const first = await read(f.contentBase, prepared.encoded);
+      expect(first).toContain(f.contentBase + "/a.js");
+      const next = (await (await f.mint()).json()) as { contentBase: string };
+      const second = await read(next.contentBase, prepared.encoded);
+      expect(second).toContain(next.contentBase + "/a.js");
+      expect(second).not.toContain(f.contentBase);
+      expect(parse).not.toHaveBeenCalled();
+      expect(await read(f.contentBase, "bad")).toBe(first);
+      expect(
+        await read(
+          f.contentBase,
+          prepared.encoded,
+          source,
+          "x-omnyo-preview-analysis-v0",
+        ),
+      ).toBe(first);
+      expect(
+        await read(
+          f.contentBase,
+          prepared.encoded,
+          source.replace("a.js", "b.js"),
+        ),
+      ).toContain(f.contentBase + "/b.js");
+      expect(parse).toHaveBeenCalledTimes(3);
+      f.changeRun();
+      expect((await f.app.request(f.contentBase + path)).ok).toBe(false);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
   it("reuses rewritten bundles only after validation within one grant and run", async () => {
     const f = await fixture();
     const path = "/editor-a0b1c2d3.css";

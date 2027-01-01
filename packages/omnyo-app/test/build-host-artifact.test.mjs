@@ -90,6 +90,7 @@ it("packs the canonical worker role with its state helper and verifiable private
       "omnyo",
       "omnyo.cmd",
       "omnyo-file-search-worker.mjs",
+      "omnyo-preview-analysis-worker.mjs",
       "omnyo-plugin-host-worker.mjs",
       "omnyo-process-launcher-worker.mjs",
       "omnyo-workspace-observer-child.mjs",

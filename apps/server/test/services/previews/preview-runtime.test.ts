@@ -7,6 +7,11 @@ import {
 } from "../../../src/services/previews/preview-shell.js";
 import { parse } from "acorn";
 import {
+  prepareJavaScript,
+  readJavaScriptPlan,
+  previewDigest,
+} from "@omnyo/host-daemon-contract/preview-javascript";
+import {
   previewBootstrap,
   previewContentUrl,
   rewritePreviewJavaScript,
@@ -19,6 +24,70 @@ const context = {
   localUrl: new URL("http://localhost:4399/compare/superwhisper"),
   sourceUrl: new URL("http://localhost:4399/assets/main.js"),
 };
+
+describe("build-time preview analysis", () => {
+  it("binds the plan to the served bytes and resolves modules per grant and source URL", () => {
+    const source =
+      'const title = "🌊"; import "./index.js"; export * from "/api.js"; const here=import.meta.url; const f=(location)=>location; const redirect=window.location; import("./lazy.js");';
+
+    const prepared = prepareJavaScript(source);
+
+    if (!prepared) throw new Error("No plan");
+    const plan = readJavaScriptPlan(Buffer.from(source), prepared.encoded);
+    expect(plan).toBeDefined();
+    expect(
+      readJavaScriptPlan(Buffer.from(source + " "), prepared.encoded),
+    ).toBeUndefined();
+    expect(readJavaScriptPlan(Buffer.from(source), "not-json")).toBeUndefined();
+
+    for (const id of ["one", "two"]) {
+      const current = {
+        ...context,
+        contentBase: "/preview-content/prv_test/" + id,
+        sourceUrl: new URL("http://localhost:4399/" + id + "/app.js?v=1"),
+      };
+
+      const output = rewritePreviewJavaScript(source, current, plan);
+      expect(output).toBe(rewritePreviewJavaScript(source, current));
+      expect(output).toContain(current.contentBase + "/" + id + "/index.js");
+      expect(output).toContain(current.sourceUrl.href);
+      expect(output).toContain("(location)=>location");
+      expect(output).toContain("globalThis.__OMNYO_PREVIEW__.location");
+      expect(output).not.toContain(id === "one" ? "/two/" : "/one/");
+      parse(output, { ecmaVersion: "latest", sourceType: "module" });
+    }
+  });
+  it("preserves normalized receiver names with Unicode escapes", () => {
+    const source = "w\\u0069n.location; \\u{61}bc.location";
+    const prepared = prepareJavaScript(source);
+
+    if (!prepared) throw new Error("Missing prepared script");
+    const plan = readJavaScriptPlan(Buffer.from(source), prepared.encoded);
+    const output = rewritePreviewJavaScript(source, context, plan);
+    expect(output).toContain("locationTarget(win)");
+    expect(output).toContain("locationTarget(abc)");
+  });
+
+  it("rejects malformed, oversized and out-of-bounds operations", () => {
+    const input = Buffer.from("location");
+    const digest = previewDigest(input);
+
+    for (const operations of [
+      [[0, 9, "location"]],
+      [[0, 8, "execute", "unsafe"]],
+      [[8, 1, "target"]],
+      [[0, 0, "module", "/x"]],
+    ]) {
+      const bad = Buffer.from(JSON.stringify({ digest, operations })).toString(
+        "base64url",
+      );
+
+      expect(readJavaScriptPlan(input, bad)).toBeUndefined();
+    }
+
+    expect(readJavaScriptPlan(input, "x".repeat(32769))).toBeUndefined();
+  });
+});
 
 describe("isolated preview runtime URLs", () => {
   it("gives application code the original path, query and browser-only fragment on first load", () => {

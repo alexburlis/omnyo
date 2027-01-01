@@ -34,6 +34,15 @@ const entries = [
     outfile: resolve(distDir, "file-search-worker.js"),
   },
   {
+    entryPoint: resolve(
+      packageRoot,
+      "src",
+      "previews",
+      "preview-analysis-worker.ts",
+    ),
+    outfile: resolve(distDir, "preview-analysis-worker.js"),
+  },
+  {
     entryPoint: resolve(packageRoot, "src", "workspace-observer-child.ts"),
     outfile: resolve(distDir, "workspace-observer-child.js"),
   },

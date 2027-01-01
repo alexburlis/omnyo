@@ -1,4 +1,5 @@
-import type { Plugin } from "vite";
+import { createConnection } from "node:net";
+import type { Plugin, Rollup } from "vite";
 import { staticClosure } from "../../vite-split-prefetch.js";
 
 const startupModules = [
@@ -15,6 +16,11 @@ export function preloadSampleChat(): Plugin {
   return {
     name: "omnyo:playground-sample-chat",
     apply: "build",
+    async writeBundle(_options, bundle) {
+      const pipe = process.env.OMNYO_PLAYGROUND_ANALYSIS_PIPE;
+
+      if (pipe) await prepareStartupScripts(bundle, pipe).catch(() => {});
+    },
     transformIndexHtml: {
       order: "post",
       handler(html, { path, bundle }) {
@@ -53,4 +59,43 @@ export function preloadSampleChat(): Plugin {
       },
     },
   };
+}
+
+// SAFETY: The managed host accepts only the build's final script text. It never gives the project a preview grant or accepts edits from the build.
+async function prepareStartupScripts(
+  bundle: Rollup.OutputBundle,
+  pipe: string,
+) {
+  const sources = new Set<string>();
+
+  for (const name of ["index.html", "current.html"]) {
+    const html = bundle[name];
+
+    if (html?.type !== "asset") continue;
+
+    for (const match of String(html.source).matchAll(
+      /(?:src|href)="\.\/([^"]+\.js)"/gu,
+    )) {
+      const file = match[1];
+      const chunk = file && bundle[file];
+
+      if (chunk && chunk.type === "chunk") sources.add(chunk.code);
+    }
+  }
+
+  if (!sources.size || sources.size > 128) return;
+  const body = JSON.stringify([...sources]);
+
+  if (Buffer.byteLength(body) > 16 * 1024 * 1024) return;
+
+  await new Promise<void>((resolve) => {
+    const client = createConnection(pipe, () => client.end(body));
+    const deadline = setTimeout(() => client.destroy(), 12_000);
+    client.on("error", () => client.destroy());
+    client.once("close", () => {
+      clearTimeout(deadline);
+      resolve();
+    });
+    client.resume();
+  });
 }

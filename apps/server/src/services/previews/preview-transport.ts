@@ -1,3 +1,9 @@
+import {
+  PLAYGROUND_PORT,
+  PREVIEW_PLAN_HEADER,
+  isPreviewScript,
+  readJavaScriptPlan,
+} from "@omnyo/host-daemon-contract/preview-javascript";
 import { PreviewAssets, assetKey } from "./preview-assets.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -632,8 +638,16 @@ export function registerPreviewTransport(
       const status = validated ? 200 : result.status;
       const upstreamHeaders = new Headers(validated?.headers);
 
-      for (const [name, value] of new Headers(result.headers))
-        upstreamHeaders.set(name, value);
+      const metadata = new Headers();
+      let prepared: string | null | undefined;
+
+      for (const [name, value] of result.headers) {
+        if (name.toLowerCase() === PREVIEW_PLAN_HEADER) {
+          prepared = prepared === undefined ? value : null;
+        } else metadata.append(name, value);
+      }
+
+      for (const [name, value] of metadata) upstreamHeaders.set(name, value);
 
       for (const [name, value] of upstreamHeaders)
         if (CONTENT_HEADERS.has(name)) headers.set(name, value);
@@ -689,7 +703,17 @@ export function registerPreviewTransport(
           contentType === "application/javascript"
         )
           bytes = Buffer.from(
-            rewritePreviewJavaScript(bytes.toString("utf8"), rewriteContext),
+            rewritePreviewJavaScript(
+              bytes.toString("utf8"),
+              rewriteContext,
+              prepared &&
+                method === "GET" &&
+                status === 200 &&
+                Number(localUrl.port) === PLAYGROUND_PORT &&
+                isPreviewScript(path)
+                ? readJavaScriptPlan(bytes, prepared)
+                : undefined,
+            ),
           );
       }
 
