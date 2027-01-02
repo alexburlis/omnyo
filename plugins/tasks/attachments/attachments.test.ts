@@ -1,13 +1,13 @@
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { createTasksStore } from "../db";
 import {
   attachmentDownloadUrl,
   MAX_ATTACHMENT_SIZE_BYTES,
 } from "../shared/attachments";
-import { registerAttachments } from ".";
+import { registerAttachments, removeAttachmentBlobs } from ".";
 
 function setup(options?: Parameters<typeof registerAttachments>[2]) {
   const { api, harness: rawHarness } = createFakePluginHost({
@@ -68,6 +68,16 @@ async function upload(
     body,
     headers: { "content-type": mime },
   });
+}
+
+async function uploadImage(
+  harness: ReturnType<typeof setup>["harness"],
+  taskId: string,
+) {
+  const uploaded = await upload(harness, taskId, "image");
+  const { attachmentId } = (await uploaded.json()) as { attachmentId: string };
+
+  return attachmentId;
 }
 
 describe("task attachments", () => {
@@ -518,6 +528,128 @@ describe("task attachments", () => {
       await harness.dispose();
     }
   });
+
+  it("returns a conflict while a confirmed removal is in progress", async () => {
+    let calls = 0;
+    let duplicateStatus: number | undefined;
+
+    const { harness, task } = setup({
+      removeBlobs: async (api, current, files) => {
+        calls += 1;
+
+        if (calls === 1) {
+          const duplicate = await harness.fetchHttp(
+            "DELETE",
+            "/attachments/delete?attachmentId=" + files[0]!.id,
+            { headers: { "content-type": "application/json" } },
+          );
+
+          duplicateStatus = duplicate.status;
+        }
+
+        await removeAttachmentBlobs(api, current, files);
+      },
+    });
+
+    onTestFinished(() => harness.dispose());
+
+    const id = await uploadImage(harness, task.id);
+
+    const result = await harness.fetchHttp(
+      "DELETE",
+      "/attachments/delete?attachmentId=" +
+        id +
+        "&removeDescriptionReferences=true",
+      { headers: { "content-type": "application/json" } },
+    );
+
+    expect(result.status).toBe(200);
+    expect(duplicateStatus).toBe(409);
+    expect(calls).toBe(1);
+  });
+
+  it("rejects a conflicting new reference during unconfirmed removal and releases the guard on failure", async () => {
+    let attempted = "";
+    let conflict: unknown;
+
+    const { harness, store, task } = setup({
+      removeBlobs: async (_api, current, files) => {
+        attempted =
+          "New paragraph\n![image](" +
+          attachmentDownloadUrl(files[0]!.id) +
+          ")";
+        current.updateTask(task.id, { description: "New paragraph" });
+
+        try {
+          current.updateTask(task.id, { description: attempted });
+        } catch (error) {
+          conflict = error;
+        }
+
+        throw new Error("cleanup failed");
+      },
+    });
+
+    onTestFinished(() => harness.dispose());
+
+    const id = await uploadImage(harness, task.id);
+
+    const response = await harness.fetchHttp(
+      "DELETE",
+      "/attachments/delete?attachmentId=" + id,
+      { headers: { "content-type": "application/json" } },
+    );
+
+    expect(response.status).toBe(500);
+    expect(conflict).toBeInstanceOf(Error);
+    expect(String(conflict)).toContain("being removed");
+    expect(store.getTask(task.id)?.description).toBe("New paragraph");
+    expect(
+      store.updateTask(task.id, { description: attempted }).description,
+    ).toBe(attempted);
+  });
+
+  it.each([true, false])(
+    "preserves edits made during confirmed removal, initially referenced %s",
+    async (initiallyReferenced) => {
+      const { harness, store, task } = setup({
+        removeBlobs: async (api, current, files) => {
+          const id = files[0]!.id;
+          expect(() =>
+            current.updateTask(task.id, {
+              description: "Plain text link " + attachmentDownloadUrl(id),
+            }),
+          ).toThrow("being removed");
+          current.updateTask(task.id, {
+            description:
+              "New paragraph\n![image](" + attachmentDownloadUrl(id) + ")",
+          });
+          await removeAttachmentBlobs(api, current, files);
+        },
+      });
+
+      onTestFinished(() => harness.dispose());
+
+      const id = await uploadImage(harness, task.id);
+
+      if (initiallyReferenced)
+        store.updateTask(task.id, {
+          description: "![image](" + attachmentDownloadUrl(id) + ")",
+        });
+
+      const result = await harness.fetchHttp(
+        "DELETE",
+        "/attachments/delete?attachmentId=" +
+          id +
+          "&removeDescriptionReferences=true",
+        { headers: { "content-type": "application/json" } },
+      );
+
+      expect(result.status).toBe(200);
+      expect(store.getTask(task.id)?.description).toBe("New paragraph\n");
+      expect(store.getAttachment(id)).toBeUndefined();
+    },
+  );
 
   it("keeps the row and blob reachable and publishes nothing when cleanup fails", async () => {
     const { harness, root, store, task } = setup({

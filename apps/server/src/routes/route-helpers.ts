@@ -145,32 +145,12 @@ export function parsePathKindInclusion(args: {
 export async function parseJsonRequest<T>(
   context: Context,
   schema: z.ZodType<T>,
-  options?: { maxBytes?: number; defaultValue?: unknown },
+  options?: { defaultValue?: unknown },
 ): Promise<{ success: true; data: T } | { success: false }> {
-  let json: unknown;
+  let json: unknown = await context.req.json().catch(() => null);
 
-  if (options?.maxBytes !== undefined) {
-    const raw = await context.req.text();
-
-    if (Buffer.byteLength(raw, "utf8") > options.maxBytes) {
-      throw new ApiError(413, "payload_too_large", "Request body is too large");
-    }
-
-    if (raw.trim() === "" && options.defaultValue !== undefined) {
-      json = options.defaultValue;
-    } else {
-      try {
-        json = JSON.parse(raw);
-      } catch {
-        json = null;
-      }
-    }
-  } else {
-    json = await context.req.json().catch(() => null);
-
-    if (json === null && options?.defaultValue !== undefined) {
-      json = options.defaultValue;
-    }
+  if (json === null && options?.defaultValue !== undefined) {
+    json = options.defaultValue;
   }
 
   const parsed = schema.safeParse(json);
@@ -178,19 +158,4 @@ export async function parseJsonRequest<T>(
   return parsed.success
     ? { success: true, data: parsed.data }
     : { success: false };
-}
-
-export async function requireJsonRequest<T>(
-  context: Context,
-  schema: z.ZodType<T>,
-  invalidMessage: string,
-  maxBytes?: number,
-): Promise<T> {
-  const parsed = await parseJsonRequest(context, schema, { maxBytes });
-
-  if (!parsed.success) {
-    throw new ApiError(400, "invalid_request", invalidMessage);
-  }
-
-  return parsed.data;
 }

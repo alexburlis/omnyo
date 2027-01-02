@@ -1286,6 +1286,7 @@ const ConversationRowContent = memo(function ConversationRowContent({
         id={row.id}
         initiator={row.initiator}
         mentions={row.mentions}
+        browserAnnotations={row.browserAnnotations}
         onAddToChat={onSelectionAddToChat}
         onCopyLink={onCopyLink}
         onEdit={onEdit}

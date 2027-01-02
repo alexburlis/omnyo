@@ -25,10 +25,13 @@ export function useListTaskEdits(
   const rpc = useTasksRpc();
   const [entries, setEntries] = useState<TaskEntries>(() => new Map());
   const genRef = useRef(0);
+  const latestTasks = useRef(serverTasks);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
   useEffect(() => {
+    latestTasks.current = serverTasks;
+
     if (serverTasks === undefined) return;
     setEntries((prev) => reconcileEntries(prev, serverTasks));
   }, [serverTasks]);
@@ -41,8 +44,12 @@ export function useListTaskEdits(
       void rpc.call("updateTask", { taskId: task.id, ...patch }).then(
         (result) => {
           if (result.ok) {
+            const snapshot = latestTasks.current?.find(
+              (item) => item.id === task.id,
+            );
+
             setEntries((prev) =>
-              settleSuccess(prev, task.id, patch, gen, result.task),
+              settleSuccess(prev, task.id, patch, gen, result.task, snapshot),
             );
           } else {
             setEntries((prev) => settleFailure(prev, task.id, patch, gen));

@@ -1393,19 +1393,27 @@ export default async function plugin(
     const vault = getVault(vaultId);
     const relativePath = requireVaultPath(rawPath);
 
-    return serializeVault(vault.id, async () => {
-      await api.sdk.files.remove({
-        ...hostArgs(vault),
-        path: absolutePath(vault, relativePath),
-        rootPath: vault.rootPath,
-        recursive,
-      });
-      deleteProposals(vault.id, relativePath);
-      mentionSummaries.delete(vault.id);
-      api.realtime.publish("vault-changed", { vaultId: vault.id });
+    return serializeVault(vault.id, () =>
+      removeVaultEntry(getVault(vault.id), relativePath, recursive),
+    );
+  }
 
-      return { ok: true };
+  async function removeVaultEntry(
+    vault: Vault,
+    relativePath: string,
+    recursive: boolean,
+  ) {
+    await api.sdk.files.remove({
+      ...hostArgs(vault),
+      path: absolutePath(vault, relativePath),
+      rootPath: vault.rootPath,
+      recursive,
     });
+    deleteProposals(vault.id, relativePath);
+    mentionSummaries.delete(vault.id);
+    api.realtime.publish("vault-changed", { vaultId: vault.id });
+
+    return { ok: true as const };
   }
 
   function scopeContains(scope: SyncScope, relativePath: string): boolean {
@@ -1440,7 +1448,11 @@ export default async function plugin(
     }
   }
 
-  async function syncSnapshot(vaultId: string | undefined, scope: SyncScope) {
+  async function syncSnapshot(
+    vaultId: string | undefined,
+    scope: SyncScope,
+    allowDeletedFile = false,
+  ) {
     const vault = getVault(vaultId);
 
     const normalizedScope: SyncScope =
@@ -1452,11 +1464,15 @@ export default async function plugin(
     const directories: string[] = [];
 
     if (normalizedScope.kind === "file") {
-      const file = await readFile(vault.id, normalizedScope.path);
-      files.push({
-        ...syncEntryFromFile(normalizedScope.path, file),
-        content: file.content,
-      });
+      const file = allowDeletedFile
+        ? await readExistingFile(vault, normalizedScope.path)
+        : await readFile(vault.id, normalizedScope.path);
+
+      if (file)
+        files.push({
+          ...syncEntryFromFile(normalizedScope.path, file),
+          content: file.content,
+        });
     } else {
       const result = await listVaultPaths(vault);
 
@@ -1540,8 +1556,15 @@ export default async function plugin(
     deleteDirectories: string[];
     dryRun: boolean;
   }) {
-    const vault = getVault(input.vaultId);
+    const id = getVault(input.vaultId).id;
 
+    return serializeVault(id, () => applySyncPlan(getVault(id), input));
+  }
+
+  async function applySyncPlan(
+    vault: Vault,
+    input: Parameters<typeof syncApply>[0],
+  ) {
     const writes = input.writes.map((write) => ({
       ...write,
       path: requireVaultPath(write.path),
@@ -1652,12 +1675,14 @@ export default async function plugin(
     const writePaths = new Set(writes.map((write) => write.path));
 
     for (const directory of deleteDirectories) {
+      const current = currentByPath.get(directory);
+
+      if (current && current.kind !== "directory")
+        throw new Error("Vault directory was replaced by a file: " + directory);
+
       if (
         writes.some((write) => write.path.startsWith(`${directory}/`)) ||
-        directories.some(
-          (candidate) =>
-            candidate === directory || candidate.startsWith(`${directory}/`),
-        )
+        directories.some((candidate) => candidate.startsWith(`${directory}/`))
       ) {
         throw new Error(
           `Sync request both deletes ${JSON.stringify(directory)} and creates content beneath it`,
@@ -1724,26 +1749,15 @@ export default async function plugin(
       }
     }
 
-    if (conflicts.length > 0) {
+    if (input.dryRun || conflicts.length > 0) {
       return {
-        outcome: "conflict" as const,
+        outcome:
+          conflicts.length > 0 ? ("conflict" as const) : ("applied" as const),
         written: [],
         deleted: [],
         createdDirectories: [],
         deletedDirectories: [],
         conflicts,
-        errors: [],
-      };
-    }
-
-    if (input.dryRun) {
-      return {
-        outcome: "applied" as const,
-        written: [],
-        deleted: [],
-        createdDirectories: [],
-        deletedDirectories: [],
-        conflicts: [],
         errors: [],
       };
     }
@@ -1816,7 +1830,7 @@ export default async function plugin(
           continue;
         }
 
-        await removePath(vault.id, deletion.path, false);
+        await removeVaultEntry(vault, deletion.path, false);
         deleted.push(deletion.path);
       } catch (error) {
         errors.push({
@@ -1832,7 +1846,8 @@ export default async function plugin(
         right.localeCompare(left),
     )) {
       try {
-        await removePath(vault.id, directory, false);
+        if (!currentByPath.has(directory)) continue;
+        await removeVaultEntry(vault, directory, false);
         deletedDirectories.push(directory);
       } catch (error) {
         if (isMissingFileError(error)) continue;
@@ -2646,8 +2661,8 @@ export default async function plugin(
 
   function simpleDiff(remotePath: string, base: string, local: string): string {
     if (base === local) return "";
-    const before = base.split("\n");
-    const after = local.split("\n");
+    const before = base === "" ? [] : base.split("\n");
+    const after = local === "" ? [] : local.split("\n");
     let prefix = 0;
 
     while (
@@ -2670,10 +2685,50 @@ export default async function plugin(
     return [
       `--- a/${remotePath}`,
       `+++ b/${remotePath}`,
-      `@@ -${prefix + 1},${removed.length} +${prefix + 1},${added.length} @@`,
+      `@@ -${removed.length ? prefix + 1 : prefix},${removed.length} +${added.length ? prefix + 1 : prefix},${added.length} @@`,
       ...removed.map((line) => `-${line}`),
       ...added.map((line) => `+${line}`),
     ].join("\n");
+  }
+
+  async function listWorkspacePaths(
+    rootPath: string,
+    hostId: string | undefined,
+  ) {
+    const listing = await api.sdk.files.listPaths({
+      ...hostIdArgs(hostId),
+      path: rootPath,
+      includeFiles: true,
+      includeDirectories: true,
+      includeHidden: false,
+      limit: MAX_TREE_ENTRIES,
+    });
+
+    if (listing.truncated) {
+      throw new Error(
+        `Local workspace exceeds ${MAX_TREE_ENTRIES} entries; narrow the pull scope`,
+      );
+    }
+
+    return listing.paths
+      .map((entry) => ({
+        kind: entry.kind,
+        path: entry.path.replace(/\\/g, "/"),
+      }))
+      .filter(
+        (entry) =>
+          entry.path !== SYNC_STATE_FILE &&
+          entry.path !== LEGACY_SYNC_STATE_FILE_V1,
+      )
+      .filter((entry) => {
+        try {
+          requireVaultPath(entry.path);
+
+          return true;
+        } catch {
+          return false;
+        }
+      });
   }
 
   async function runPull(args: SyncCliArgs, context: PluginCliContext) {
@@ -2709,7 +2764,7 @@ export default async function plugin(
 
     const remoteDirectories = new Set(snapshot.directories);
 
-    const removedDirectories =
+    let removedDirectories =
       existing?.state.directories.filter(
         (directory) => !remoteDirectories.has(directory),
       ) ?? [];
@@ -2721,6 +2776,49 @@ export default async function plugin(
 
     const deletes: Array<{ path: string; expectedSha256: string }> = [];
     const conflicts: Array<{ path: string; reason: string }> = [];
+
+    if (
+      existing &&
+      (removedDirectories.length ||
+        existing.state.entries.some(
+          (entry) => !remoteEntries.has(entry.remotePath),
+        ))
+    ) {
+      const paths = await listWorkspacePaths(rootPath, hostId);
+
+      const localKinds = new Map(
+        paths.map((entry) => [entry.path, entry.kind]),
+      );
+
+      const incoming = new Map(
+        [
+          ...snapshot.directories,
+          ...snapshot.files.map((file) => file.localPath),
+        ].map((name) => [name.toLowerCase(), name]),
+      );
+
+      for (const { path } of paths) {
+        const renamed = incoming.get(path.toLowerCase());
+
+        if (renamed && renamed !== path)
+          conflicts.push({
+            path,
+            reason: "vault path differs only by case: " + renamed,
+          });
+      }
+
+      for (const directory of removedDirectories) {
+        if (localKinds.get(directory) === "file")
+          conflicts.push({
+            path: directory,
+            reason: "removed vault directory was replaced by a local file",
+          });
+      }
+
+      removedDirectories = removedDirectories.filter(
+        (name) => localKinds.get(name) === "directory",
+      );
+    }
 
     for (const remote of snapshot.files) {
       const base = oldEntries.get(remote.remotePath);
@@ -2936,42 +3034,10 @@ export default async function plugin(
     const snapshot = await syncSnapshot(
       existing.state.vault.id,
       existing.state.scope,
+      true,
     );
 
-    const listing = await api.sdk.files.listPaths({
-      ...hostIdArgs(hostId),
-      path: rootPath,
-      includeFiles: true,
-      includeDirectories: true,
-      includeHidden: false,
-      limit: MAX_TREE_ENTRIES,
-    });
-
-    if (listing.truncated) {
-      throw new Error(
-        `Local workspace exceeds ${MAX_TREE_ENTRIES} entries; narrow the pull scope`,
-      );
-    }
-
-    const localPaths = listing.paths
-      .map((entry) => ({
-        kind: entry.kind,
-        path: entry.path.replace(/\\/g, "/"),
-      }))
-      .filter(
-        (entry) =>
-          entry.path !== SYNC_STATE_FILE &&
-          entry.path !== LEGACY_SYNC_STATE_FILE_V1,
-      )
-      .filter((entry) => {
-        try {
-          requireVaultPath(entry.path);
-
-          return true;
-        } catch {
-          return false;
-        }
-      });
+    const localPaths = await listWorkspacePaths(rootPath, hostId);
 
     const localFiles = new Map<
       string,
@@ -3045,6 +3111,9 @@ export default async function plugin(
             contentEncoding: local.contentEncoding,
             expectedSha256: null,
           });
+
+          if (args.diff && local.contentEncoding === "utf8")
+            diffs.push(simpleDiff(remotePath, "", local.content));
         }
 
         continue;
@@ -3097,18 +3166,21 @@ export default async function plugin(
 
       if (!remote) continue;
 
-      if (!args.delete) {
-        warnings.push({
-          path: base.remotePath,
-          reason: "local deletion ignored; pass --delete to remove from vault",
-        });
-      } else if (remote.sha256 !== base.sha256) {
+      if (remote.sha256 !== base.sha256) {
         conflicts.push({
           path: base.remotePath,
           reason: "locally deleted while the vault file also changed",
         });
+      } else if (!args.delete) {
+        warnings.push({
+          path: base.remotePath,
+          reason: "local deletion ignored; pass --delete to remove from vault",
+        });
       } else {
         deletes.push({ path: base.remotePath, expectedSha256: base.sha256 });
+
+        if (args.diff && remote.contentEncoding === "utf8")
+          diffs.push(simpleDiff(base.remotePath, remote.content, ""));
       }
     }
 
@@ -3224,10 +3296,9 @@ export default async function plugin(
       diffs: diffs.filter(Boolean),
     };
 
-    if (!apply || args.dryRun || conflicts.length > 0) {
+    if (conflicts.length > 0) {
       return {
-        outcome:
-          conflicts.length > 0 ? ("conflict" as const) : ("planned" as const),
+        outcome: "conflict" as const,
         ...plan,
       };
     }
@@ -3238,24 +3309,38 @@ export default async function plugin(
       deletes,
       directories: createDirectories,
       deleteDirectories,
-      dryRun: false,
+      dryRun: !apply || args.dryRun,
     });
 
     if (applied.outcome !== "applied") {
       return { outcome: applied.outcome, ...plan, applied };
     }
 
-    const refreshed = await syncSnapshot(
-      existing.state.vault.id,
-      existing.state.scope,
+    if (!apply || args.dryRun) return { outcome: "planned" as const, ...plan };
+
+    const next = stateFromSnapshot(snapshot, existing.state.legacyImport);
+
+    const entries = new Map(
+      next.entries.map((entry) => [entry.remotePath, entry]),
     );
 
-    await writeSyncState(
-      rootPath,
-      hostId,
-      stateFromSnapshot(refreshed, existing.state.legacyImport),
-      existing.sha256,
-    );
+    for (const { path } of deletes) entries.delete(path);
+
+    for (const { path } of writes) {
+      const file = localFiles.get(path);
+
+      if (!file) throw new Error("Missing local source for " + path);
+      entries.set(path, syncEntryFromFile(path, file));
+    }
+
+    next.entries = [...entries.values()];
+    const directories = new Set(next.directories);
+
+    for (const path of deleteDirectories) directories.delete(path);
+
+    for (const path of createDirectories) directories.add(path);
+    next.directories = [...directories];
+    await writeSyncState(rootPath, hostId, next, existing.sha256);
 
     return { outcome: "pushed" as const, ...plan, applied };
   }
@@ -3287,7 +3372,14 @@ export default async function plugin(
       const directories = stringArray(result.directories);
       const deleteDirectories = stringArray(result.deleteDirectories);
       const warnings = Array.isArray(result.warnings) ? result.warnings : [];
-      const conflicts = Array.isArray(result.conflicts) ? result.conflicts : [];
+      const applied = isRecord(result.applied) ? result.applied : {};
+
+      const conflicts = [
+        ...(Array.isArray(result.conflicts) ? result.conflicts : []),
+        ...(Array.isArray(applied.conflicts) ? applied.conflicts : []),
+      ];
+
+      const errors = Array.isArray(applied.errors) ? applied.errors : [];
 
       const lines = [
         `Docs workspace: ${String(result.rootPath)}`,
@@ -3310,6 +3402,9 @@ export default async function plugin(
 
       if (conflicts.length > 0)
         lines.push(`Conflicts:\n${JSON.stringify(conflicts, null, 2)}`);
+
+      if (errors.length > 0)
+        lines.push("Errors:\n" + JSON.stringify(errors, null, 2));
       const diffs = stringArray(result.diffs);
 
       if (diffs.length > 0) lines.push(diffs.join("\n\n"));

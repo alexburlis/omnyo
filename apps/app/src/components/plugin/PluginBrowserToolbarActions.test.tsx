@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { notifyComposerSubmitted } from "@/lib/composer-submissions";
 import { describe, expect, it, vi } from "vitest";
 import type { OmnyoDesktopBrowserApi } from "@omnyo/desktop-contract";
 import { createNoopDesktopBrowserApi } from "@/test/omnyo-desktop-test-utils";
@@ -76,6 +77,52 @@ describe("browser evaluator native-version admission", () => {
       });
     },
   );
+
+  it("matches an acceptance while the toolbar was absent only in the owning plugin and chat", () => {
+    const { api } = browser();
+    notifyComposerSubmitted(
+      { kind: "thread", threadId: "thread-one" },
+      {
+        text: "@note",
+        attachments: [],
+        mentions: [
+          {
+            kind: "plugin",
+            pluginId: "plugin-owner",
+            provider: "annotation",
+            id: "sent",
+            from: 0,
+            to: 5,
+            label: "note",
+          },
+        ],
+      },
+    );
+    const restored = page(api, "1.0.0");
+    expect(
+      restored.experimental_wasMentionSubmitted?.("annotation", "sent"),
+    ).toBe(true);
+    expect(
+      restored.experimental_wasMentionSubmitted?.("annotation", "newer"),
+    ).toBe(false);
+
+    for (const [threadId, pluginId] of [
+      ["other", "plugin-owner"],
+      ["thread-one", "other"],
+    ] as const) {
+      const other = createPluginBrowserPage({
+        desktopBrowser: api,
+        desktopVersion: "1.0.0",
+        pluginId,
+        threadId,
+        tabId: "tab-two",
+      });
+
+      expect(
+        other?.experimental_wasMentionSubmitted?.("annotation", "sent"),
+      ).toBe(false);
+    }
+  });
 
   it("keeps isolated as the default for supported native", async () => {
     const { api, evaluate } = browser();

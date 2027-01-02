@@ -96,12 +96,6 @@ function buildDeliveredTombstoneKey(
 }
 
 export class InteractiveRequestRegistry {
-  hasPendingForThread(threadId: string): boolean {
-    return [...this.pendingEntries.values()].some(
-      (entry) => entry.request.threadId === threadId,
-    );
-  }
-
   getDirectAccessActivityCount(): number {
     return this.pendingEntries.size;
   }

@@ -5,6 +5,7 @@ interface PageBridge {
 interface AnnotationPageState {
   active: boolean;
   count: number;
+  preserved?: string[];
 }
 
 interface AnnotationController {
@@ -155,6 +156,7 @@ function installAgentAnnotations(
   let active = false;
   let hovered: Element | null = null;
   let editor: HTMLElement | null = null;
+  let editing: PinnedAnnotation | null = null;
   let nextNumber = 1;
   let frame = 0;
   const annotations: PinnedAnnotation[] = [];
@@ -375,6 +377,7 @@ function installAgentAnnotations(
   function closeEditor(): void {
     editor?.remove();
     editor = null;
+    editing = null;
   }
 
   function commit(element: Element, comment: string): void {
@@ -438,8 +441,12 @@ function installAgentAnnotations(
     annotation.pin.remove();
     annotation.outline.remove();
     annotations.splice(index, 1);
-    closeEditor();
-    showHover(null);
+
+    if (editing === annotation) {
+      closeEditor();
+      showHover(null);
+    }
+
     syncLoop();
 
     if (notify) {
@@ -533,6 +540,7 @@ function installAgentAnnotations(
     panel.append(header, textarea, actions);
     root.append(panel);
     editor = panel;
+    editing = annotation;
     const panelRect = { width: panel.offsetWidth, height: panel.offsetHeight };
     const below = rect.bottom + 8;
 
@@ -687,15 +695,26 @@ function installAgentAnnotations(
   function clearAccepted(
     entries: Array<{ id: string; revision: number }>,
   ): AnnotationPageState {
-    for (const entry of entries) {
-      const annotation = annotations.find(
-        (item) => item.id === entry.id && item.revision === entry.revision,
-      );
+    const preserved: string[] = [];
+    const accepted = new Map(entries.map(({ id, revision }) => [id, revision]));
 
-      if (annotation !== undefined) remove(annotation, false);
+    for (const annotation of [...annotations]) {
+      const revision = accepted.get(annotation.id);
+
+      if (revision === undefined) continue;
+
+      if (
+        annotation.revision !== revision ||
+        (editing === annotation &&
+          editor?.querySelector("textarea")?.value !== annotation.comment)
+      ) {
+        preserved.push(annotation.id);
+      } else {
+        remove(annotation, false);
+      }
     }
 
-    return state();
+    return preserved.length ? { ...state(), preserved } : state();
   }
 
   const controller: AnnotationController = {

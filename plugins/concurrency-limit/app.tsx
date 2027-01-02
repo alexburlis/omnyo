@@ -319,7 +319,8 @@ function ConcurrencyLimitSettings() {
   const configResource = usePluginResource({
     key: ["concurrency-limit-configuration"],
     staleTime: 0,
-    load: () => rpc.call("getConfiguration"),
+    load: () =>
+      rpc.call("getConfiguration", null, { handlesConnectionFailure: true }),
   });
 
   useEffect(() => {

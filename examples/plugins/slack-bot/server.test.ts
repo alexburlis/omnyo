@@ -94,7 +94,7 @@ describe("slack-bot webhook", () => {
   });
 
   it("spawns an attributed Omnyo thread on first mention and stores the kv mapping", async () => {
-    const { api: api, harness } = await loadConfigured();
+    const { api, harness } = await loadConfigured();
 
     const rawBody = mentionEvent({
       text: "<@U1> run the tests please",
@@ -152,7 +152,7 @@ describe("slack-bot webhook", () => {
         {
           threadId: "th_1",
           mode: "auto",
-          input: [{ type: "text", text: "and lint too" }],
+          input: [{ type: "text", text: "and lint too", mentions: [] }],
         },
       ],
     ]);
@@ -174,7 +174,7 @@ describe("slack-bot webhook", () => {
 
 describe("slack-bot thread.idle", () => {
   it("posts the agent's answer back into the originating Slack thread", async () => {
-    const { api: api, harness } = await loadConfigured();
+    const { harness } = await loadConfigured();
     const rawBody = mentionEvent({ text: "<@U1> summarize", ts: "9.9" });
     await harness.fetchHttp("POST", "/events", {
       headers: slackHeaders(rawBody),

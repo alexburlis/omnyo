@@ -440,6 +440,25 @@ describe("Canvas editor workbench", () => {
     expect(screen.queryByText("Current render")).toBeNull();
   });
 
+  it("keeps a source draft on its board and starts clean on a different board", () => {
+    const { props } = fixture();
+    const { rerender } = renderWorkbench(<EditorWorkbench {...props} mode="sources" />);
+    const definition = () => screen.getByLabelText<HTMLTextAreaElement>("Source definition");
+    const initial = definition().value;
+    fireEvent.change(definition(), { target: { value: "A draft" } });
+    rerender(<EditorWorkbench {...props} mode="sources" board={{ ...props.board, revision: 8 }} />);
+    expect(definition().value).toBe("A draft");
+    rerender(
+      <EditorWorkbench
+        {...props}
+        mode="sources"
+        threadId="other"
+        board={{ ...props.board, threadId: "other" }}
+      />,
+    );
+    expect(definition().value).toBe(initial);
+  });
+
   it("retains a draft while switching workbench modes", async () => {
     const { props } = fixture();
     const { rerender } = renderWorkbench(<EditorWorkbench {...props} />);

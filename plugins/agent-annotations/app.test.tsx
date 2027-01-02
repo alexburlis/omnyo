@@ -326,6 +326,106 @@ describe("AnnotateAction", () => {
     expect(readTabReferences(stateKey)?.notes).toEqual([]);
   });
 
+  it("clears an accepted pin when its browser tab returns after submission", async () => {
+    const fake = createFakePage();
+    fake.page.experimental_wasMentionSubmitted = (provider, id) =>
+      provider === "annotation" && id === "sent";
+    const note = { ...pageAnnotation, components: [] };
+    writeTabReferences(stateKey, {
+      notes: [{ id: note.id, revisionId: "sent", pageRevision: 2 }],
+      pending: [],
+      reviews: [],
+      reviewId: null,
+      designMode: false,
+    });
+    renderSlot(registration(), toolbarProps(fake.page), {
+      pluginId: "agent-annotations",
+      rpc: { readRevisions: () => [{ record: note, id: "sent" }] },
+    });
+    await waitFor(() => expect(readTabReferences(stateKey)?.notes).toEqual([]));
+    expect(
+      fake.evaluate.mock.calls.some(([expression]) =>
+        expression.includes(JSON.stringify([{ id: note.id, revision: 2 }])),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the revision for an edit still in transit from a large ordinary batch", async () => {
+    const fake = createFakePage();
+    const probe = composerRegistration();
+
+    const records = Array.from({ length: 48 }, (_, index) => ({
+      ...pageAnnotation,
+      id: "pin" + index,
+      number: index + 1,
+      components: [],
+    }));
+
+    writeTabReferences(stateKey, {
+      notes: records.map(({ id }, index) => ({
+        id,
+        revisionId: "r" + index,
+        pageRevision: 0,
+      })),
+      reviews: [],
+      pending: [],
+      designMode: false,
+      reviewId: null,
+    });
+    const revise = vi.fn(() => ({ id: "later" }));
+
+    const readRevisions = vi.fn(({ ids }: { ids: string[] }) =>
+      ids.map((id) => ({ id, record: records[Number(id.slice(1))]! })),
+    );
+
+    const slot = renderRevisionSlot(probe.action, toolbarProps(fake.page), {
+      pluginId: "agent-annotations",
+      rpc: {
+        readRevisions,
+        revise,
+        saveRevision: () => {
+          throw new Error("Unexpected save");
+        },
+      },
+    });
+
+    await waitFor(() => expect(readRevisions).toHaveBeenCalledTimes(2));
+    fake.evaluate.mockImplementation(async (expression) => {
+      if (!expression.includes(".clearAccepted("))
+        throw new Error("Unexpected evaluation");
+
+      return { active: true, count: 2, preserved: ["pin46"] };
+    });
+    act(() => {
+      for (let i = 0; i < 47; i++)
+        probe
+          .composer()
+          .insert(
+            { provider: "annotation", id: "r" + i, label: "Note " + i },
+            { at: "end" },
+          );
+    });
+    await act(async () => {
+      await probe.composer().submit({ experimental_data: null });
+    });
+    expect(readTabReferences(stateKey)?.notes.map((item) => item.id)).toEqual([
+      "pin46",
+      "pin47",
+    ]);
+    act(() =>
+      fake.emit({
+        type: "annotation-update",
+        id: "pin46",
+        revision: 1,
+        comment: "Edited",
+      }),
+    );
+    await waitFor(() =>
+      expect(slot.composer.draft.mentions).toMatchObject([{ id: "later" }]),
+    );
+    expect(revise).toHaveBeenCalledWith({ id: "r46", comment: "Edited" });
+  });
+
   it("releases an accepted batch so the 24-note cap does not become a lifetime limit", async () => {
     const fake = designPage();
     const probe = composerRegistration();

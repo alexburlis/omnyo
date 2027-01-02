@@ -694,18 +694,23 @@ export async function resolvePowerShellExecutionPolicyDefault(
   return DEFAULT_POWERSHELL_EXECUTION_POLICY;
 }
 
+interface ShellProbe {
+  env: ParsedUserShellEnv;
+  loginOnly: boolean;
+}
+
 async function resolveUserShellEnvWithPrevious(
   options: ResolveUserShellPathOptions,
-  previousEnv: ParsedUserShellEnv,
-): Promise<ParsedUserShellEnv> {
+  previous: ShellProbe,
+): Promise<ShellProbe> {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
 
   if (platform === "win32") {
     const path =
-      (await resolveWindowsRegistryPath(options, env)) ?? previousEnv.path;
+      (await resolveWindowsRegistryPath(options, env)) ?? previous.env.path;
 
-    return { path, vars: { ...previousEnv.vars } };
+    return { env: { path, vars: { ...previous.env.vars } }, loginOnly: false };
   }
 
   const accountShell =
@@ -716,7 +721,7 @@ async function resolveUserShellEnvWithPrevious(
   const shell = resolveUserShellCommand(platform, accountShell);
 
   if (!shell) {
-    return { path: null, vars: {} };
+    return previous;
   }
 
   const spawnUserShellEnv =
@@ -724,7 +729,9 @@ async function resolveUserShellEnvWithPrevious(
 
   const shellArgSets = userShellEnvArgSets(shell);
 
-  for (const [index, shellArgs] of shellArgSets.entries()) {
+  const probes = previous.loginOnly ? shellArgSets.slice(-1) : shellArgSets;
+
+  for (const shellArgs of probes) {
     const result = await spawnUserShellEnv({
       command: shell,
       args: shellArgs,
@@ -737,9 +744,7 @@ async function resolveUserShellEnvWithPrevious(
       result.signal !== null ||
       result.status !== 0
     ) {
-      if (index === 0 && previousEnv.path !== null) {
-        return previousEnv;
-      }
+      if (previous.env.path !== null) return previous;
 
       continue;
     }
@@ -747,31 +752,29 @@ async function resolveUserShellEnvWithPrevious(
     const parsed = parseUserShellEnv(result.stdout);
 
     if (parsed.path !== null) {
-      return parsed;
+      return { env: parsed, loginOnly: shellArgs[0] === "-lc" };
     }
 
-    if (index === 0 && previousEnv.path !== null) {
-      return previousEnv;
-    }
+    if (previous.env.path !== null) return previous;
   }
 
-  return { path: null, vars: {} };
+  return previous;
 }
 
 export function createUserShellEnvResolver(
   options: ResolveUserShellPathOptions = {},
 ): () => Promise<ParsedUserShellEnv> {
-  let previousEnv: ParsedUserShellEnv = { path: null, vars: {} };
+  let previous: ShellProbe = {
+    env: { path: null, vars: {} },
+    loginOnly: false,
+  };
 
   return async () => {
-    const resolved = await resolveUserShellEnvWithPrevious(
-      options,
-      previousEnv,
-    );
+    const resolved = await resolveUserShellEnvWithPrevious(options, previous);
 
-    if (resolved.path !== null) previousEnv = resolved;
+    if (resolved.env.path !== null) previous = resolved;
 
-    return resolved;
+    return resolved.env;
   };
 }
 

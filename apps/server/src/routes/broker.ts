@@ -75,7 +75,7 @@ const brokerGitHubTokenRequestSchema = z
   })
   .strict();
 
-export const opConnectBrokerConfigSchema = z
+const opConnectBrokerConfigSchema = z
   .object({
     enabled: z.boolean(),
     connectUrl: z.url(),
@@ -86,9 +86,7 @@ export const opConnectBrokerConfigSchema = z
   })
   .strict();
 
-export type OpConnectBrokerConfig = z.infer<typeof opConnectBrokerConfigSchema>;
-
-export type OpBrokerState =
+type OpBrokerState =
   | { readonly kind: "disabled" }
   | {
       readonly kind: "enabled";

@@ -22,7 +22,7 @@ import type { SendOutboxStore } from "./send-outbox-store";
 
 const state = vi.hoisted(() => {
   const entries: OutboxEntry[] = [];
-  const listeners = new Set<(staged?: OutboxEntry) => void>();
+  const listeners = new Set<Parameters<SendOutboxStore["subscribe"]>[0]>();
 
   const announce = (staged?: OutboxEntry) => {
     for (const listener of listeners) listener(staged);
@@ -377,6 +377,92 @@ it("ignores a stale discard after another tab has retried a paused send", async 
     { submissionId: entry.submissionId, state: { kind: "waiting" } },
   ]);
 });
+
+it.each(["local", "remote"])(
+  "reports the exact 47 annotation revisions on %s outbox acceptance",
+  async (owner) => {
+    const { startSendOutbox } = await import("./send-outbox");
+
+    const { stageTimelineFollowUp } =
+      await import("./stage-timeline-follow-up");
+
+    const { subscribeComposerSubmitted } =
+      await import("../composer-submissions");
+
+    const { queryClient, args } = fixture();
+    await startSendOutbox(queryClient);
+    const accepted = vi.fn();
+
+    const dispose = subscribeComposerSubmitted(
+      { kind: "thread", threadId: args.threadId },
+      accepted,
+    );
+
+    let text = "";
+
+    const mentions = Array.from({ length: 47 }, (_, i) => {
+      const start = text.length;
+      const label = String(i + 1) + ". button";
+      text += "@" + label + " ";
+
+      return {
+        start,
+        end: text.length - 1,
+        resource: {
+          kind: "plugin" as const,
+          pluginId: "agent-annotations",
+          itemId: "annotation:r" + i,
+          label,
+        },
+      };
+    });
+
+    try {
+      await stageTimelineFollowUp({
+        ...args,
+        submission: {
+          ...args.submission,
+          input: [{ type: "text", text, mentions }],
+        },
+      });
+      const entry = state.entries[0]!;
+      expect(accepted).not.toHaveBeenCalled();
+
+      const receipt = {
+        version: 1 as const,
+        submissionId: entry.submissionId,
+        storeId: entry.storeId,
+        action: "thread-message" as const,
+        threadId: args.threadId,
+        queuedMessageId: "qtm_accepted",
+        acceptedAt: 100,
+        replayed: true,
+      };
+
+      if (owner === "local") state.onDelivered!({ entry, receipt });
+      else {
+        for (const listener of state.listeners)
+          listener(undefined, "unrelated");
+        expect(accepted).not.toHaveBeenCalled();
+
+        for (const listener of state.listeners)
+          listener(undefined, entry.submissionId);
+      }
+
+      expect(accepted).toHaveBeenCalledOnce();
+      expect(accepted.mock.calls[0]![0].mentions).toMatchObject(
+        mentions.map((_, i) => ({
+          kind: "plugin",
+          pluginId: "agent-annotations",
+          provider: "annotation",
+          id: "r" + i,
+        })),
+      );
+    } finally {
+      dispose();
+    }
+  },
+);
 
 it("keeps staged input pending while connected until a real delivery receipt", async () => {
   const outbox = await import("./send-outbox");

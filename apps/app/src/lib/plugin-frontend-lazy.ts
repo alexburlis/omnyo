@@ -1,17 +1,17 @@
-import { identifyPluginError } from "./plugin-request-error";
 import type { PluginDeferredSurface } from "@omnyo/server-contract";
 import {
+  handlePluginFrontendBootError,
   markPluginFrontendBootStarted,
   markPluginFrontendLoadingDeadlineReached,
   markPluginFrontendsSettled,
   readPluginStartup,
-  setPluginFrontendLoadFailed,
-  setPluginFrontendErrors,
 } from "./plugin-frontend-boot-state";
 
 type PluginFrontendModule = typeof import("./plugin-frontend");
 
 export const PLUGIN_FRONTEND_LOADING_DEADLINE_MS = 3_000;
+
+const PLUGIN_RUNTIME_IMPORT_DEADLINE_MS = 30_000;
 
 export function createRetryingModuleLoader<T>(
   load: () => Promise<T>,
@@ -33,6 +33,7 @@ const loadPluginFrontend = createRetryingModuleLoader<PluginFrontendModule>(
     readPluginStartup(
       import("./plugin-frontend"),
       "Loading the plugin runtime",
+      PLUGIN_RUNTIME_IMPORT_DEADLINE_MS,
       () => void bootPluginFrontends(),
     ),
 );
@@ -66,22 +67,12 @@ export async function bootPluginFrontends(): Promise<void> {
 
   bootRequested = true;
   markPluginFrontendBootStarted();
-  setPluginFrontendLoadFailed(false);
 
   try {
     const pluginFrontend = await loadPluginFrontend();
     await pluginFrontend.bootPluginFrontends();
   } catch (error) {
-    setPluginFrontendLoadFailed(true);
-    setPluginFrontendErrors(
-      new Map([
-        ["*", identifyPluginError("plugins", "frontend", error, "frontend")],
-      ]),
-    );
-    console.warn(
-      `plugin runtime load failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  } finally {
+    handlePluginFrontendBootError(error);
     markPluginFrontendsSettled();
   }
 }
@@ -100,6 +91,7 @@ export function schedulePluginFrontendReconcile(options?: {
   void (async () => {
     try {
       const pluginFrontend = await loadPluginFrontend();
+      pluginFrontend.invalidatePluginFrontendInventory();
       await pluginFrontend.bootPluginFrontends();
       pluginFrontend.schedulePluginFrontendReconcile();
     } catch {}

@@ -533,47 +533,59 @@ function AnnotationTabAction({
     },
     [page],
   );
-  useEffect(
-    () =>
-      composer.experimental_onSubmittedDraft((draft) => {
-        const delivered = new Set(
-          draft.mentions.flatMap((mention) =>
-            mention.kind === "plugin" &&
-            mention.pluginId === pluginId &&
-            mention.provider === ANNOTATION_MENTION_PROVIDER_ID
-              ? [mention.id]
+  useEffect(() => {
+    function clearAccepted(accepted: (revisionId: string) => boolean) {
+      pendingSaves.current = pendingSaves.current
+        .then(async () => {
+          const entries = [...notes.current].flatMap(([id, note]) =>
+            accepted(note.revisionId)
+              ? [{ id, revision: note.pageRevision }]
               : [],
-          ),
-        );
+          );
 
-        pendingSaves.current = pendingSaves.current
-          .then(async () => {
-            const entries = [...notes.current].flatMap(([id, note]) =>
-              delivered.has(note.revisionId)
-                ? [{ id, revision: note.pageRevision }]
-                : [],
-            );
+          if (entries.length === 0 || page === null) return;
 
-            if (entries.length > 0 && page !== null)
-              applyState(
-                await page.evaluate(buildClearAcceptedExpression(entries)),
-              );
+          const result = pageStateSchema.parse(
+            await page.evaluate(buildClearAcceptedExpression(entries)),
+          );
 
-            for (const entry of entries) {
-              const current = notes.current.get(entry.id);
+          setState({ active: result.active, count: result.count });
+          const preserved = new Set(result.preserved);
 
-              if (current !== undefined && delivered.has(current.revisionId)) {
-                notes.current.delete(entry.id);
-                pendingNotes.current.delete(entry.id);
-              }
+          for (const entry of entries) {
+            if (preserved.has(entry.id)) continue;
+            const current = notes.current.get(entry.id);
+
+            if (current !== undefined && accepted(current.revisionId)) {
+              notes.current.delete(entry.id);
+              pendingNotes.current.delete(entry.id);
             }
+          }
 
-            persist();
-          })
-          .catch((cause: unknown) => setError(errorMessage(cause)));
-      }),
-    [applyState, composer, page, pendingSaves, persist, pluginId],
-  );
+          persist();
+        })
+        .catch((cause: unknown) => setError(errorMessage(cause)));
+    }
+
+    const wasSubmitted = page?.experimental_wasMentionSubmitted;
+
+    if (wasSubmitted)
+      clearAccepted((id) => wasSubmitted(ANNOTATION_MENTION_PROVIDER_ID, id));
+
+    return composer.experimental_onSubmittedDraft((draft) => {
+      const delivered = new Set(
+        draft.mentions.flatMap((mention) =>
+          mention.kind === "plugin" &&
+          mention.pluginId === pluginId &&
+          mention.provider === ANNOTATION_MENTION_PROVIDER_ID
+            ? [mention.id]
+            : [],
+        ),
+      );
+
+      if (delivered.size > 0) clearAccepted((id) => delivered.has(id));
+    });
+  }, [composer, page, pendingSaves, persist, pluginId]);
 
   const toggle = useCallback(() => {
     if (page === null) return;

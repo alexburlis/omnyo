@@ -518,6 +518,64 @@ describe("thread runtime mutations", () => {
     }
   });
 
+  it("only notifies an accepted direct queue with the saved annotation revision", async () => {
+    const { wrapper } = createQueryClientTestHarness();
+
+    const { result } = renderHook(() => useCreateThreadQueuedMessage(), {
+      wrapper,
+    });
+
+    const accepted = vi.fn();
+
+    const dispose = subscribeComposerSubmitted(
+      { kind: "thread", threadId: "thread-1" },
+      accepted,
+    );
+
+    const request = {
+      id: "thread-1",
+      input: [
+        {
+          type: "text" as const,
+          text: "@1. button",
+          mentions: [
+            {
+              start: 0,
+              end: 10,
+              resource: {
+                kind: "plugin" as const,
+                pluginId: "agent-annotations",
+                label: "1. button",
+                itemId: "annotation:original",
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    try {
+      vi.mocked(sdk.threads.queuedMessages.create).mockRejectedValueOnce(
+        new Error("offline"),
+      );
+      await act(async () => {
+        await expect(result.current.mutateAsync(request)).rejects.toThrow(
+          "offline",
+        );
+      });
+      expect(accepted).not.toHaveBeenCalled();
+      await act(async () => {
+        await result.current.mutateAsync(request);
+      });
+      expect(accepted).toHaveBeenCalledOnce();
+      expect(accepted.mock.calls[0]![0].mentions).toMatchObject([
+        { provider: "annotation", id: "original" },
+      ]);
+    } finally {
+      dispose();
+    }
+  });
+
   it("forwards execution input sources when sending a thread message", async () => {
     const { wrapper } = createQueryClientTestHarness();
     const { result } = renderHook(() => useSendThreadMessage(), { wrapper });

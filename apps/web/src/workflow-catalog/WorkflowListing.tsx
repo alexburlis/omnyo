@@ -156,7 +156,7 @@ function DraftStage({ listing }: { listing: PublicWorkflowListing }) {
   );
 }
 
-function StateMachineRun({ dailyLimit }: { dailyLimit: number }) {
+function StateMachineRun({ dailyLimit }: { dailyLimit: number | undefined }) {
   return (
     <section className="wf-section" aria-labelledby="wf-run-heading">
       <div className="wf-section-head">
@@ -171,8 +171,8 @@ function StateMachineRun({ dailyLimit }: { dailyLimit: number }) {
           <h3>Poll Sentry or receive webhook</h3>
           <p>
             Wake every 10 minutes or immediately on a signed Sentry issue
-            webhook, filtered by severity, route, and daily limit ({dailyLimit}
-            /day default).
+            webhook, filtered by severity, route, and daily limit
+            {dailyLimit === undefined ? "" : ` (${dailyLimit}/day default)`}.
           </p>
         </li>
         <li className="wf-flow-card">
@@ -546,7 +546,11 @@ export function WorkflowListing({
               )}
             </ul>
             <p className="wf-hero-output">{listing.outputSummary}</p>
-            <div className="wf-actions wf-mac-action">
+            <div
+              className={
+                isStateMachine ? "wf-actions" : "wf-actions wf-mac-action"
+              }
+            >
               {isStateMachine ? (
                 <a className="wf-get" href={attachment} download>
                   <span>Download state machine JSON</span>
@@ -612,7 +616,7 @@ export function WorkflowListing({
         </div>
         <DraftStage listing={listing} />
         {isStateMachine ? (
-          <StateMachineRun dailyLimit={release.candidateBudget.limit} />
+          <StateMachineRun dailyLimit={listing.defaultDailyLimit} />
         ) : (
           <WorkflowRun {...release.candidateBudget} />
         )}

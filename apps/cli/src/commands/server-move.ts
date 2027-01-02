@@ -20,7 +20,7 @@ import {
 import { z } from "zod";
 import { CliExitError } from "../action.js";
 
-export const SERVER_MOVE_POLL_INTERVAL_MS = 1_000;
+const SERVER_MOVE_POLL_INTERVAL_MS = 1_000;
 
 export const SERVER_MOVE_RECOVERY_EXIT_CODE = 2;
 
@@ -66,19 +66,19 @@ const blockedErrorBodySchema = z.object({
   details: z.object({ items: z.array(serverMoveCheckItemSchema) }),
 });
 
-export type ServerMoveFollowOutcome =
+type ServerMoveFollowOutcome =
   | { kind: "moved"; status: ServerMoveStatus }
   | { kind: "recovery"; status: ServerMoveStatus }
   | { kind: "ended"; status: ServerMoveStatus };
 
-export interface FollowServerMoveArgs {
+interface FollowServerMoveArgs {
   sdk: OmnyoSdk;
   initial: ServerMoveStatus;
   signal: AbortSignal;
   report: (line: string) => void;
 }
 
-export function serverMoveStepLabel(
+function serverMoveStepLabel(
   stepId: ServerMoveStepId,
   targetHostName: string,
 ): string {
@@ -202,7 +202,7 @@ const STATE_LABELS: Record<ServerMoveState, string> = {
   cancelled: "cancelled",
 };
 
-export function serverMoveRecoveryGuidance(status: ServerMoveStatus): string[] {
+function serverMoveRecoveryGuidance(status: ServerMoveStatus): string[] {
   const name = status.targetHostName;
   const problem = status.error === null ? "" : ` (${status.error.message})`;
 

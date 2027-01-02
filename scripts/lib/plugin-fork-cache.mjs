@@ -207,21 +207,9 @@ export async function writePluginForkCache(
   await mkdir(cacheDir, { recursive: true });
   const filePath = cacheEntryPath(cacheDir, pluginDir);
 
-  let finalTestsPassed = Boolean(testsPassed);
-
-  if (!finalTestsPassed) {
-    try {
-      const existing = JSON.parse(await readFile(filePath, "utf8"));
-
-      if (
-        existing?.version === CACHE_VERSION &&
-        existing?.key === cacheKey &&
-        existing?.testsPassed === true
-      ) {
-        finalTestsPassed = true;
-      }
-    } catch {}
-  }
+  const finalTestsPassed =
+    Boolean(testsPassed) ||
+    (await readPluginForkCache(cacheDir, pluginDir, cacheKey)).testsPassed;
 
   const payload = `${JSON.stringify(
     {

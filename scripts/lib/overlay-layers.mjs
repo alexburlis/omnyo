@@ -163,6 +163,27 @@ function markupKind(tag, attributes) {
   return "";
 }
 
+function surfaceKind(tag, attributes) {
+  return (
+    markupKind(tag, attributes) ||
+    (positionedLayer(
+      attributes.get("classname") ?? attributes.get("class"),
+      attributes.get("style"),
+    )
+      ? "positioned layer"
+      : "")
+  );
+}
+
+function componentOverlay(name) {
+  return (
+    overlayRoots.has(name) ||
+    overlayParts.has(name) ||
+    overlayComponents.has(name) ||
+    name?.endsWith("Portal")
+  );
+}
+
 function positionedLayer(className = "", style = "", hint = className) {
   if (
     /\b(?:MODAL_OVERLAY_CLASS|CENTERED_PANEL_CLASS|PANEL_CLASS)\b/u.test(
@@ -238,7 +259,7 @@ function findOpeningTagEnd(source, startIndex) {
  * than a regex so CodeQL `js/bad-tag-filter` cannot fire.
  */
 function maskRawTextElements(source, tagNames, masker) {
-  const lower = source.toLowerCase();
+  const lower = source.replace(/[A-Z]+/gu, (word) => word.toLowerCase());
   let result = "";
   let cursor = 0;
 
@@ -359,11 +380,7 @@ function textSites(source, file, onSite) {
       ),
     );
 
-    const kind =
-      markupKind(name.toLowerCase(), attributes) ||
-      (positionedLayer(attributes.get("class"), attributes.get("style"))
-        ? "positioned layer"
-        : "");
+    const kind = surfaceKind(name.toLowerCase(), attributes);
 
     if (kind) {
       const site = "module " + kind;
@@ -411,8 +428,8 @@ export function analyzeOverlays(source, file = "fixture.tsx", onSite) {
   }
 
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-  const aliases = new Map();
-  const overlayAliases = new Map();
+  let aliases = new Map();
+  let overlayAliases = new Map();
   const roots = new Map();
   const sites = [];
 
@@ -522,12 +539,7 @@ export function analyzeOverlays(source, file = "fixture.tsx", onSite) {
     if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
       const name = overlaySymbol(node.tagName);
 
-      if (
-        overlayRoots.has(name) ||
-        overlayParts.has(name) ||
-        overlayComponents.has(name) ||
-        name?.endsWith("Portal")
-      ) {
+      if (componentOverlay(name)) {
         recordSite(node, name);
 
         return;
@@ -548,10 +560,7 @@ export function analyzeOverlays(source, file = "fixture.tsx", onSite) {
 
       const kind =
         (name === "PluginSlotMount" && slotKind(slot)) ||
-        markupKind(name, attributes) ||
-        (positionedLayer(attributes.get("classname"), attributes.get("style"))
-          ? "positioned layer"
-          : "");
+        surfaceKind(name, attributes);
 
       if (kind) recordSite(node, kind);
 
@@ -565,13 +574,7 @@ export function analyzeOverlays(source, file = "fixture.tsx", onSite) {
         const component = node.arguments[0];
         const kind = overlaySymbol(component);
 
-        if (
-          overlayParts.has(kind) ||
-          overlayRoots.has(kind) ||
-          overlayComponents.has(kind) ||
-          kind?.endsWith("Portal")
-        )
-          recordSite(node, kind);
+        if (componentOverlay(kind)) recordSite(node, kind);
         else if (ts.isStringLiteralLike(component)) {
           const props = node.arguments[1];
           const attributes = new Map();
@@ -585,7 +588,7 @@ export function analyzeOverlays(source, file = "fixture.tsx", onSite) {
                 );
           }
 
-          const markup = markupKind(component.text.toLowerCase(), attributes);
+          const markup = surfaceKind(component.text.toLowerCase(), attributes);
 
           if (markup) recordSite(node, markup);
         }
@@ -671,7 +674,40 @@ export function analyzeOverlays(source, file = "fixture.tsx", onSite) {
     return "";
   }
 
+  function shadow(binding) {
+    if (ts.isIdentifier(binding)) {
+      aliases.delete(binding.text);
+      overlayAliases.delete(binding.text);
+    } else if (
+      ts.isObjectBindingPattern(binding) ||
+      ts.isArrayBindingPattern(binding)
+    ) {
+      for (const element of binding.elements) {
+        if (ts.isBindingElement(element)) shadow(element.name);
+      }
+    }
+  }
+
   function visit(node) {
+    const outer = aliases;
+    const outerOverlays = overlayAliases;
+
+    if (
+      ts.isFunctionLike(node) ||
+      ts.isBlock(node) ||
+      ts.isCatchClause(node) ||
+      ts.isCaseBlock(node) ||
+      ts.isForStatement(node) ||
+      ts.isForInStatement(node) ||
+      ts.isForOfStatement(node)
+    ) {
+      aliases = new Map(outer);
+      overlayAliases = new Map(outerOverlays);
+    }
+
+    if (ts.isVariableDeclaration(node) || ts.isParameter(node))
+      shadow(node.name);
+
     discover(node);
     const record = (claim) => values.push(owner(node) + " " + claim);
 
@@ -732,12 +768,8 @@ export function analyzeOverlays(source, file = "fixture.tsx", onSite) {
         );
       else if (
         constructors.has(name) ||
-        [
-          "setAlwaysOnTop",
-          "showPopover",
-          "togglePopover",
-          "showModal",
-        ].includes(name)
+        name === "setAlwaysOnTop" ||
+        topLayerMethods.has(name)
       )
         record(name);
     }
@@ -775,6 +807,8 @@ export function analyzeOverlays(source, file = "fixture.tsx", onSite) {
     }
 
     ts.forEachChild(node, visit);
+    aliases = outer;
+    overlayAliases = outerOverlays;
   }
 
   visit(tree);

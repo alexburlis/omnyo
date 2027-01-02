@@ -38,7 +38,6 @@ describe("needs", () => {
   ])("round-trips %s", (token) => {
     const need = parseNeedToken(token);
 
-    expect(need).not.toBeNull();
     expect(need === null ? null : formatNeed(need)).toBe(token);
   });
 

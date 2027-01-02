@@ -5,6 +5,7 @@ import type {
   ComposerMention,
   ComposerSelection,
   PluginComposerApi,
+  PluginComposerScope,
 } from "@omnyo/plugin-sdk";
 import {
   appendComposerDraft,
@@ -15,7 +16,11 @@ import {
   type ComposerHandleController,
   type ComposerHandleTarget,
 } from "@omnyo/plugin-sdk/internal/composer-handle";
-import type { PromptMentionResource, PromptTextMention } from "@omnyo/domain";
+import type {
+  PromptInput,
+  PromptMentionResource,
+  PromptTextMention,
+} from "@omnyo/domain";
 import {
   permissionModeSchema,
   reasoningLevelSchema,
@@ -23,6 +28,7 @@ import {
 } from "@omnyo/domain";
 import { createThreadEnvironmentArgsSchema } from "@omnyo/server-contract";
 import {
+  promptInputToDraft,
   appendQuoteAndAttachmentsToDraft,
   appendStructuredQuoteToDraft,
   type PromptDraftAttachment,
@@ -30,7 +36,10 @@ import {
 } from "@omnyo/client-core";
 import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
 import { serializedTextForPromptMentionResource } from "@/components/promptbox/mentions/prompt-mention-clipboard";
-import { subscribeComposerSubmitted } from "./composer-submissions";
+import {
+  notifyComposerSubmitted,
+  subscribeComposerSubmitted,
+} from "./composer-submissions";
 import {
   getComposerEditorBridge,
   subscribeComposerEditorBridge,
@@ -170,6 +179,17 @@ export function composerDraftFromPromptDraft(
   composerDrafts.set(draft, next);
 
   return next;
+}
+
+export function notifyComposerInputAccepted(
+  scope: PluginComposerScope,
+  input: readonly PromptInput[],
+) {
+  const visible = input.filter((part) => part.visibility !== "agent-only");
+  notifyComposerSubmitted(
+    scope,
+    composerDraftFromPromptDraft(promptInputToDraft(visible)),
+  );
 }
 
 type ComposerDraftSource = Pick<

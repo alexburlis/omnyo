@@ -22,6 +22,11 @@ let frontendErrors: ReadonlyMap<string, PluginRequestError> = new Map();
 export function setPluginFrontendErrors(
   errors: ReadonlyMap<string, PluginRequestError>,
 ): void {
+  if (phase instanceof StartupDelay) {
+    phase = "complete";
+    settledOnce = true;
+  }
+
   frontendErrors = errors;
   notify();
 }
@@ -35,7 +40,16 @@ export function usePluginFrontendError(
   );
 }
 
-type PluginFrontendBootPhase = "idle" | "booting" | "complete";
+class StartupDelay extends Error {
+  constructor(
+    message: string,
+    readonly recover: () => void,
+  ) {
+    super(message);
+  }
+}
+
+type PluginFrontendBootPhase = "idle" | "booting" | StartupDelay | "complete";
 
 export interface PluginFrontendDiscoverySnapshot {
   readonly inventoryLoaded: boolean;
@@ -111,7 +125,9 @@ function rebuildDiscoverySnapshot(): boolean {
 }
 
 export function isPluginFrontendDiscovering(): boolean {
-  return phase === "booting" && !inventoryLoaded;
+  return (
+    (phase === "booting" || phase instanceof StartupDelay) && !inventoryLoaded
+  );
 }
 
 export function usePluginFrontendDiscovering(pluginId: string): boolean {
@@ -124,65 +140,83 @@ export function usePluginFrontendDiscovering(pluginId: string): boolean {
 
 export const PLUGIN_STARTUP_READ_DEADLINE_MS = 15_000;
 
-export async function readPluginStartup<T>(
+export function usePluginFrontendLoadStatus() {
+  return useSyncExternalStore(subscribe, () =>
+    loadFailed ? "failed" : phase === "complete" ? "ready" : "pending",
+  );
+}
+
+export function usePluginFrontendStartupDelayed(): boolean {
+  return useSyncExternalStore(subscribe, () => phase instanceof StartupDelay);
+}
+
+export function readPluginStartup<T>(
   request: Promise<T>,
   operation: string,
+  deadlineMs: number,
   resume: () => void,
   resumeFailure?: (cause: unknown) => boolean,
 ): Promise<T> {
-  try {
-    return await boundedFrontendRead(
-      request,
-      operation,
-      PLUGIN_STARTUP_READ_DEADLINE_MS,
-    );
-  } catch (error) {
-    if (error instanceof Error && Reflect.get(error, "code") === "timeout") {
-      // INVARIANT: Only the boot that still owns this timeout can handle a late result.
-      const currentTimeout = () => {
-        const failure = frontendErrors.get("*");
-
-        return loadFailed && failure === error ? failure : undefined;
-      };
-
-      void request.then(
+  return boundedFrontendRead(request, operation, deadlineMs, (message) => {
+    const delay = new StartupDelay(message, () => {
+      void boundedFrontendRead(
+        request,
+        operation + " recovery",
+        deadlineMs,
+      ).then(
         () => {
-          if (currentTimeout()) resume();
+          if (phase === delay) resume();
         },
         (cause: unknown) => {
-          const timeout = currentTimeout();
-
-          if (!timeout || resumeFailure?.(cause)) return;
-
-          const failure = identifyPluginError(
-            "plugins",
-            "frontend",
-            cause,
-            "frontend",
-            { reportedErrorId: timeout.errorId },
-          );
-
-          setPluginFrontendErrors(new Map([["*", failure]]));
+          if (phase !== delay || resumeFailure?.(cause)) return;
+          handlePluginFrontendBootError(cause);
+          markPluginFrontendsSettled();
         },
       );
-    }
+    });
 
-    throw error;
+    return delay;
+  });
+}
+
+export function handlePluginFrontendBootError(error: unknown): void {
+  if (error instanceof StartupDelay) {
+    if (phase === error) return;
+    phase = error;
+    error.recover();
+    notify();
+
+    return;
   }
+
+  const failure = identifyPluginError("plugins", "frontend", error, "frontend");
+  loadFailed = true;
+  setPluginFrontendErrors(new Map([["*", failure]]));
+  console.warn(`plugin frontend boot failed: ${failure.message}`);
 }
 
 export function markPluginFrontendBootStarted(): void {
   if (
     phase !== "idle" &&
-    !(phase === "complete" && loadFailed && !inventoryLoaded)
+    !(phase instanceof StartupDelay) &&
+    !(phase === "complete" && loadFailed)
   )
     return;
   phase = "booting";
+  loadFailed = false;
+
+  if (frontendErrors.has("*")) {
+    const next = new Map(frontendErrors);
+    next.delete("*");
+    frontendErrors = next;
+  }
+
   notify();
 }
 
 export function markPluginFrontendsSettled(): void {
-  if (phase === "complete" && settledOnce) return;
+  if (phase instanceof StartupDelay || (phase === "complete" && settledOnce))
+    return;
   phase = "complete";
   settledOnce = true;
   notify();

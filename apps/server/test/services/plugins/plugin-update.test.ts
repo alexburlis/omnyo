@@ -4,6 +4,7 @@ import {
   setRequestAuthSource,
   setRequestPrincipal,
 } from "../../../src/request-context.js";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { pluginUpdateJobResponseSchema } from "@omnyo/server-contract";
 import { createPluginUpdateJobs } from "../../../src/services/plugins/plugin-update-jobs.js";
 import { readPluginManifest } from "../../../src/services/plugins/manifest.js";
@@ -997,13 +998,8 @@ describe("plugin update service and routes", () => {
       throw new Error("missing installed commit");
     }
 
-    let rejectService!: (error: Error) => void;
-
-    const serviceCrash = new Promise<void>((_resolve, reject) => {
-      rejectService = reject;
-    });
-
-    vi.stubGlobal("__omnyoPluginStabilizationCrash", serviceCrash);
+    const serviceCrash = createDeferredPromise<void>();
+    vi.stubGlobal("__omnyoPluginStabilizationCrash", serviceCrash.promise);
     await service.stop();
     service = createPluginService({
       aiServices: createAiServiceRegistry(),
@@ -1022,7 +1018,7 @@ describe("plugin update service and routes", () => {
       stabilizationWindowMs: 1,
       serviceRestartBaseMs: 1000,
       scheduleStabilizationWindow: () => {
-        rejectService(new Error("service exploded"));
+        serviceCrash.resolve();
 
         return () => {};
       },
@@ -1036,6 +1032,7 @@ describe("plugin update service and routes", () => {
       `export default function plugin(api: any) {
         api.background.service("unstable", { async start() {
           await (globalThis as any).__omnyoPluginStabilizationCrash;
+          throw new Error("service exploded");
         }});
       }`,
     );

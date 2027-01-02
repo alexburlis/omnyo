@@ -6,7 +6,6 @@ import {
   type Environment,
   type Host,
   type PendingInteractionApprovalDecision,
-  type Project,
   type ProviderPendingInteraction,
   type ResolvedThreadExecutionOptions,
   type Thread,
@@ -373,18 +372,6 @@ export function makeHost(
     lastSeenAt: 1_700_000_000_000,
     lastRejectedProtocolVersion: null,
     runtimeVersion: null,
-    createdAt: 1,
-    updatedAt: 2,
-    ...overrides,
-  };
-}
-
-export function makeProject(
-  overrides: Partial<Project> & { id: string; name: string },
-): Project {
-  return {
-    kind: "standard",
-    gitRemoteUrl: null,
     createdAt: 1,
     updatedAt: 2,
     ...overrides,

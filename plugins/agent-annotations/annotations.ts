@@ -50,6 +50,7 @@ export const pageStateSchema = z
   .object({
     active: z.boolean(),
     count: z.number().int().nonnegative(),
+    preserved: z.array(z.string()).optional(),
   })
   .strict();
 

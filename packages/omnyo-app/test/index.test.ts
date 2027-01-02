@@ -614,6 +614,24 @@ async function withConfigReloadServer<T>(
   }
 }
 
+async function writeWithLocalReload(dataDir: string, ...commands: string[][]) {
+  await withConfigReloadServer(async (server) => {
+    for (const command of commands) {
+      await runApp([
+        "--data-dir",
+        dataDir,
+        "--server-url",
+        server.url,
+        ...command,
+      ]);
+    }
+
+    expect(server.reloadRequests()).toEqual(
+      commands.map(() => expectedConfigReloadRequest(server)),
+    );
+  });
+}
+
 async function withServerUrlEnv<T>(
   value: string | undefined,
   run: () => Promise<T>,
@@ -1340,38 +1358,18 @@ describe("omnyo-app launcher", () => {
   it("stores managed config values from the config command", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-config-command-"));
 
-    await runApp([
-      "--data-dir",
+    await writeWithLocalReload(
       dataDir,
-      "config",
-      "set",
-      "OMNYO_APP_URL",
-      "https://omnyo.example.test",
-    ]);
-    await runApp([
-      "--data-dir",
-      dataDir,
-      "config",
-      "set",
-      "OMNYO_LOG_LEVEL",
-      "debug",
-    ]);
-    await runApp([
-      "--data-dir",
-      dataDir,
-      "config",
-      "set",
-      "OMNYO_APP_ALIAS_URLS",
-      "https://app.alias.example.test",
-    ]);
-    await runApp([
-      "--data-dir",
-      dataDir,
-      "env",
-      "set",
-      "OPENAI_API_KEY",
-      "test-openai-key",
-    ]);
+      ["config", "set", "OMNYO_APP_URL", "https://omnyo.example.test"],
+      ["config", "set", "OMNYO_LOG_LEVEL", "debug"],
+      [
+        "config",
+        "set",
+        "OMNYO_APP_ALIAS_URLS",
+        "https://app.alias.example.test",
+      ],
+      ["env", "set", "OPENAI_API_KEY", "test-openai-key"],
+    );
 
     expect(
       JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")),
@@ -1517,9 +1515,7 @@ describe("omnyo-app launcher", () => {
       "utf8",
     );
 
-    await runApp([
-      "--data-dir",
-      dataDir,
+    await writeWithLocalReload(dataDir, [
       "config",
       "set",
       "OMNYO_APP_URL",
@@ -1619,9 +1615,7 @@ describe("omnyo-app launcher", () => {
       "utf8",
     );
 
-    await runApp([
-      "--data-dir",
-      dataDir,
+    await writeWithLocalReload(dataDir, [
       "env",
       "unset",
       "OMNYO_SERVER_BIND_HOST",
@@ -1900,9 +1894,7 @@ describe("omnyo-app launcher", () => {
     const dataDir = makeDataDir("omnyo-app-config-persisted-url-");
 
     await withConfigReloadServer(async (server) => {
-      await runApp([
-        "--data-dir",
-        dataDir,
+      await writeWithLocalReload(dataDir, [
         "config",
         "set",
         "OMNYO_SERVER_URL",
@@ -1930,9 +1922,7 @@ describe("omnyo-app launcher", () => {
     await withConfigReloadServer(async (configServer) =>
       withConfigReloadServer(async (envServer) =>
         withConfigReloadServer(async (flagServer) => {
-          await runApp([
-            "--data-dir",
-            dataDir,
+          await writeWithLocalReload(dataDir, [
             "config",
             "set",
             "OMNYO_SERVER_URL",

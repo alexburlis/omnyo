@@ -87,7 +87,7 @@ async function post(
   });
 }
 
-export async function browserOwnerRequest(
+async function browserOwnerRequest(
   base: string,
   token: string,
   operation: BrowserOwnerAction,

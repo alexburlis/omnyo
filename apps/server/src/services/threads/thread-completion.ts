@@ -195,10 +195,16 @@ export function confirmArchiveAssessment(
   const matches = (items: typeof commitments) =>
     JSON.stringify(commitments) ===
     JSON.stringify(
-      items?.map((item) => ({
+      items?.map((item, index) => ({
         ...item,
         requestSeq: item.requestSeq || latest,
-        referenceSeq: item.referenceSeq === 0 ? latest : item.referenceSeq,
+
+        referenceSeq:
+          item.referenceSeq === 0
+            ? latest
+            : item.referenceSeq === null && item.status === "verified"
+              ? commitments?.[index]?.referenceSeq
+              : item.referenceSeq,
       })),
     );
 
@@ -206,6 +212,15 @@ export function confirmArchiveAssessment(
     changed ||
     !commitments?.length ||
     commitments.some((item) => item.status === "open" || !item.evidence) ||
+    ((report?.kind === "action" ||
+      bound?.prediction?.kind === "action" ||
+      assessment.outcome?.kind === "action") &&
+      !commitments.some(
+        (item) =>
+          item.requestSeq === latest &&
+          item.status === "verified" &&
+          item.referenceSeq !== null,
+      )) ||
     !matches(objective.commitments) ||
     (report?.objective && !matches(report.objective.commitments)) ||
     (assessment.objective && !matches(assessment.objective.commitments))

@@ -62,6 +62,18 @@ describe("scopePluginUtilities", () => {
     );
   });
 
+  it("anchors flattened attribute variants on the utility without targeting outside siblings", () => {
+    const utility = String.raw`.\[\[data-host\]\~\&\]\:hidden`;
+    const selector = "[data-host] ~ " + utility;
+    const scoped = scopeUtilities(selector + "{display:none}");
+
+    expect(scoped).toContain("[data-host] ~ " + SCOPE + utility);
+    expect(scoped).toContain("[data-host] ~ " + SCOPE + " " + utility);
+    expect(scopeUtilities(selector + " ~ *{display:none}")).not.toContain(
+      SCOPE + utility,
+    );
+  });
+
   it("keeps both arms when a sibling combinator precedes & so the subject stays on the element", () => {
     expect(scopeUtilities(".x{.a ~ &{color:red}}")).toBe(
       `@layer utilities{${SCOPE} .x{.a ~ &{color:red}}${SCOPE}.x{.a ~ &{color:red}}}`,
