@@ -13,7 +13,13 @@ import {
   threadIdleMoves,
   threads,
 } from "@omnyo/db";
-import { turnScope, type JsonValue, type MachineMetrics } from "@omnyo/domain";
+import {
+  LEGACY_CODEX_GOAL_EXTENSION_KIND,
+  threadScope,
+  turnScope,
+  type JsonValue,
+  type MachineMetrics,
+} from "@omnyo/domain";
 import type { HostDaemonRpcResultForCommand } from "@omnyo/host-daemon-contract";
 import { validatePluginEnvironmentProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
 import { isPathWithinDirectory } from "@omnyo/process-utils";
@@ -32,6 +38,7 @@ import {
   requestTemporaryCopyReturn,
   runAutoReturnOverflowCopiesSweep,
 } from "../../src/services/threads/temporary-copy-return.js";
+import { acquireThreadContinuationAdmission } from "../../src/services/threads/thread-continuation-admission.js";
 import { clearThreadPluginInstructionSnapshots } from "../../src/services/threads/thread-runtime-config.js";
 import { clearAllThreadProvisionSchedules } from "../../src/services/threads/thread-startup-store.js";
 import {
@@ -52,7 +59,7 @@ import {
   seedQueuedMessage,
 } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
-import { postDaemonEvents } from "../inbox/inbox-driver.js";
+import { endTurn, postDaemonEvents } from "../inbox/inbox-driver.js";
 import { seedSuspension } from "../inbox/explicit-driver.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { listIdleMachines } from "../../src/services/threads/idle-move.js";
@@ -309,13 +316,13 @@ function setupTemporaryCopy(
   };
 }
 
-function suspend(
+function copyWorld(
   h: TestAppHarness,
   copy: ReturnType<typeof setupTemporaryCopy>,
   sessionId: string,
   environmentId: string,
 ) {
-  const world = {
+  return {
     harness: h,
     sessionId,
     environmentId,
@@ -323,11 +330,248 @@ function suspend(
     providerThreadIds: new Map([[copy.thread.id, "worker-session"]]),
     turnCounter: { value: 0 },
   };
+}
 
-  seedSuspension(world, copy.thread.id, { ready: false });
+function suspend(...args: Parameters<typeof copyWorld>) {
+  const world = copyWorld(...args);
+  seedSuspension(world, args[1].thread.id, { ready: false });
 
   return world;
 }
+
+async function scheduleReturn(h: TestAppHarness) {
+  const f = setupTemporaryCopy(h, {
+    status: "active",
+    includeLocalEdits: false,
+  });
+
+  const threadId = f.thread.id;
+
+  const request = requestTemporaryCopyReturn(
+    h.deps,
+    {
+      threadId,
+      ownerUserId: LOCAL_OWNER_USER_ID,
+      continuePrompt: "Check on origin",
+    },
+    ready,
+  );
+
+  await f.respondWorkspaceStatus(false);
+  expect(await request).toMatchObject({ status: "scheduled" });
+  h.db
+    .update(threads)
+    .set({ status: "idle" })
+    .where(eq(threads.id, threadId))
+    .run();
+  const world = copyWorld(h, f, f.session.id, f.copyEnvironment.id);
+
+  return { ...f, threadId, world };
+}
+
+it("leaves execution on the worker between turns of an active goal", async () => {
+  await withTestHarness(async (h) => {
+    const f = await scheduleReturn(h);
+    const { world, threadId, copyEnvironment } = f;
+
+    const goal = (status: "active" | "complete") =>
+      postDaemonEvents(world, [
+        {
+          threadId,
+          event: {
+            type: "thread/extensionState/updated",
+            threadId,
+            providerThreadId: "worker-session",
+            scope: threadScope(),
+            kind: LEGACY_CODEX_GOAL_EXTENSION_KIND,
+            payload: {
+              objective: "Finish the work",
+              status,
+              tokensUsed: 0,
+              tokenBudget: null,
+              timeUsedSeconds: 0,
+            },
+          },
+        },
+      ]);
+
+    await goal("active");
+
+    const probe = { ...ready, agentReady: vi.fn(async () => false) };
+    expect(
+      await executePendingTemporaryCopyReturnIfPresent(h.deps, threadId, probe),
+    ).toBe(false);
+    expect(probe.agentReady).not.toHaveBeenCalled();
+    expect(getThread(h.db, threadId)?.environmentId).toBe(copyEnvironment.id);
+    expect(
+      getThreadPluginMetadata(h.db, threadId, "environment-temporary-copy")
+        .metadata.pendingReturn,
+    ).toMatchObject({ continuePrompt: "Check on origin" });
+    await expect(
+      listIdleMachines(h.deps, { threadId, ownerUserId: LOCAL_OWNER_USER_ID }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    await goal("complete");
+
+    const returned = executePendingTemporaryCopyReturnIfPresent(
+      h.deps,
+      threadId,
+      ready,
+    );
+
+    await f.respondWorkspaceStatus(false);
+    await f.respondWorkspaceStatus(false);
+    expect(await returned).toBe(true);
+    expect(getThread(h.db, threadId)?.environmentId).toBe(
+      f.originEnvironment.id,
+    );
+  });
+});
+
+it("keeps a return when the provider starts another turn during preparation", async () => {
+  await withTestHarness(async (h) => {
+    const f = await scheduleReturn(h);
+    const { threadId, world } = f;
+    const turnId = "provider-continuation";
+
+    const executing = executePendingTemporaryCopyReturnIfPresent(
+      h.deps,
+      threadId,
+      {
+        ...ready,
+        agentReady: async () => {
+          await postDaemonEvents(world, [
+            {
+              threadId,
+              event: {
+                threadId,
+                providerThreadId: "worker-session",
+                type: "turn/started",
+                scope: turnScope(turnId),
+              },
+            },
+          ]);
+
+          return true;
+        },
+      },
+    );
+
+    expect(await executing).toBe(false);
+    expect(getThread(h.db, threadId)?.status).toBe("active");
+    expect(
+      getThreadPluginMetadata(h.db, threadId, "environment-temporary-copy")
+        .metadata.pendingReturn,
+    ).toMatchObject({ continuePrompt: "Check on origin" });
+    expect(
+      listEvents(h.db, { threadId }).filter(
+        (e) =>
+          e.type === "system/operation" && e.data.includes("Could not return"),
+      ),
+    ).toEqual([]);
+    expect(f.removeCopy).not.toHaveBeenCalled();
+    expect(listQueuedThreadMessages(h.db, threadId)).toHaveLength(0);
+
+    const dispatch = vi
+      .spyOn(h.deps.lifecycleDedupers.queuedMessageDispatch, "run")
+      .mockResolvedValue(undefined);
+
+    await endTurn(world, { threadId, turnId }, "completed");
+    await vi.waitFor(() =>
+      expect(getThread(h.db, threadId)?.status).toBe("idle"),
+    );
+
+    const resume = executePendingTemporaryCopyReturnIfPresent(
+      h.deps,
+      threadId,
+      ready,
+    );
+
+    await f.respondWorkspaceStatus(false);
+    await f.respondWorkspaceStatus(false);
+    expect(await resume).toBe(true);
+    dispatch.mockRestore();
+    expect(getThread(h.db, threadId)?.environmentId).toBe(
+      f.originEnvironment.id,
+    );
+    expect(listQueuedThreadMessages(h.db, threadId)).toMatchObject([
+      { content: expect.stringContaining("Check on origin") },
+    ]);
+  });
+});
+
+it("commits one pinned follow-up before acknowledging the move or cleaning the copy", async () => {
+  await withTestHarness(async (h) => {
+    const f = await scheduleReturn(h);
+    const { threadId } = f;
+
+    const snapshot = () => ({
+      environment: getThread(h.db, threadId)?.environmentId,
+      pending: getThreadPluginMetadata(
+        h.db,
+        threadId,
+        "environment-temporary-copy",
+      ).metadata.pendingReturn,
+      pin: getThreadPluginMetadata(h.db, threadId, "concurrency-limit").metadata
+        .returnedMessageId,
+      messages: listQueuedThreadMessages(h.db, threadId).map((row) => row.id),
+    });
+
+    f.removeCopy.mockImplementationOnce(snapshot);
+
+    const move = () =>
+      executePendingTemporaryCopyReturnIfPresent(h.deps, threadId, ready);
+
+    const request = move();
+    expect(acquireThreadContinuationAdmission(threadId)).toBeNull();
+    expect(await move()).toBe(false);
+    await f.respondWorkspaceStatus(false);
+    await f.respondWorkspaceStatus(false);
+    expect(await request).toBe(true);
+    const [queued] = listQueuedThreadMessages(h.db, threadId);
+    expect(queued?.content).toContain("Check on origin");
+    expect(f.removeCopy.mock.results[0]?.value).toEqual({
+      environment: f.originEnvironment.id,
+      pending: undefined,
+      pin: queued?.id,
+      messages: [queued?.id],
+    });
+    expect(await move()).toBe(false);
+    expect(await move()).toBe(false);
+    expect(snapshot()).toEqual(f.removeCopy.mock.results[0]?.value);
+
+    const dispatch = () =>
+      runQueuedMessageDispatch(h.deps, { kind: "thread-ready", threadId });
+
+    await dispatch();
+
+    const start = await waitForQueuedCommand(
+      h,
+      (q) => q.command.type === "thread.start",
+      4000,
+    );
+
+    expect(start.row.hostId).toBe(ORIGIN);
+    expect(start.command).toMatchObject({
+      threadId,
+      input: expect.arrayContaining([
+        expect.objectContaining({ text: "Check on origin" }),
+      ]),
+    });
+    await dispatch();
+    await dispatch();
+    expect(
+      listEvents(h.db, { threadId }).filter(
+        (event) =>
+          event.type === "client/turn/requested" &&
+          event.environmentId === f.originEnvironment.id,
+      ),
+    ).toHaveLength(1);
+    await reportQueuedCommandSuccess(h, start, {
+      providerThreadId: "origin-session",
+    });
+  });
+});
 
 it("keeps a suspended chat on the worker for its automatic wake", async () => {
   await withTestHarness(async (h) => {

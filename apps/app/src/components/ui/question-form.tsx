@@ -90,7 +90,7 @@ function useAppQuestionFormOptions({
         onSelectionChange?.();
       },
       onSubmit: (answers) => run("submit", () => onSubmit(answers)),
-      onCancel: () => run("cancel", onCancel),
+      onCancel: onCancel ? () => run("cancel", onCancel) : undefined,
     },
     pendingAction: pendingAction ?? (submissionPending ? "submit" : null),
   };
@@ -114,12 +114,16 @@ export function useAppQuestionFormController(options: AppQuestionFormOptions): {
 export function QuestionPendingStatus({
   action,
 }: {
-  action: QuestionPendingAction;
+  action: QuestionPendingAction | "resolving";
 }) {
   return (
     <>
       <Icon name="Spinner" className="size-3 shrink-0 animate-spin" />
-      {action === "cancel" ? "Cancelling…" : "Sending answer…"}
+      {action === "resolving"
+        ? "Answer saved. Awaiting confirmation…"
+        : action === "cancel"
+          ? "Cancelling…"
+          : "Sending answer…"}
     </>
   );
 }
@@ -201,6 +205,7 @@ export function QuestionPreview({
 
 export function QuestionForm({
   threadId,
+  resolving,
   submissionPending,
   onSubmit,
   onCancel,
@@ -210,6 +215,7 @@ export function QuestionForm({
 }: Omit<QuestionFormProps, "onSelectionChange" | "status"> & {
   threadId?: string;
   submissionPending?: boolean;
+  resolving?: boolean;
 }) {
   const { options, pendingAction } = useAppQuestionFormOptions({
     draftKey: props.draftKey,
@@ -237,7 +243,9 @@ export function QuestionForm({
           <QuestionMarkdown content={context} threadId={threadId} />
         )}
         status={
-          pendingAction ? (
+          resolving ? (
+            <QuestionPendingStatus action="resolving" />
+          ) : pendingAction ? (
             <QuestionPendingStatus action={pendingAction} />
           ) : null
         }

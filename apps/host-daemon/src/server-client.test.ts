@@ -127,6 +127,14 @@ describe("createServerClient", () => {
       unsupportedFields: ["supportsAntigravityLogin"],
     },
     {
+      server: "predates managed commands",
+      olderServerRequestSchema: hostDaemonSessionOpenRequestSchema.omit({
+        supportsManagedCommands: true,
+        managedCommandBootId: true,
+      }),
+      unsupportedFields: ["supportsManagedCommands", "managedCommandBootId"],
+    },
+    {
       server: "predates forced update stops",
       olderServerRequestSchema: hostDaemonSessionOpenRequestSchema.omit({
         supportsForcedUpdateStop: true,
@@ -216,8 +224,12 @@ describe("createServerClient", () => {
         endedInteractiveRequests: [],
       });
       expect(bodies).toHaveLength(2);
+      expect(client.acceptsManagedCommandExits?.()).toBe(
+        !unsupportedFields.includes("supportsManagedCommands"),
+      );
       expect(bodies[0]).toMatchObject({
         contentSearchVersion: 1,
+        supportsManagedCommands: true,
         supportsAntigravityLogin: true,
         supportsForcedUpdateStop: true,
         openThreadWork: [{ threadId: "thr_123" }],
@@ -228,6 +240,8 @@ describe("createServerClient", () => {
         "contentSearchVersion",
         "supportsAntigravityLogin",
         "supportsForcedUpdateStop",
+        "supportsManagedCommands",
+        "managedCommandBootId",
       ]) {
         if (unsupportedFields.includes(field)) {
           expect(bodies[1]).not.toHaveProperty(field);

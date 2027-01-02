@@ -3,6 +3,9 @@ import {
   chatRequestHandleSchema,
   clientTurnRequestIdSchema,
   threadQuestionInputSchema,
+  userQuestionPendingInteractionResolutionSchema,
+  type PendingInteraction,
+  type ThreadAttentionResult,
   threadQuestionAnswerSchema,
 } from "@omnyo/domain";
 
@@ -41,6 +44,31 @@ const identity = z.object({
   revision: z.number().int().positive(),
 });
 
+const answerBatch = z
+  .array(identity.extend({ answer: threadQuestionAnswerSchema.nullable() }))
+  .min(1)
+  .max(20);
+
+const linkedSource = z.strictObject({
+  sourceThreadId: threadId,
+  requestId: clientTurnRequestIdSchema,
+});
+
+export const linkedAnswerCommandSchema = z.discriminatedUnion("kind", [
+  linkedSource.extend({ kind: z.literal("native"), answers: answerBatch }),
+  linkedSource.extend({
+    kind: z.literal("provider"),
+    interactionId: threadId,
+    resolution: userQuestionPendingInteractionResolutionSchema,
+  }),
+]);
+
+export type LinkedAnswerCommand = z.infer<typeof linkedAnswerCommandSchema>;
+
+export type LinkedAnswerResult =
+  | { kind: "native"; result: ThreadAttentionResult }
+  | { kind: "provider"; interaction: PendingInteraction };
+
 export const attentionCommandSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("open"),
@@ -57,10 +85,7 @@ export const attentionCommandSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("answers"),
-    answers: z
-      .array(identity.extend({ answer: threadQuestionAnswerSchema.nullable() }))
-      .min(1)
-      .max(20),
+    answers: answerBatch,
     delegation: delegation.optional(),
   }),
   identity.extend({ action: z.literal("skip") }),

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useMutation, useQueryClient } from "@tanstack/react-query";
 import type {
   ThreadAttentionSnapshot,
   ThreadQuestion,
@@ -9,15 +9,21 @@ import type {
   Question,
   QuestionAnswer,
 } from "@omnyo/shared-ui/question-form-state";
+import {
+  reconcileAnswer,
+  type LinkedSource,
+} from "@/hooks/mutations/question-delivery";
 import { appToast } from "@/components/ui/app-toast";
 import { sdk } from "@/lib/sdk";
 import { shellHaptic } from "@/lib/native-shell/native-shell";
 import {
   nativeQuestionSubmissionKey,
   useNativeQuestionSubmission,
+  useNativeQuestionSubmissions,
 } from "@/hooks/queries/native-question-submissions";
 import {
   applyThreadQuestionCommandResult,
+  refreshThreadAttentionCache,
   threadAttentionQueryKey,
 } from "@/hooks/cache-owners/thread-attention-cache-owner";
 import {
@@ -32,6 +38,65 @@ interface NativeQuestionResolution {
   id: string;
   revision: number;
   answer: ThreadQuestionAnswer | null;
+}
+
+async function sendAnswers({
+  threadId,
+  answers,
+  linked,
+}: {
+  threadId: string;
+  answers: NativeQuestionResolution[];
+  linked?: LinkedSource;
+}): Promise<Pick<ThreadAttentionSnapshot, "questions">> {
+  const confirmed = (questions: readonly ThreadQuestion[]) =>
+    answers.every(({ id, revision, answer }) =>
+      questions.some(
+        (question) =>
+          question.threadId === threadId &&
+          question.id === id &&
+          question.revision === revision &&
+          question.state === (answer === null ? "skipped" : "answered") &&
+          hashKey([question.answer]) === hashKey([answer]),
+      ),
+    );
+
+  try {
+    if (!linked)
+      return await sdk.experimental_attention.command({
+        threadId,
+        command: { action: "answers", answers },
+      });
+
+    const reply = await sdk.experimental_attention.answerLinked({
+      threadId,
+      command: {
+        kind: "native",
+        sourceThreadId: linked.sourceThreadId,
+        requestId: linked.requestId,
+        answers,
+      },
+    });
+
+    if (reply.kind === "native" && confirmed(reply.result.questions))
+      return reply.result;
+    throw new Error("This answer could not be confirmed.");
+  } catch (error) {
+    return reconcileAnswer(error, linked, async () => {
+      const history = await sdk.experimental_attention.history({ threadId });
+
+      const questions = history.questions.filter(
+        (question) =>
+          question.threadId === threadId &&
+          answers.some(
+            (entry) =>
+              entry.id === question.id && entry.revision === question.revision,
+          ),
+      );
+
+      return confirmed(questions) ? { questions } : undefined;
+    });
+  }
 }
 
 export interface NativeQuestionAnswering {
@@ -95,6 +160,7 @@ export function nativeQuestionsAskedAt(
 export function useNativeQuestionAnswering(
   threadId: string,
   questions: readonly ThreadQuestion[],
+  linked?: LinkedSource,
 ): NativeQuestionAnswering {
   const client = useQueryClient();
   const mutationKey = nativeQuestionSubmissionKey(threadId, questions);
@@ -107,30 +173,50 @@ export function useNativeQuestionAnswering(
   const mutation = useMutation({
     mutationKey,
     meta: { showErrorToast: false },
-    mutationFn: (answers: NativeQuestionResolution[]) =>
-      sdk.experimental_attention.command({
-        threadId,
-        command: { action: "answers", answers },
-      }),
-    onMutate: (answers) => {
+    retry: false,
+    mutationFn: sendAnswers,
+    onMutate: ({ threadId, answers, linked }) => {
+      const previous = client.getQueryData<ThreadAttentionSnapshot>(
+        threadAttentionQueryKey,
+      );
+
+      if (
+        linked ||
+        previous?.linkedQuestions?.some(
+          (link) =>
+            link.threadId === threadId &&
+            link.kind === "native" &&
+            answers.some(
+              (entry) =>
+                entry.id === link.questionId &&
+                entry.revision === link.revision,
+            ),
+        )
+      )
+        return;
       const questionIds = answers.map((entry) => entry.id);
-      const questionIdSet = new Set(questionIds);
       const answered = answers.some((entry) => entry.answer !== null);
 
       void client.cancelQueries({ queryKey: threadAttentionQueryKey });
 
-      const previousAttention = client.getQueryData<ThreadAttentionSnapshot>(
-        threadAttentionQueryKey,
-      );
-
-      if (previousAttention) {
+      if (previous) {
         client.setQueryData<ThreadAttentionSnapshot>(threadAttentionQueryKey, {
-          ...previousAttention,
-          questions: previousAttention.questions.filter(
-            (entry) => !questionIdSet.has(entry.id),
+          ...previous,
+          questions: previous.questions.filter(
+            (question) =>
+              question.threadId !== threadId ||
+              !answers.some(
+                (entry) =>
+                  entry.id === question.id &&
+                  entry.revision === question.revision,
+              ),
           ),
         });
       }
+
+      const optimisticVersion = client.getQueryState(
+        threadAttentionQueryKey,
+      )?.dataUpdateCount;
 
       const inbox = predictInboxSnapshot(client, (snapshot) =>
         answerInboxQuestions(
@@ -147,33 +233,50 @@ export function useNativeQuestionAnswering(
         resolution: answered ? "answered" : "skipped",
       });
 
-      return { inbox, lists, previousAttention };
+      return { inbox, lists, previous, optimisticVersion };
     },
     onError: (error, _answers, context) => {
-      if (context?.previousAttention !== undefined) {
-        client.setQueryData<ThreadAttentionSnapshot>(
-          threadAttentionQueryKey,
-          context.previousAttention,
-        );
+      if (
+        context?.previous &&
+        client.getQueryState(threadAttentionQueryKey)?.dataUpdateCount ===
+          context.optimisticVersion
+      ) {
+        client.setQueryData(threadAttentionQueryKey, context.previous);
       }
 
       context?.inbox.discard();
       context?.lists.rollback();
       invalidateThreadListQueries({ queryClient: client });
+      refreshThreadAttentionCache(client);
       appToast.error(
-        "Couldn’t send answer",
+        "Answer unconfirmed",
         error instanceof Error ? { description: error.message } : undefined,
       );
     },
     onSuccess: (result, _answers, context) => {
       context?.inbox.settle();
+
+      if (!context) invalidateThreadListQueries({ queryClient: client });
       applyThreadQuestionCommandResult(client, result);
     },
     onSettled: (_result, _error, _answers, context) => context?.lists.release(),
   });
 
   const submission = useNativeQuestionSubmission(mutationKey);
-  const busy = submission?.status === "pending";
+  const submissions = useNativeQuestionSubmissions();
+
+  const busy =
+    submission?.status === "pending" ||
+    submissions.some(
+      (entry) =>
+        entry.pending &&
+        entry.threadId === threadId &&
+        questions.some(
+          (question) =>
+            question.id === entry.id && question.revision === entry.revision,
+        ),
+    );
+
   const cause = busy ? null : submission?.error;
 
   const error = cause
@@ -187,8 +290,10 @@ export function useNativeQuestionAnswering(
     confirmation: "success" | "impact-light",
   ) =>
     mutation
-      .mutateAsync(
-        questions.map((question) => {
+      .mutateAsync({
+        threadId,
+        linked,
+        answers: questions.map((question) => {
           const answer = answers[`${question.id}:${question.revision}`];
 
           return {
@@ -201,7 +306,7 @@ export function useNativeQuestionAnswering(
                 : null,
           };
         }),
-      )
+      })
       .then(
         () => shellHaptic(confirmation),
         (cause: unknown) => {

@@ -24,6 +24,10 @@ import {
   threadScope,
   type StartedOnBehalfOf,
 } from "@omnyo/domain";
+import {
+  readAllowedCommandErrorCode,
+  readAllowedTransportCode,
+} from "@omnyo/process-utils/error-reporting-privacy";
 import { and, eq, isNull } from "drizzle-orm";
 import type { AppDeps } from "../../types.js";
 import { audienceForUser } from "../../ws/audience.js";
@@ -98,11 +102,72 @@ export function pinReturnedFollowUp(
   if (!result.ok) throw new Error("Could not pin returned message");
 }
 
+interface OverflowFailure {
+  stage: "provisioning" | "attach";
+  code: string | undefined;
+  detail: string;
+}
+
+function overflowFailureCode({ code, detail }: OverflowFailure) {
+  if (
+    code === "host_offline" ||
+    code === "checkout_conflict" ||
+    code === "checkout_changed"
+  )
+    return code;
+
+  const known =
+    readAllowedCommandErrorCode(code) ?? readAllowedTransportCode(code);
+
+  if (known && known !== "command_failed") return known;
+
+  if (detail === "The overflow machine is unavailable.")
+    return "overflow_destination_unavailable";
+
+  if (/host is not connected|host disconnected/iu.test(detail))
+    return "host_offline";
+
+  if (/\b(?:cancelled|canceled|aborted)\b/iu.test(detail)) return "cancelled";
+
+  if (/\btimed out\b/iu.test(detail)) return "command_timeout";
+
+  if (
+    /source commit changed|workspace changed or could not be reproduced/iu.test(
+      detail,
+    )
+  )
+    return "copy_source_changed";
+
+  if (
+    /does not match its checksum|did not verify both Git trees/iu.test(detail)
+  )
+    return "copy_verification_failed";
+
+  const systemCode = /(?:^|: )(E[A-Z_]+)\b/u.exec(detail)?.[1];
+
+  const cause =
+    readAllowedCommandErrorCode(systemCode) ??
+    readAllowedTransportCode(systemCode);
+
+  if (cause) return cause;
+
+  if (
+    code === "placement_refused" ||
+    code === "workspace_busy" ||
+    code === "environment_provider_failed" ||
+    code === "environment_provider_rejected" ||
+    code === "provisioning_interrupted"
+  )
+    return code;
+
+  return known ?? "thread_provisioning_failed";
+}
+
 export function requeueFailedOverflow(
   deps: ReturnDeps,
   threadId: string,
   environmentId: string | null,
-  failureRecorded = false,
+  failure: OverflowFailure,
 ) {
   const { db } = deps;
   const context = getThreadProvisionContext(db, threadId);
@@ -283,7 +348,10 @@ export function requeueFailedOverflow(
 
   const name = origin && getHost(db, origin)?.name;
 
-  if (!failureRecorded && context.state.provisionEventSequence !== null)
+  if (
+    failure.stage === "provisioning" &&
+    context.state.provisionEventSequence !== null
+  )
     appendThreadProvisioningEventInTransaction(db, {
       threadId,
       environmentId,
@@ -300,6 +368,24 @@ export function requeueFailedOverflow(
       ],
     });
 
+  const intent = context.request.environmentIntent;
+
+  const target =
+    intent.type === "provider" && intent.machine.type === "existing"
+      ? intent.machine.hostId
+      : null;
+
+  const attempt = ref ?? workspace;
+
+  const diagnostic = {
+    provisioningId: context.state.provisioningId,
+    stage: failure.stage,
+    errorCode: overflowFailureCode(failure),
+    targetHostId: attempt?.hostId ?? target,
+    environmentId: attempt?.id ?? environmentId,
+    attempt: attempt?.attempt ?? null,
+  };
+
   const sequence = appendThreadEventInTransaction(db, {
     threadId,
     environmentId: source?.id ?? null,
@@ -309,6 +395,7 @@ export function requeueFailedOverflow(
       operation: "machine_placement",
       operationId: createEventId(),
       status: "completed",
+      metadata: diagnostic,
       message: `Setup failed on the other machine. Your message is saved for ${name || "the original machine"}.`,
     },
   });
@@ -328,5 +415,5 @@ export function requeueFailedOverflow(
     },
   );
 
-  return { queued, workspace };
+  return { queued, workspace, diagnostic };
 }

@@ -153,7 +153,21 @@ export const threadAttentionSchema = z.object({
   callback: threadCallbackSchema.nullable(),
 });
 
+export const linkedQuestionSchema = z.object({
+  sourceThreadId: nonBlank,
+  threadId: nonBlank,
+  projectId: nonBlank,
+  title: z.string(),
+  requestId: nonBlank,
+  kind: z.enum(["native", "provider"]),
+  questionId: nonBlank,
+  revision: z.number().int().positive(),
+});
+
+export type LinkedQuestion = z.infer<typeof linkedQuestionSchema>;
+
 export const threadAttentionSnapshotSchema = z.object({
+  linkedQuestions: z.array(linkedQuestionSchema).optional(),
   questions: z.array(threadQuestionSchema),
   callbacks: z.array(threadCallbackSchema),
 });

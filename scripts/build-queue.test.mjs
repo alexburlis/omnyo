@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   utimes,
   writeFile,
@@ -17,6 +18,7 @@ import {
   BuildQueuePrClosedError,
   createPrGuard,
   parsePrNumber,
+  preflightWindowsInstall,
   scheduleTickets,
   withBuildQueue,
 } from "./build-queue.mjs";
@@ -43,12 +45,13 @@ function cleanQueueEnv(queueDir, extra = {}) {
   return env;
 }
 
-function runQueued(queueDir, queueArgs, commandArgs, extraEnv = {}) {
+function runQueued(queueDir, queueArgs, commandArgs, extraEnv = {}, cwd) {
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(
       process.execPath,
       [queueScript, ...queueArgs, "--", ...commandArgs],
       {
+        cwd,
         env: cleanQueueEnv(queueDir, extraEnv),
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -71,10 +74,11 @@ function runQueued(queueDir, queueArgs, commandArgs, extraEnv = {}) {
   });
 }
 
-async function runStatusJson(queueDir) {
+async function runStatusJson(queueDir, extraEnv = {}, cwd) {
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(process.execPath, [queueScript, "--status", "--json"], {
-      env: cleanQueueEnv(queueDir),
+      cwd,
+      env: cleanQueueEnv(queueDir, extraEnv),
       stdio: ["ignore", "pipe", "pipe"],
     });
 
@@ -137,6 +141,219 @@ async function waitForWaitingLabels(
     `Timed out waiting for queue waiters ${JSON.stringify(expectedLabels)} (saw ${JSON.stringify(lastLabels)})`,
   );
 }
+
+test("managed copies serialize one project across independent Git roots", async (t) => {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), "omnyo-copy-queue-")),
+  );
+
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const override = join(root, "override");
+  const data = join(root, "daemon");
+
+  async function copy(thread) {
+    const cwd = join(
+      data,
+      "plugins",
+      "environment-temporary-copy",
+      "host-data",
+      "copies",
+      thread + "-1",
+    );
+
+    const env = {
+      OMNYO_BUILD_QUEUE_DIR: "",
+      OMNYO_DATA_DIR: data,
+      OMNYO_THREAD_STORAGE: join(data, "thread-storage", thread),
+      OMNYO_PROJECT_ID: "project_one",
+      OMNYO_THREAD_ID: thread,
+    };
+
+    await mkdir(join(cwd, ".git"), { recursive: true });
+    await writeFile(join(cwd, ".git", "shallow"), "a".repeat(40) + "\n");
+    await writeFile(
+      join(cwd, "package.json"),
+      '{"name":"omnyo","private":true}',
+    );
+
+    return { env, cwd };
+  }
+
+  const a = await copy("thr_one");
+  const b = await copy("thr_two");
+
+  const status = (extra = {}) =>
+    runStatusJson(override, { ...b.env, ...extra }, b.cwd);
+
+  const { queueDir } = await runStatusJson(override, a.env, a.cwd);
+  assert.equal((await status({ OMNYO_DATA_DIR: "" })).queueDir, queueDir);
+  assert.equal((await status()).queueScope, "temporary-copy-project");
+  assert.ok(!queueDir.includes("project_one"));
+  assert.notEqual(
+    (await status({ OMNYO_PROJECT_ID: "project_two" })).queueDir,
+    queueDir,
+  );
+  assert.equal(
+    (await status({ OMNYO_BUILD_QUEUE_DIR: override })).queueDir,
+    override,
+  );
+  const local = join(b.cwd, ".git", "omnyo-cache", "build-queue");
+  assert.equal((await status({ OMNYO_PROJECT_ID: "" })).queueDir, local);
+  assert.equal(
+    (await status({ OMNYO_THREAD_ID: "thr_other" })).queueDir,
+    local,
+  );
+  assert.equal(
+    (await status({ OMNYO_DATA_DIR: root, OMNYO_THREAD_STORAGE: "" })).queueDir,
+    local,
+  );
+
+  const other = await copy("thr_other");
+  await writeFile(
+    join(other.cwd, "package.json"),
+    '{"name":"different","private":true}',
+  );
+  assert.equal(
+    (await runStatusJson(override, other.env, other.cwd)).queueScope,
+    "git-common",
+  );
+
+  const linked = join(root, "regular");
+  const common = join(root, "repo", ".git");
+  const gitDir = join(common, "worktrees", "regular");
+  await mkdir(gitDir, { recursive: true });
+  await mkdir(linked);
+  await writeFile(join(linked, ".git"), `gitdir: ${gitDir}\n`);
+  await writeFile(join(gitDir, "commondir"), "../..\n");
+  assert.equal(
+    (await runStatusJson(override, a.env, linked)).queueDir,
+    join(common, "omnyo-cache", "build-queue"),
+  );
+
+  const ready = join(root, "ready");
+  const release = join(root, "release");
+
+  const flags = [
+    "--supersede",
+    "auto",
+    "--label",
+    "install",
+    "--poll-ms",
+    "30",
+    "--execution-timeout-ms",
+    "15000",
+  ];
+
+  const owner = runQueued(
+    override,
+    flags,
+    [
+      process.execPath,
+      "-e",
+      `
+      const fs = require("node:fs");
+      fs.writeFileSync(process.argv[1], "ready");
+      const timer = setInterval(() => {
+        if (fs.existsSync(process.argv[2])) clearInterval(timer);
+      }, 20);
+    `,
+      ready,
+      release,
+    ],
+    a.env,
+    a.cwd,
+  );
+
+  const jobs = [owner];
+  let results;
+
+  try {
+    await waitForFile(ready);
+    const active = (await status()).owner;
+    assert.equal(active?.label, "install");
+    assert.equal(active.command, null);
+    jobs.push(
+      runQueued(
+        override,
+        flags,
+        [
+          process.execPath,
+          "-e",
+          'if (!require("node:fs").existsSync(process.argv[1])) process.exit(2)',
+          release,
+        ],
+        b.env,
+        b.cwd,
+      ),
+    );
+    await waitForWaitingLabels(queueDir, ["install"]);
+  } finally {
+    await writeFile(release, "go");
+    results = await Promise.all(jobs);
+  }
+
+  for (const result of results) assert.equal(result.code, 0, result.stderr);
+  assert.equal((await status()).owner, null);
+});
+
+test("Windows frozen install checks native build risk without blocking a prebuild", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "omnyo-native-check-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(
+    join(cwd, "package.json"),
+    JSON.stringify({
+      name: "omnyo",
+      packageManager: "pnpm@10.34.5+sha512.fixture",
+    }),
+  );
+  const env = { "ProgramFiles(x86)": cwd };
+  const args = ["pnpm", "install", "--frozen-lockfile"];
+  const native = { ...env, npm_config_build_from_source: "true" };
+  const vs2026 = async () => ({ stdout: "18.1.0\r\n" });
+
+  const check = (environment, probe = vs2026, argv = args) =>
+    preflightWindowsInstall(argv, cwd, environment, probe);
+
+  assert.match(
+    await check(env),
+    /better-sqlite3.*node-gyp.*npm_config_node_gyp/u,
+  );
+  await assert.rejects(check(native), /node-gyp 11\.5\.0/u);
+  await assert.rejects(
+    check({ ...native, npm_config_node_gyp: join(cwd, "missing.js") }),
+    /absolute/u,
+  );
+  assert.match(
+    await check(env, vs2026, ["node", "pnpm.cjs", ...args.slice(1)]),
+    /better-sqlite3/u,
+  );
+  assert.equal(
+    await check(native, async () => ({ stdout: "17.8.2\r\n18.1.0\r\n" })),
+    null,
+  );
+  assert.equal(
+    await check(native, vs2026, [...args, "--ignore-scripts"]),
+    null,
+  );
+  assert.equal(
+    await check(native, vs2026, ["pnpm", "--filter", "app", ...args.slice(1)]),
+    null,
+  );
+  assert.equal(await check(native, vs2026, ["npm", "install"]), null);
+  const configured = join(cwd, "node-gyp.js");
+  await writeFile(configured, "");
+  assert.equal(
+    await check({ ...native, npm_config_node_gyp: configured }),
+    null,
+  );
+
+  const warning = await check(env, async () => {
+    throw new Error("private diagnostic");
+  });
+
+  assert.match(warning, /vswhere/u);
+  assert.doesNotMatch(warning, /private diagnostic/u);
+});
 
 test("concurrent contenders in distinct scopes run strictly sequentially in FIFO order without overlap", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "omnyo-queue-fifo-"));
@@ -988,6 +1205,15 @@ test("a local reserve blocks builds before launch and leaves checks available", 
     [["--build"], marker],
     [[], [join(root, "turbo"), "run", "build"]],
     [[], [join(root, "pnpm"), "install"]],
+    [
+      [],
+      [
+        process.execPath,
+        join(root, "pnpm.cjs"),
+        "install",
+        "--frozen-lockfile",
+      ],
+    ],
     [[], ["timeout", "600", join(root, "pnpm"), "install"]],
     [
       [],

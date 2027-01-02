@@ -43,7 +43,11 @@ import {
 import type { HostDaemonLogger } from "./logger.js";
 import type { EventPostBatch, EventPostResult } from "./event-sink.js";
 import { runtimeErrorLogFields } from "./error-utils.js";
-import { resolveHostPlatform } from "./host-platform.js";
+import {
+  managedCommandBootId,
+  resolveHostPlatform,
+  supportsManagedCommands,
+} from "./host-platform.js";
 import type {
   FetchedProjectAttachment,
   FetchProjectAttachmentArgs,
@@ -227,6 +231,7 @@ interface OpenSessionArgs {
 }
 
 export interface ServerClient {
+  acceptsManagedCommandExits?: () => boolean;
   readonly routes?: MachineRoutes;
   openSession(args: OpenSessionArgs): Promise<HostDaemonSessionOpenResponse>;
   fetchProjectAttachment(
@@ -468,6 +473,8 @@ const OPTIONAL_SESSION_OPEN_FIELDS = [
   "supportsCatalogRevision",
   "supportsAntigravityLogin",
   "supportsForcedUpdateStop",
+  "supportsManagedCommands",
+  "managedCommandBootId",
 ] as const;
 
 type OptionalSessionOpenField = (typeof OPTIONAL_SESSION_OPEN_FIELDS)[number];
@@ -504,6 +511,8 @@ export function createServerClient(
   options: CreateServerClientOptions,
 ): ServerClient {
   const send = options.fetchFn ?? fetch;
+  let acceptsManagedCommandExits = false;
+  let bootId: Promise<string | undefined> | undefined;
   const routes = options.routes ?? new MachineRoutes();
 
   async function fetchFn(url: string, init: RequestInit): Promise<Response> {
@@ -589,6 +598,7 @@ export function createServerClient(
 
   return {
     routes,
+    acceptsManagedCommandExits: () => acceptsManagedCommandExits,
     async openSession(
       args: OpenSessionArgs,
     ): Promise<HostDaemonSessionOpenResponse> {
@@ -598,6 +608,18 @@ export function createServerClient(
       const lan =
         usesSecureInternalFetchTransport(options.serverUrl) &&
         process.env.OMNYO_DISABLE_LAN !== "1";
+
+      const managed = supportsManagedCommands();
+
+      if (managed)
+        bootId ??= managedCommandBootId().catch(() => {
+          options.logger.warn(
+            {},
+            "Boot identity unavailable. Managed commands require exit confirmation across host restarts.",
+          );
+
+          return undefined;
+        });
 
       const payload: HostDaemonSessionOpenRequest = {
         ...(options.isolationReport?.() === undefined
@@ -618,6 +640,12 @@ export function createServerClient(
         supportsCatalogRevision: true,
         supportsAntigravityLogin: true,
         supportsForcedUpdateStop: true,
+        ...(managed
+          ? {
+              supportsManagedCommands: true,
+              managedCommandBootId: await bootId,
+            }
+          : {}),
         openThreadWork: args.openThreadWork,
         undeliveredEventThreadIds: args.undeliveredEventThreadIds,
         loadedEnvironments: await args.loadedEnvironments,
@@ -646,6 +674,7 @@ export function createServerClient(
           body: JSON.stringify(body),
         });
 
+      let accepted = managed;
       let response = await postSessionOpen(payload);
 
       if (response.status !== 201) {
@@ -671,6 +700,8 @@ export function createServerClient(
 
         for (const field of unsupportedFields) {
           supportedPayload[field] = undefined;
+
+          if (field === "supportsManagedCommands") accepted = false;
         }
 
         response = await postSessionOpen(supportedPayload);
@@ -683,6 +714,8 @@ export function createServerClient(
       const session = hostDaemonSessionOpenResponseSchema.parse(
         await response.json(),
       );
+
+      acceptsManagedCommandExits = accepted;
 
       await probe?.(response.headers);
 
