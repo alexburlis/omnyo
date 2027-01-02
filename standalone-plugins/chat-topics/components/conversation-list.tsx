@@ -109,6 +109,12 @@ function ConversationRow({
 
   const child = depth > 0;
 
+  const working =
+    !isArchived &&
+    !failed &&
+    group !== "Needs you" &&
+    (node.state === "run" || group === "Working");
+
   const name = [
     title,
     project,
@@ -137,6 +143,7 @@ function ConversationRow({
         data-open-in-pane={openInPane || undefined}
         data-unread={isUnread}
         data-state={failed ? "failed" : group === "Needs you" ? "need" : node.state}
+        data-working={working || undefined}
         data-sidebar-row-presentation="owned"
         style={child ? { marginInlineStart: Math.min(depth - 1, 4) * 14 } : undefined}
         onKeyDown={(event) => {
@@ -216,7 +223,7 @@ function ConversationRow({
                   <span className="op-question-mark">
                     <ThreadStatusGlyph indicator="waiting-for-input" size="compact" />
                   </span>
-                ) : node.state === "run" || group === "Working" ? (
+                ) : working ? (
                   <StatusDot tone="active" spin />
                 ) : group === "Waiting" || node.state === "que" ? (
                   <StatusDot tone="pending" />

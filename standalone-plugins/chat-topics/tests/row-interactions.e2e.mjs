@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import { build } from "esbuild";
 import { chromium, webkit } from "playwright-core";
 import {
@@ -259,7 +259,7 @@ try {
     if (pathname.startsWith("/__zod/")) {
       const target = resolve(zodRoot, pathname.slice("/__zod/".length));
 
-      if (!target.startsWith(`${zodRoot}/`)) return route.abort();
+      if (!target.startsWith(zodRoot + sep)) return route.abort();
 
       return route.fulfill({
         contentType: "text/javascript",
@@ -478,6 +478,7 @@ try {
               ? react.createElement("div", { role: "dialog", "aria-label": srLabel }, children)
               : null,
           experimental_ProjectIcon: ({ className }) => react.createElement("span", { className }),
+          experimental_ThreadStatusGlyph: IconStub,
           experimental_ThreadAttention: () => null,
           experimental_useWindowOpenItems: () => ({
             focusedThreadId: null,
@@ -1302,6 +1303,7 @@ try {
               ? react.createElement(List, {
                   activeThreadId: fixture.active,
                   activeProjectId: base.projectId,
+                  experimental_conversationSpace: fixture.conversationSpace,
                   experimental_scope: fixture.scope,
                   experimental_localHostId: fixture.localHostId,
                   isCompactViewport: fixture.compact,
@@ -1329,6 +1331,39 @@ try {
 
   await page.goto(origin);
   await setupPage();
+
+  if (process.argv.includes("--conversation-rows-only")) {
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      fixture.conversationSpace = "inbox";
+      fixture.scope = { kind: "inbox" };
+      fixture.render();
+    });
+    const heading = page.getByRole("button", { name: /^Working/ });
+    const conversation = (id) => page.locator(`.op-thread:has([data-sidebar-thread-id="${id}"])`);
+    const opacity = (item) => item.evaluate((el) => getComputedStyle(el).opacity);
+    await heading.click();
+    assert.equal(await opacity(heading), "1");
+    assert.equal(await opacity(conversation("active")), "0.5", "Live work dims the entire row");
+    await resolveLastInbox(
+      inboxSnapshot({
+        running: [inboxEntry("pinned", { view: "running", recap: "Checking the update" })],
+      }),
+    );
+    const pinned = conversation("pinned");
+    await pinned.getByText("Checking the update").waitFor();
+    assert.equal(await opacity(pinned), "0.5", "The Inbox can report work before the thread");
+    await pinned.hover();
+    assert.equal(await opacity(pinned), "0.5");
+    await page.evaluate(
+      (snapshot) => globalThis.__rowInteractions.publish({ snapshot }),
+      inboxSnapshot({ inbox: [inboxEntry("pinned", { recap: "Update checked" })] }),
+    );
+    await pinned.getByText("Update checked").waitFor();
+    assert.equal(await opacity(pinned), "1", "Finished rows regain full opacity");
+    checks.push("Only working conversations dim the whole row, including on hover");
+    await finishRun({ digest: true });
+  }
 
   if (process.argv.includes("--section-drag-only")) {
     await setScope({ kind: "inbox" }, "active");
