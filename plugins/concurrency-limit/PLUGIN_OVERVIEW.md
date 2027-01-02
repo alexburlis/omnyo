@@ -16,9 +16,11 @@ Legacy settings keep old filters and send committed files only. **Use per-machin
 
 ## Existing chats
 
-**Move waiting follow-ups and retries** shares visible text, workspace IDs, plan, recent Git hints and selected choices with trusted destinations. Each chat keeps its ID and starts a fresh session. **Include older chats** covers chats without a machine choice. Pins stay put.
+**Move waiting follow-ups and retries** shares visible text, workspace IDs, plan, recent Git hints and selected choices with trusted destinations. Chats keep their IDs in a new session. **Include older chats** covers chats without a machine choice.
 
-Running turns finish in place. A single queued text follow-up or retry can move from a personal workspace or the default project folder. Git checkouts must be clean unless local edits are enabled. Attachments, background work, pending interactions, and chats over 1 MiB or 10,000 messages stay put. Provider sessions and credentials stay on the original machine.
+Only one queued text follow-up or retry can move from a personal workspace or default project folder. Git must be clean unless local edits are enabled. Pins, running turns, attachments, background work, pending interactions and chats over 1 MiB or 10,000 messages stay put.
+
+Sessions and credentials stay local. Browser sign-ins and chats with a local desktop browser tab stay put.
 
 ## Where a chat starts
 

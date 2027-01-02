@@ -1537,6 +1537,66 @@ describe("overflow", () => {
     },
   );
 
+  it("queues a browser handoff through a timeout and retries on the recovered origin", async () => {
+    vi.useFakeTimers();
+    let degraded = true;
+
+    const { hook, harness, moves, stop } = await nativeSetup({
+      configuration: overflowConfiguration({
+        overflow: {
+          ...explicit,
+          origins: [{ ...grant, existingChats: "automatic" }],
+        },
+      }),
+      hostsHealth: async () => ({
+        hosts: [
+          degraded
+            ? {
+                ...health(laptop.id),
+                status: "degraded",
+                reason: "Recent command timeout",
+              }
+            : health(laptop.id),
+          health(air.id),
+        ],
+      }),
+    });
+
+    try {
+      const text = "logged in in omnyo browser https://example.test/console";
+
+      const follow = makeMessageDispatchHookContext({
+        thread: { id: "thr_1", status: "idle" },
+        project: { id: "proj-a" },
+        host: laptop,
+        input: { text },
+        experimental_startPlacement: "movable",
+      });
+
+      await vi.advanceTimersByTimeAsync(0);
+      await hook.experimental_placeStart!({ ...composerStart(), text });
+      expect(moves).toEqual([]);
+      const held = await hook(follow);
+      await queueWaitingChat(harness, follow.thread.id, text);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(moves).toEqual([]);
+      expect(held).toMatchObject({
+        action: "wait",
+        reason: expect.stringContaining("Retrying automatically"),
+      });
+
+      const before = harness.recheckCount;
+      degraded = false;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(harness.recheckCount).toBeGreaterThan(before);
+      await expect(hook(follow)).resolves.toEqual({ action: "proceed" });
+      expect(moves).toEqual([]);
+    } finally {
+      await stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("checks pressure for an eligible follow-up and admits it on a healthy destination", async () => {
     const { hook, harness, moves, stop } = await nativeSetup({
       configuration: overflowConfiguration({

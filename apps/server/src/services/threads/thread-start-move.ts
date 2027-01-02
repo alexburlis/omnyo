@@ -303,7 +303,11 @@ function checkMovableThread(
       check ? { placing: check.rowId } : "held",
     );
 
-    if (!existing || existing.origin !== args.expectedHostId)
+    if (
+      !existing ||
+      existing.origin !== args.expectedHostId ||
+      (isAutomaticMove(args.initiator) && existing.hasOriginBrowser)
+    )
       return refuse(
         "not_movable",
         "This follow-up needs its original machine.",

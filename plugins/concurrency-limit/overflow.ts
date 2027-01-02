@@ -221,8 +221,35 @@ export function resolveEffectiveProjectNeeds(
   return originOs === undefined ? null : sameOs(originOs);
 }
 
+const CLAUSE_BREAK = /[.!?;\n]|\b(?:then|but)\b/iu;
+
+function needsBrowserSession(clause: string): boolean {
+  if (
+    !/\bbrowser\b/iu.test(clause) ||
+    /\b(?:don['’]t|do not|never|avoid|without)\s+(?:use|using|open|access)\b/iu.test(
+      clause,
+    )
+  )
+    return false;
+
+  return (
+    /\b(?:signed|logged)[ -]in\s+(?:(?:in|on|to|using|via)\s+)?(?:(?:the|my|this|omnyo|in-app|desktop)\s+){0,3}browser\b/iu.test(
+      clause,
+    ) ||
+    /\bbrowser(?:\s+(?:tab|session))?\s+(?:is\s+)?(?:already\s+)?(?:signed|logged)[ -]in\b/iu.test(
+      clause,
+    ) ||
+    /\b(?:use|using|open|access|continue in|resume in)\s+(?:the\s+)?(?:(?:my|this|existing|current|omnyo|in-app|desktop)\s+){1,3}browser\b/iu.test(
+      clause,
+    )
+  );
+}
+
 export function homeMachineWord(text: string): string | null {
-  return HOME_MACHINE_WORDS.exec(text)?.[0] ?? null;
+  return (
+    HOME_MACHINE_WORDS.exec(text)?.[0] ??
+    (text.split(CLAUSE_BREAK).some(needsBrowserSession) ? "browser" : null)
+  );
 }
 
 export interface ExecutionIntent {
@@ -234,7 +261,9 @@ export function executionIntent(text: string): ExecutionIntent {
   const needs: Need[] = [];
   let keepLocal = false;
 
-  for (const clause of text.split(/[.!?;\n]|\b(?:then|but)\b/iu)) {
+  for (const clause of text.split(CLAUSE_BREAK)) {
+    if (needsBrowserSession(clause)) keepLocal = true;
+
     const action =
       /\b(?:runs?|running|execute|test|verify|build|launch|boot|install|deploy|debug|open|use|drive|reproduce|access|connect|requires?|needs?)\b/iu.exec(
         clause,
