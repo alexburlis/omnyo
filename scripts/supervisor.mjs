@@ -1,7 +1,8 @@
 import { parseArgs } from "node:util";
 import { local, observe, validThread } from "./supervisor/live.mjs";
 
-const usage = `node scripts/supervisor.mjs shadow [--inspect] [--thread <id>]
+const usage = `node scripts/supervisor.mjs
+node scripts/supervisor.mjs shadow [--inspect] [--thread <id>]
 node scripts/supervisor.mjs replay <database> [--since <UTC-ms>] [--before <UTC-ms>]
 node scripts/supervisor.mjs sample <database> --seconds <1-604800>
 Shadow reads current work. Inspect also checks cited command results.
@@ -28,7 +29,7 @@ function instant(value) {
   return Number(value);
 }
 
-function command([mode, ...args]) {
+function command([mode = "shadow", ...args]) {
   if (mode === "shadow") {
     const { values } = parse({
       args,

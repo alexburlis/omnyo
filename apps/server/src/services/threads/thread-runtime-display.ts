@@ -3,6 +3,7 @@ import {
   readThreadServiceTier,
 } from "./thread-session-options.js";
 import { ThreadWorkFacts } from "./thread-work-facts.js";
+import { reviewContinuation } from "./continuation-review.js";
 import { getLastExecutionOptions } from "./thread-events.js";
 import { buildThreadWorkSummaries } from "./thread-work.js";
 import {
@@ -347,59 +348,25 @@ export function toThreadResponseFromThread(
     environmentHostId: resolveThreadEnvironmentHostId(deps, args.thread),
   });
 
-  const background = listActiveBackgroundTaskCountsByThreadIds(deps.db, {
-    threadIds: [args.thread.id],
-  })[0];
-
-  const banner =
-    deps.providerRegistry === undefined
-      ? EMPTY_THREAD_ACTIVITY
-      : getThreadPromptBannerActivity(
-          { ...deps, providerRegistry: deps.providerRegistry },
-          args.thread,
-        );
-
   const queue = listQueuedThreadMessageCountsByThreadIds(deps.db, {
     threadIds: [args.thread.id],
   })[0];
 
-  const pending = listThreadsWithPendingInteractionState(deps.db, {
-    threadIds: [args.thread.id],
-    includeHidden: true,
-  })[0];
-
-  const work =
-    buildThreadWorkSummaries(deps, [
-      {
-        ...threadWithRuntime,
-        activity: {
-          ...EMPTY_THREAD_ACTIVITY,
-          activeGoalCount: banner.activeGoalCount,
-          activePlanModeCount: banner.activePlanModeCount,
-          activeWorkflowCount: background?.activeWorkflowCount ?? 0,
-          activeBackgroundAgentCount:
-            background?.activeBackgroundAgentCount ?? 0,
-          activeBackgroundCommandCount:
-            background?.activeBackgroundCommandCount ?? 0,
-          activeSubagentCount: background?.activeSubagentCount ?? 0,
-        },
-        queuedWork:
-          (queue?.failedQueuedMessageCount ?? 0) > 0
-            ? "failed"
-            : (queue?.queuedMessageCount ?? 0) > 0
-              ? "waiting"
-              : "none",
-        hasPendingInteraction: pending?.hasPendingInteraction ?? false,
-      },
-    ]).get(args.thread.id) ?? null;
+  const [entry] = toThreadListEntryResponses(deps, {
+    threads: listThreadsWithPendingInteractionState(deps.db, {
+      threadIds: [args.thread.id],
+      includeHidden: true,
+    }),
+    now: args.now,
+  });
 
   return {
     ...threadWithRuntime,
     serviceTier:
       readThreadServiceTier(deps.db, args.thread.id) ??
       getLastExecutionOptions(deps, args.thread.id)?.serviceTier,
-    work,
-    activeBackgroundAgentCount: background?.activeBackgroundAgentCount ?? 0,
+    work: entry?.work ?? null,
+    activeBackgroundAgentCount: entry?.activity.activeBackgroundAgentCount ?? 0,
     canRestoreEnvironment: canRestoreThreadEnvironment(deps, {
       thread: args.thread,
     }),
@@ -643,7 +610,7 @@ function queuedWorkFromFacts(
 }
 
 export function toThreadListEntryResponses(
-  deps: ThreadPromptBannerDeps,
+  deps: ThreadRuntimeDisplayDeps,
   args: ToThreadListEntryResponsesArgs,
 ): ThreadListEntry[] {
   const workFacts = args.workFacts ?? new ThreadWorkFacts(deps.db);
@@ -660,10 +627,17 @@ export function toThreadListEntryResponses(
     workFacts,
   );
 
-  return entries.map((entry) => ({
-    ...entry,
-    work: summaries.get(entry.id) ?? null,
-  }));
+  return entries.map((entry) => {
+    const work = summaries.get(entry.id) ?? null;
+    const row = { ...entry, work };
+
+    if (work)
+      work.continuationCandidate =
+        work.assessment.outcome?.kind === "open" &&
+        reviewContinuation(row).reason === "propose";
+
+    return row;
+  });
 }
 
 function buildThreadListEntriesWithoutWork(

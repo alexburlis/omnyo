@@ -2,27 +2,22 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { commitments, nonempty, positive, scopeKey } from "./commitments.mjs";
+import {
+  reviewContinuation,
+  validThread,
+  nonempty,
+  positive,
+  hold,
+} from "../../apps/server/src/services/threads/continuation-review.ts";
+import { scopeKey } from "./commitments.mjs";
+
+export { validThread };
 
 const buffered = promisify(execFile);
 
 const batchSize = 10;
 
 const pageSize = 1000;
-
-const zeroActivity = [
-  "activeGoalCount",
-  "activePlanModeCount",
-  "activeBackgroundCommandCount",
-  "activeBackgroundAgentCount",
-  "activeSubagentCount",
-  "activeWorkflowCount",
-];
-
-const empty = (a) => Array.isArray(a) && !a.length;
-
-export const validThread = (id) =>
-  typeof id === "string" && /^thr_[A-Za-z0-9_-]{1,120}$/u.test(id);
 
 async function read(args) {
   const { stdout } = await buffered("omnyo", ["thread", ...args, "--json"], {
@@ -79,159 +74,14 @@ export const local = {
   },
 };
 
-function root(row) {
-  return (
-    row.visibility === "visible" &&
-    row.quiet === false &&
-    row.parentThreadId === null &&
-    row.lifecycleOwnerThreadId === null &&
-    row.originKind === null &&
-    row.originPluginId === null &&
-    row.sourceThreadId === null &&
-    row.pluginHome === false &&
-    row.agentLaunched === false &&
-    row.archivedAt === null &&
-    row.deletedAt === null &&
-    row.shelvedAt === null
-  );
-}
-
-function hold(reason) {
-  return { kind: "hold", reason };
-}
-
 export function decide(row) {
-  if (!row || !validThread(row.id) || !root(row)) return hold("excluded");
+  const review = reviewContinuation(row);
+
+  if (review.kind === "hold") return review;
+
+  const { pending, refs, reason } = review;
   const w = row.work;
-
-  if (
-    row.status !== "idle" ||
-    row.runtime?.displayStatus !== "idle" ||
-    row.queuedWork !== "none" ||
-    !zeroActivity.every((k) => row.activity?.[k] === 0)
-  )
-    return hold("busy");
-
-  if (
-    !w ||
-    ![
-      row.projectId,
-      row.environmentId,
-      row.providerId,
-      row.environmentPath,
-      row.environmentHostId,
-    ].every(nonempty) ||
-    !nonempty(w.basis) ||
-    !nonempty(w.revision) ||
-    typeof w.producerEpoch !== "string" ||
-    !/^[a-f0-9]{64}$/u.test(w.producerEpoch)
-  )
-    return hold("unknown");
-
-  if (
-    row.hasPendingInteraction !== false ||
-    row.attention?.kind !== "none" ||
-    row.attention.requiredCount !== 0 ||
-    row.attention.optionalCount !== 0 ||
-    row.attention.callback !== null ||
-    w.interactiveOnly !== undefined ||
-    !empty(w.optionalInput) ||
-    !empty(w.requiredInput)
-  )
-    return hold("input");
-
-  if (
-    !empty(w.activity) ||
-    !empty(w.waits) ||
-    !empty(w.failures) ||
-    w.postponement !== null ||
-    (w.notices !== undefined &&
-      (!Array.isArray(w.notices) ||
-        w.notices.some((n) => n?.severity !== "info")))
-  )
-    return hold("owned");
-  const { archive, assessment, primary, nextActors } = w;
-
-  if (
-    archive?.eligible !== true ||
-    assessment?.availability !== "available" ||
-    !positive(assessment.sourceSeq) ||
-    assessment.ask !== null ||
-    assessment.waitingOn !== null
-  )
-    return hold("unknown");
-  const outcome = assessment.outcome;
-  const open = outcome?.kind === "open";
-
-  if (open) {
-    if (
-      outcome.owner !== "agent" ||
-      !Array.isArray(nextActors) ||
-      nextActors.length !== 1 ||
-      nextActors[0]?.kind !== "agent" ||
-      nextActors[0].id !== null
-    )
-      return hold("otherOwner");
-
-    if (
-      primary?.label !== "open" ||
-      primary.reason?.code !== "assessed-open" ||
-      archive.recommended !== false ||
-      archive.dismissal !== undefined ||
-      archive.verifiedObjective !== undefined ||
-      !nonempty(archive.pendingObjective)
-    )
-      return hold("unknown");
-  } else {
-    const unassigned =
-      primary?.reason?.code === "assessed-open" &&
-      primary.label === "open" &&
-      Array.isArray(nextActors) &&
-      nextActors.length === 1 &&
-      nextActors[0]?.kind === "unknown";
-
-    const ready =
-      primary?.reason?.code === "assessed-complete" &&
-      primary.label === "ready-to-archive" &&
-      empty(nextActors);
-
-    if (
-      !["action", "informational"].includes(outcome?.kind) ||
-      !(ready || unassigned)
-    )
-      return hold("unknown");
-
-    if (
-      archive.pendingObjective ||
-      (Array.isArray(archive.commitments) &&
-        archive.commitments.some((t) => t?.status === "open"))
-    )
-      return hold("disagreement");
-  }
-
-  const tasks = commitments(archive.commitments, assessment.sourceSeq);
-
-  if (!tasks || (!open && !nonempty(archive.verifiedObjective)))
-    return hold("insufficient");
-
-  if ([...tasks.values()].some((t) => t.status === "cancelled"))
-    return hold("withdrawn");
-
-  const refs = [
-    ...new Set(
-      [...tasks.values()]
-        .filter((t) => t.status === "verified" && t.ref !== null)
-        .map((t) => t.ref),
-    ),
-  ];
-
-  const pending = [...tasks]
-    .filter(([, task]) => task.status === "open")
-    .map(([id]) => id);
-
-  if (open && !pending.length) return hold("disagreement");
-
-  if (!open && !refs.length) return hold("reportedDone");
+  const { assessment, archive } = w;
 
   const key = createHash("sha256")
     .update(
@@ -257,8 +107,9 @@ export function decide(row) {
 
   return {
     kind: "shadow",
-    reason: open ? "propose" : "reportedDone",
-    scope: open ? scopeKey(archive.pendingObjective, pending) : null,
+    reason,
+    scope:
+      reason === "propose" ? scopeKey(archive.pendingObjective, pending) : null,
     key,
     refs,
   };
