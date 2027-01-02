@@ -45,6 +45,10 @@ describe("LocalAuthUnlockOverlay", () => {
     });
 
     expect(dialog).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Continue on this Mac" }),
+    ).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(1);
 
     expect(screen.queryByLabelText("Local access token")).toBeNull();
     expect(

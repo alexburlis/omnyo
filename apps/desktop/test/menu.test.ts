@@ -292,6 +292,9 @@ describe("application menu", () => {
       .find((item) => item.label === "Sign in to Omnyo Connect…")
       ?.click?.({} as never, undefined, {} as never);
     expect(signInToConnect).toHaveBeenCalledOnce();
+    const labels = menu.map((item) => item.label);
+    expect(labels).not.toContain("Approve browser…");
+    expect(labels).not.toContain("Open in browser");
   });
 
   it("keeps long server names accessible in the shared popup without changing selection", () => {
