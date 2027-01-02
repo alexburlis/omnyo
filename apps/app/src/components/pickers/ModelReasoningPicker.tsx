@@ -965,10 +965,11 @@ export const ModelReasoningPicker = memo(function ModelReasoningPicker({
     : hasSelectedModel
       ? stripModelBrandPrefix(selectedModelLabel, selectedProvider?.brandPrefix)
       : selectedModelLoadFailed
-        ? modelOptions.length > 0 ||
-          (selectedModelLoadErrorMatches && canSwitchProviders)
-          ? "Select model"
-          : FAILED_TO_LOAD_MODELS_LABEL
+        ? disabled
+          ? FAILED_TO_LOAD_MODELS_LABEL
+          : canSwitchProviders || modelOptions.length > 0
+            ? "Model error · Choose model"
+            : "Model error · Details"
         : modelOptions.length === 0
           ? canSwitchProviders
             ? "Select model"
@@ -976,7 +977,7 @@ export const ModelReasoningPicker = memo(function ModelReasoningPicker({
           : "Select model";
 
   const triggerModelValueIsDestructive =
-    triggerModelLabel === FAILED_TO_LOAD_MODELS_LABEL;
+    selectedModelLoadFailed && !modelIsLoading;
 
   const selectedReasoningOption = reasoningOptions.find(
     (r) => r.value === reasoningValue,
@@ -1618,6 +1619,7 @@ export const ModelReasoningPicker = memo(function ModelReasoningPicker({
         TriggerIcon === undefined ? undefined : ""
       }
       disabled={disabled}
+      data-model-error={triggerModelValueIsDestructive ? "" : undefined}
       {...triggerInteractionProps}
       className={cn(
         OPTION_BASE_CLASS_NAME,
@@ -1656,7 +1658,15 @@ export const ModelReasoningPicker = memo(function ModelReasoningPicker({
           </>
         ) : (
           <>
-            {TriggerIcon ? <TriggerIcon className="size-4 shrink-0" /> : null}
+            {triggerModelValueIsDestructive ? (
+              <Icon
+                name="AlertTriangle"
+                className="size-4 shrink-0 text-destructive-text"
+                aria-hidden
+              />
+            ) : TriggerIcon ? (
+              <TriggerIcon className="size-4 shrink-0" />
+            ) : null}
             {triggerDisplay.shortModel !== null &&
             triggerDisplay.longModel !== null ? (
               <>

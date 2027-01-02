@@ -1,31 +1,58 @@
-[data-follow-up-composer-anchor][data-composer-prompt-visible]:has(
-    [data-composer-strip]
-  ) {
-  & > [data-composer-banner-band] {
+[data-queued-message-inline-editor] {
+  background: color-mix(in oklab, var(--timeline-accent) 4%, transparent);
+  & [data-follow-up-composer-anchor][data-composer-prompt-visible] {
     background: transparent;
     box-shadow: none;
+    backdrop-filter: none;
+    :root:not([data-material-finish="matte"]) &::before {
+      content: none;
+    }
   }
+  & [data-inline-message-editor-frame] > :first-child {
+    color: var(--foreground);
+    font-weight: 500;
+    margin-bottom: 0;
+  }
+}
+[data-follow-up-composer] [data-promptbox-action-row] {
+  & [data-composer-control="Add"] {
+    padding-inline-end: 0.125rem;
+  }
+  & [data-composer-control="Voice"] {
+    padding-inline-start: 0.125rem;
+  }
+  & [data-promptbox-submit-group] {
+    min-height: 1.875rem;
+  }
+  & [data-model-error] {
+    color: var(--destructive-text);
+  }
+}
+[data-composer-strip-tone="mode"] [data-composer-strip-main] > * {
+  padding-inline: 0.625rem;
+}
+@container composer-strip (width < 22rem) {
+  [data-composer-strip-tone="mode"] [data-composer-strip-main] > * {
+    padding-inline: 0.375rem;
+    gap: 0.25rem;
+  }
+}
 
-  &
-    [data-promptbox]:not(
-      [data-promptbox-compact],
-      [data-queued-message-inline-editor] *
-    ) {
-    border-radius: var(--composer-radius);
-    background-color: color-mix(in oklab, var(--ink) 3%, transparent);
-    box-shadow: inset 0 0 0 var(--hairline) var(--material-line);
-    transition: box-shadow var(--motion-duration-fast)
-      var(--motion-ease-standard);
+@container composer-strip (width < 18rem) {
+  [data-handoff-label] {
+    display: none;
   }
-
-  &
-    [data-promptbox]:focus-within:not(
-      [data-promptbox-compact],
-      [data-queued-message-inline-editor] *
-    ) {
-    box-shadow: inset 0 0 0 var(--hairline)
-      color-mix(in oklab, var(--ink) 22%, transparent);
+  [data-handoff-short] {
+    display: block;
   }
+}
+[data-composer-strip-main] button[aria-expanded="true"] {
+  background-color: var(--state-active);
+}
+[data-composer-strip] button:focus-visible:not([data-panel-toggle]) {
+  outline: 2px solid var(--ring);
+  outline-offset: -4px;
+  border-radius: 1rem;
 }
 
 [data-composer-panels] {
@@ -117,16 +144,17 @@
     order: 2;
   }
   &[aria-expanded="true"] {
-    background-color: var(--state-hover);
+    background-color: var(--state-active);
     color: var(--foreground);
   }
-  &:hover {
+  &:hover:not([aria-expanded="true"]) {
     color: var(--foreground);
     background-color: var(--state-hover);
   }
   &:focus-visible {
     outline: 2px solid var(--ring);
-    outline-offset: -2px;
+    outline-offset: -4px;
+    border-radius: var(--composer-leading-radius, 1rem);
   }
 }
 [data-composer-strip-action-only] [data-mobile-archive-button] {
@@ -140,20 +168,30 @@
 /* A pane, the activity drawer, and Archive can each reduce the space
    available to a summary independently of the window and density setting. */
 [data-panel-toggle][data-has-summary] {
-  & > [data-panel-title],
-  & > :is(svg, [data-icon-root]):last-child {
+  & > [data-panel-title] {
     display: none;
   }
 
   & > [data-panel-status] {
     min-width: 0;
-    max-width: 44%;
+    max-width: 50%;
     gap: 0.25rem;
     overflow: hidden;
   }
   &:is([data-panel-toggle="goal"], [data-panel-toggle="todos"])
     > [data-panel-status] {
     order: 1;
+  }
+  & > :is(svg, [data-icon-root]):last-child {
+    order: 2;
+  }
+  &[aria-expanded="true"] > [data-panel-summary] {
+    display: none;
+  }
+  &[aria-expanded="true"] > [data-panel-title] {
+    display: block;
+    min-width: 0;
+    flex-shrink: 1;
   }
 }
 
@@ -166,7 +204,7 @@
   }
 }
 
-@container composer-summary (width < 9rem) {
+@container composer-summary (width < 8rem) {
   [data-panel-toggle][data-has-summary] {
     & > [data-panel-summary] {
       display: none;
@@ -180,7 +218,7 @@
       display: none;
     }
     &[data-panel-toggle="todos"] > [data-panel-status] {
-      max-width: calc(100% - 1.25rem);
+      max-width: calc(100% - 2.5rem);
     }
   }
 }
@@ -190,7 +228,7 @@
     display: none;
   }
 }
-@container composer-summary (width < 4rem) {
+@container composer-summary (width < 4.5rem) {
   [data-panel-toggle][data-has-summary]:not([data-panel-toggle="todos"])
     > [data-panel-title],
   [data-panel-toggle] > :is(svg, [data-icon-root]):last-child,
@@ -249,6 +287,13 @@
 }
 
 @media (width < 48rem) {
+  /* The compact actions button must own space beside the queue disclosure
+     even in a narrow window with a mouse. */
+  [data-queued-message-actions] {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+  }
   [data-panel-toggle] {
     height: 2.5rem;
   }
@@ -554,7 +599,10 @@
       & > [data-composer-upper-chrome],
       &
         [data-composer-banner-band]:not(
-          :has([data-composer-strip][data-has-trailing])
+          :has(
+            [data-composer-strip][data-has-trailing],
+            [data-queued-message-inline-editor]
+          )
         ) {
         grid-template-rows: 0fr;
         opacity: 0;
@@ -564,9 +612,9 @@
 
       /* Keep the strip interactive while the queue and attached banners collapse. */
       &
-        [data-composer-banner-band-content]:has(
-          > [data-composer-strip][data-has-trailing]
-        ) {
+        [data-composer-banner-band-content]:not(
+          :has([data-queued-message-inline-editor])
+        ):has(> [data-composer-strip][data-has-trailing]) {
         display: grid;
         grid-template-columns: minmax(0, 1fr);
         grid-template-rows: auto;
@@ -617,31 +665,14 @@
   }
 }
 
-/* Let the keyboard shrink the viewport without shrinking the editor below
-   two lines. The handle shares the top inset instead of adding a third row. */
+/* Keep the resize button outside the scrolling text on touch screens too. */
+[data-promptbox-resize] + [data-promptbox-editor-scroll] {
+  scroll-padding-block: 0.75rem;
+  &[data-scrolled-above] {
+    mask-image: linear-gradient(transparent, black 0.75rem);
+  }
+}
 @media (width < 48rem), (pointer: coarse) {
-  [data-promptbox-resize] {
-    position: absolute;
-    inset: 0 0 auto;
-    z-index: 1;
-    width: min(50%, 8rem);
-    height: 18px;
-    border-radius: 0 0 1rem 1rem;
-    background: var(--material-composer);
-  }
-
-  @media (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
-    [data-promptbox-resize] {
-      background: color-mix(
-        in oklab,
-        var(--material-composer) 70%,
-        transparent
-      );
-      -webkit-backdrop-filter: blur(8px);
-      backdrop-filter: blur(8px);
-    }
-  }
-
   [data-promptbox-editor-scroll]:not([data-promptbox-compact] *) {
     --editor-top: 10px;
     --editor-bottom: 4px;
@@ -651,17 +682,6 @@
     overscroll-behavior: contain;
     overflow-y: auto;
     font-size: 16px;
-    [data-promptbox-resize] + & {
-      --editor-top: 18px;
-      scroll-padding-top: var(--editor-top);
-    }
-    &[data-scrolled-above] {
-      mask-image: linear-gradient(
-        to bottom,
-        transparent calc(var(--editor-top) - 6px),
-        black var(--editor-top)
-      );
-    }
     & .ProseMirror,
     & [data-promptbox-suggestion] {
       line-height: inherit;

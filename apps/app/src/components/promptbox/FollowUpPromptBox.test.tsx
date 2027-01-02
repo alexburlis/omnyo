@@ -2411,6 +2411,20 @@ describe("FollowUpPromptBox", () => {
     expect(screen.getByTestId("prompt-box")).toBe(initialPromptBox);
   });
 
+  it("keeps the original draft mounted and Stop accessible during a queue edit", () => {
+    const onStop = vi.fn();
+    const props = createFollowUpPromptBoxProps({ kind: "queue", onStop });
+    const { rerender } = render(<FollowUpPromptBox {...props} />);
+    const draft = screen.getByTestId("prompt-box");
+    rerender(<FollowUpPromptBox {...props} editingQueue />);
+    expect(draft.closest("[hidden]")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    expect(onStop).toHaveBeenCalledOnce();
+    rerender(<FollowUpPromptBox {...props} />);
+    expect(screen.getByTestId("prompt-box")).toBe(draft);
+    expect(draft.closest("[hidden]")).toBeNull();
+  });
+
   it("uses the caller-specific compact placeholder", () => {
     const props = createFollowUpPromptBoxProps({
       kind: "queue-while-stopping",
@@ -2426,6 +2440,7 @@ describe("FollowUpPromptBox", () => {
     expect(screen.getByTestId("prompt-box").dataset.placeholder).toBe(
       "Stopping side chat...",
     );
+    expect(screen.getByText("Stopping…")).toBeTruthy();
   });
   describe("shell commands", () => {
     const session = {

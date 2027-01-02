@@ -3273,6 +3273,11 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
         }
         stack={pendingInteractionNode ? pendingInteractionStack : promptStack}
         inlineCompanion={<ThreadCompanionInlineSlot />}
+        editingQueue={Boolean(
+          queuedMessageEditor &&
+          promptQueue &&
+          (!pendingInteractionNode || hostedDecisionKey !== null),
+        )}
         queue={
           pendingInteractionNode && hostedDecisionKey === null ? null : (
             <>
