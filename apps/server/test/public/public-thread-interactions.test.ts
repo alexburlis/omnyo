@@ -1634,6 +1634,7 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
   function setupAgentTurnInteractionFixture(
     harness: TestAppHarness,
     options?: {
+      recovered?: boolean;
       senderPermissionMode?: PermissionMode;
       maxPermissionMode?: PermissionMode;
       payload?: PendingInteractionCreate["payload"];
@@ -1730,8 +1731,8 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
           serviceTier: "default",
           source: "client/turn/requested",
         },
-        initiator: "agent",
-        senderThreadId: sender.id,
+        initiator: options?.recovered ? "system" : "agent",
+        senderThreadId: options?.recovered ? null : sender.id,
         request: { method: "turn/start", params: {} },
         source: "tell",
       },
@@ -1785,6 +1786,32 @@ describe("POST /api/v1/threads/:id/interactions/:interactionId caller authorizat
       interaction: registered.interaction,
     };
   }
+
+  it("does not grant a parent the right to answer a recovered provider question", async () => {
+    await withTestHarness(async (h) => {
+      const { parent, target, interaction } = setupAgentTurnInteractionFixture(
+        h,
+        {
+          recovered: true,
+          payload: createUserQuestionPayload({ prompt: "Which version?" }),
+        },
+      );
+
+      const answer = await h.app.request(
+        `/api/v1/threads/${target.id}/interactions/${interaction.id}/resolve`,
+        {
+          method: "POST",
+          headers: callerHeaders(parent.id),
+          body: JSON.stringify(createUserAnswerResolution()),
+        },
+      );
+
+      expect(answer.status).toBe(403);
+      await expect(readJson(answer)).resolves.toMatchObject({
+        code: "interaction_caller_forbidden",
+      });
+    });
+  });
 
   it("allows only the turn sender thread or human user to resolve an agent-initiated turn interaction", async () => {
     await withTestHarness(async (harness) => {

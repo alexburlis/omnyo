@@ -21,6 +21,7 @@ import {
   resolveDefaultBaseBranch,
   type GitProcessOptions,
 } from "omnyo-environment-provider-host/git";
+import { recoverWorktreeImage } from "./host/automatic-worktree.js";
 import { resolveWorktreeBaseBranch } from "./host/base-branch.js";
 import {
   resolveWorktreeChildPath,
@@ -117,8 +118,22 @@ function createCowEngine(physicalDataDir: string): CowWorkspaceEngine {
 async function worktreePathsForPathKey(args: {
   dataDir: string;
   pathKey: string;
+  cowEngine: CowWorkspaceEngine;
+  signal: AbortSignal;
 }): Promise<string[]> {
   const root = resolveWorktreeAttemptRoot(args);
+
+  const instance = await args.cowEngine.findInstanceByWorktreePath(root);
+
+  if (instance) {
+    if (instance.mountPoint !== root || dirname(instance.worktreePath) !== root)
+      throw new Error("The image is outside this managed worktree attempt.");
+    await recoverWorktreeImage(
+      args.cowEngine,
+      instance.worktreePath,
+      args.signal,
+    );
+  }
 
   try {
     const entries = await readdir(root, { withFileTypes: true });
@@ -176,7 +191,11 @@ export function createWorktreeHostEntry() {
           input,
           context.experimental_paths.dataDir,
           context.signal,
-          { cowEngine: createCowEngine(physicalDataDir) },
+          {
+            cowEngine: createCowEngine(physicalDataDir),
+            cowImageWorktrees:
+              "cowImageWorktrees" in input && input.cowImageWorktrees,
+          },
         );
       },
       async cowStatus(_input, context) {
@@ -360,13 +379,11 @@ export function createWorktreeHostEntry() {
             try {
               return { ...row, path: await realpath(row.path) };
             } catch (error) {
-              if (
-                !(
-                  error instanceof Error &&
-                  "code" in error &&
-                  error.code === "ENOENT"
-                )
-              )
+              if (!(
+                error instanceof Error &&
+                "code" in error &&
+                error.code === "ENOENT"
+              ))
                 throw error;
               skippedWorktrees.push({
                 path: row.path,
@@ -695,11 +712,15 @@ export function createWorktreeHostEntry() {
             input.pathKey,
           );
 
+          const cowEngine = createCowEngine(physicalDataDir);
+
           const paths =
             input.path === null
               ? await worktreePathsForPathKey({
                   dataDir: physicalDataDir,
                   pathKey: input.pathKey,
+                  cowEngine,
+                  signal: context.signal,
                 })
               : [
                   resolveManagedRemovalPath({
@@ -757,7 +778,7 @@ export function createWorktreeHostEntry() {
                 await removeWorktree({
                   path,
                   completionPath: completionPathForWorktree(path),
-                  cowEngine: createCowEngine(physicalDataDir),
+                  cowEngine,
                   ...(input.path === null
                     ? {
                         verifyIdentity: checkProvisioningOwnership,

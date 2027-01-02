@@ -34,6 +34,7 @@ function rowStateTone(state: CycleOverview["rowState"]): Tone {
     case "checkoff":
       return "success";
     case "needs-input":
+    case "blocked":
       return "warning";
     case "running":
       return "info";
@@ -135,7 +136,9 @@ function computeGateChecklist(overview: CycleOverview): GateRow[] {
             ? "Failed"
             : repro === "skipped"
               ? "Skipped by workflow"
-              : "In progress",
+              : overview.admissionWait
+                ? "Waiting"
+                : "In progress",
     state:
       repro === "verified"
         ? "pass"
@@ -194,25 +197,15 @@ function computeGateChecklist(overview: CycleOverview): GateRow[] {
         : "pending",
   };
 
-  const ownerRow: GateRow = {
-    label: "Owner gate",
-    detail:
-      overview.rowState === "checkoff"
-        ? "Waiting for check-off"
-        : overview.rowState === "needs-input"
-          ? "Needs your input"
-          : overview.rowState === "running"
-            ? "Running checks"
-            : "Cleared",
-    state:
-      overview.rowState === "checkoff"
-        ? "pending"
-        : overview.rowState === "needs-input"
-          ? "warn"
-          : overview.rowState === "running"
-            ? "pending"
-            : "pass",
+  const gateStatus: Record<CycleOverview["rowState"], Omit<GateRow, "label">> = {
+    checkoff: { detail: "Waiting for check-off", state: "pending" },
+    blocked: { detail: "Checking worker status", state: "warn" },
+    "needs-input": { detail: "Needs your input", state: "warn" },
+    running: { detail: overview.admissionWait ? "Waiting" : "Running checks", state: "pending" },
+    done: { detail: "Cleared", state: "pass" },
   };
+
+  const ownerRow: GateRow = { label: "Owner gate", ...gateStatus[overview.rowState] };
 
   return [reproRow, fixRow, reviewRow, deliveryRow, ownerRow];
 }
@@ -314,7 +307,12 @@ export function RunOverviewScreen({
 
   const issueHref = safeHttpHref(overview.rootCause.issueUrl);
   const prHref = safeHttpHref(overview.fix.prUrl);
-  const reproMeta = reproTone(overview.reproduction.status);
+
+  const reproMeta =
+    overview.admissionWait && overview.reproduction.status === "pending"
+      ? { tone: "muted" as const, label: "Waiting" }
+      : reproTone(overview.reproduction.status);
+
   const pendingDecisionError = actionState.phase === "error" ? actionState.message : null;
 
   return (
@@ -332,13 +330,15 @@ export function RunOverviewScreen({
         </div>
       }
       meta={
-        overview.verdict !== null
-          ? overview.pendingAttention.length > 0
-            ? explainFailureText(overview.verdict, {
-                kind: overview.pendingAttention[0]?.kind,
-              }).headline
-            : overview.verdict
-          : `Updated ${formatRelativeDuration(now - overview.updatedAt)} ago`
+        overview.admissionWait
+          ? `${formatRelativeDuration(now - overview.admissionWait.since)} · ${overview.admissionWait.reason}`
+          : overview.verdict !== null && overview.pendingAttention[0]?.kind !== "uncertain"
+            ? overview.pendingAttention.length > 0
+              ? explainFailureText(overview.verdict, {
+                  kind: overview.pendingAttention[0]?.kind,
+                }).headline
+              : overview.verdict
+            : `Updated ${formatRelativeDuration(now - overview.updatedAt)} ago`
       }
       actions={
         <div className="stm-brief-header-actions">
@@ -416,16 +416,17 @@ export function RunOverviewScreen({
         <div className="stm-brief-main">
           {overview.pendingAttention.map((item) => {
             const checkoff = isCheckoffAttention(item);
+            const uncertain = item.kind === "uncertain";
 
             return (
               <section
                 key={item.attentionId}
                 className={`stm-brief-decision ${checkoff ? "stm-brief-decision--checkoff" : "stm-brief-decision--warning"}`}
-                aria-label="Decision required"
+                aria-label={uncertain ? "Worker status" : "Decision required"}
               >
                 <div className="stm-brief-card-head">
                   <Pill tone={checkoff ? "success" : "warning"}>
-                    {checkoff ? "Check-off required" : "Input required"}
+                    {uncertain ? "Blocked" : checkoff ? "Check-off required" : "Input required"}
                   </Pill>
                   <span className="stm-brief-card-kicker">{item.title}</span>
                 </div>
@@ -511,7 +512,7 @@ export function RunOverviewScreen({
               <p className="stm-brief-muted">
                 {overview.pendingAttention.length > 0 || overview.skippedSteps.length > 0
                   ? "Not reached yet — this run stopped before identifying the bug's root cause."
-                  : overview.rowState === "running"
+                  : overview.rowState === "running" && !overview.admissionWait
                     ? "Investigating root cause in active agent step."
                     : "No separate root cause note recorded."}
               </p>
@@ -594,7 +595,7 @@ export function RunOverviewScreen({
               <p className="stm-brief-lead">{overview.fix.summary ?? overview.fix.plan}</p>
             ) : (
               <p className="stm-brief-muted">
-                {overview.rowState === "running"
+                {overview.rowState === "running" && !overview.admissionWait
                   ? "Working through fix implementation and verification."
                   : "No fix patch summary recorded."}
               </p>

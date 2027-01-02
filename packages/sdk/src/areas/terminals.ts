@@ -60,6 +60,7 @@ export interface TerminalListArgs {
 }
 
 export interface TerminalCreateArgs {
+  admission?: CreateTerminalRequest["admission"];
   explicitWaitVersion?: 1;
   cols: number;
   rows: number;
@@ -230,6 +231,7 @@ export function createTerminalsArea(args: CreateSdkAreaArgs): TerminalsArea {
     transport.readJson(
       transport.api.v1.terminals.$post({
         json: {
+          admission: input.admission,
           explicitWaitVersion: input.explicitWaitVersion,
           cols: input.cols,
           rows: input.rows,

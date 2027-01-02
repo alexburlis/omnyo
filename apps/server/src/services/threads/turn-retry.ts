@@ -31,6 +31,7 @@ import {
   acquireThreadContinuationAdmission,
   isThreadContinuationInFlight,
 } from "./thread-continuation-admission.js";
+import { recoveryRequester } from "./recovery-requester.js";
 import {
   loadFailedTurn,
   retryChain,
@@ -245,7 +246,10 @@ export async function retryFailedTurn(
       retryOf: { requestId: originalRequestId, attempt },
       origin: null,
       originPluginId: null,
-      startedOnBehalfOf: null,
+      startedOnBehalfOf:
+        args.actor.kind === "plugin" || args.actor.kind === "automation"
+          ? recoveryRequester(deps.db, thread.id, failed)
+          : null,
       trigger: "user",
     });
 

@@ -84,6 +84,7 @@ export interface TurnRequestRetryMarker {
 
 interface ClientTurnRequestedEventArgs {
   requestId?: ClientTurnRequestId;
+  interactionSenderThreadId?: string;
   retryOf?: TurnRequestRetryMarker;
   environmentId: string | null;
   execution: ResolvedThreadExecutionOptions;
@@ -221,6 +222,9 @@ function buildClientTurnRequestedEventData(
         }
       : {}),
     senderThreadId: args.senderThreadId,
+    ...(args.interactionSenderThreadId !== undefined
+      ? { interactionSenderThreadId: args.interactionSenderThreadId }
+      : {}),
     ...(args.systemMessageKind !== undefined
       ? { systemMessageKind: args.systemMessageKind }
       : {}),

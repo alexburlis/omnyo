@@ -326,6 +326,105 @@ describe("system summary overflow", () => {
     expect(screen.getByText(/at reconnect/).textContent).toContain(detail);
   });
 
+  it("keeps a current failure when only queued input, the same turn or another chat follows it", () => {
+    const failure = systemRow({
+      id: "interrupted",
+      turnId: "stopped",
+      seq: 10,
+      systemKind: "error",
+      status: "error",
+      title: "Host disconnected",
+      errorCode: "host_connection_lost",
+      detail: "Please retry the thread to continue.",
+    });
+
+    render(
+      timeline([
+        failure,
+        conversationRow({
+          id: "late",
+          turnId: "stopped",
+          seq: 11,
+          phase: "commentary",
+          text: "Late text.",
+        }),
+        conversationRow({
+          id: "elsewhere",
+          turnId: "another",
+          threadId: "other",
+          seq: 12,
+          phase: "commentary",
+          text: "Elsewhere.",
+        }),
+        conversationRow({
+          id: "queued",
+          role: "user",
+          turnId: null,
+          seq: 13,
+          text: "Queued",
+          turnRequest: {
+            clientRequestId: "request",
+            kind: "message",
+            status: "pending",
+            isGrouped: false,
+          },
+        }),
+      ]),
+    );
+    expect(screen.getByText(/Please retry/)).toBeTruthy();
+    expect(screen.queryByText("Recovered")).toBeNull();
+  });
+
+  it("retires the old host instruction on resumed work but keeps a new failure actionable", () => {
+    const failure = systemRow({
+      id: "disconnect",
+      systemKind: "error",
+      status: "error",
+      errorCode: "host_daemon_restarted",
+      title: "Host restarted",
+      detail: "Please retry the thread to continue.",
+      seq: 1,
+      turnId: "before",
+    });
+
+    const resume = conversationRow({
+      id: "progress",
+      phase: "commentary",
+      text: "Running tests.",
+      turnId: "after",
+      seq: 3,
+    });
+
+    const view = render(timeline([failure]));
+    expect(screen.getByText(/Please retry/)).toBeTruthy();
+    view.rerender(timeline([failure], true));
+    expect(screen.queryByText(/Please retry/)).toBeNull();
+    view.rerender(timeline([failure, resume], true));
+    expect(screen.queryByText(/Please retry/)).toBeNull();
+    expect(screen.getByText("Recovered")).toBeTruthy();
+    view.rerender(
+      timeline([
+        failure,
+        resume,
+        {
+          ...failure,
+          id: "new-failure",
+          turnId: "after",
+          title: "Second restart",
+          sourceSeqStart: 4,
+          sourceSeqEnd: 4,
+        },
+      ]),
+    );
+    expect(screen.getByText("Recovered")).toBeTruthy();
+    expect(screen.getByText(/Please retry/)).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: /Second restart/ })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+  });
+
   it("renders errorCode badges on static and expandable system error rows", () => {
     renderRow(
       systemRow({

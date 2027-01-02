@@ -77,6 +77,11 @@ export interface InvocationObservation {
   reason?: string;
 }
 
+// Only start can prove a refusal. A later unsuccessful inspection cannot.
+export type StartOutcome =
+  | InvocationObservation
+  | { status: "machine-busy"; reason: string; result?: never };
+
 export interface StateMachineAdapter {
   validateEnvironment(input: {
     principal?: ExecutionPrincipal;
@@ -99,7 +104,8 @@ export interface StateMachineAdapter {
     threadId: string;
     principal?: ExecutionPrincipal;
   }): Promise<string | null>;
-  start(invocation: ActionInvocation): Promise<InvocationObservation>;
+  agentAdmission?(invocation: ActionInvocation): Promise<string | null>;
+  start(invocation: ActionInvocation): Promise<StartOutcome>;
   retire?(invocation: ActionInvocation & { candidate?: InvocationResult | null }): Promise<void>;
   inspect(invocation: ActionInvocation): Promise<InvocationObservation>;
   cancel(invocation: ActionInvocation): Promise<InvocationObservation>;

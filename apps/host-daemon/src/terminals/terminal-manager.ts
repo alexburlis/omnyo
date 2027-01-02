@@ -30,6 +30,15 @@ import { RuntimeManager } from "../runtime-manager.js";
 import { runtimeErrorLogFields } from "../error-utils.js";
 import { requireResolvedWorkspaceForCommand } from "../workspace-resolution.js";
 import { ExpectedCommandDispatchError } from "../command-dispatch-support.js";
+import { supportsManagedCommands } from "../host-platform.js";
+import {
+  spawnManagedCommand,
+  type ManagedCommandExit,
+} from "./managed-command.js";
+import type {
+  ManagedCommandReceipts,
+  TerminalExit,
+} from "./managed-command-receipts.js";
 import {
   resolvePosixTerminalShell,
   resolveWindowsTerminalShell,
@@ -78,11 +87,10 @@ export interface TerminalPtyDisposable {
   dispose(): void;
 }
 
-export interface TerminalPtyExit {
-  exitCode: number;
-}
+export type TerminalPtyExit = { exitCode: number } | ManagedCommandExit;
 
 export interface TerminalPtyProcess {
+  stopManaged?(): Promise<ManagedCommandExit>;
   dispose(): void;
   foreground(): Promise<TerminalForegroundResult>;
   hasExited(): boolean;
@@ -122,6 +130,8 @@ type TerminalAttachMessage = Extract<
 >;
 
 export interface TerminalManagerOptions {
+  authorizeOpen?: (message: TerminalOpenMessage) => Promise<void>;
+  managedCommandReceipts?: ManagedCommandReceipts;
   closeGracePeriodMs?: number;
   exitedRetentionMs?: number;
   logger: HostDaemonLogger;
@@ -210,6 +220,7 @@ interface PrimaryDeviceAttributesQueryResult {
 }
 
 interface SendTerminalErrorArgs {
+  notStarted?: true;
   code: string;
   message: string;
   requestId: string;
@@ -243,6 +254,7 @@ interface ResolvedTerminalOpenTarget {
 }
 
 interface FinishTerminalSessionArgs {
+  managed?: ManagedCommandExit;
   closeReason: TerminalSessionCloseReason;
   exitCode: number | null;
   session: TerminalSession;
@@ -573,7 +585,9 @@ function terminalTitleForStart(
     case "command":
       return terminalTitleFromCommand(message.start.command);
     case "argv":
-      return terminalTitleFromCommand(message.start.argv.join(" "));
+      return message.start.timeoutMs !== undefined
+        ? "Managed command"
+        : terminalTitleFromCommand(message.start.argv.join(" "));
   }
 }
 
@@ -641,6 +655,15 @@ function consumePrimaryDeviceAttributesQueries(
 }
 
 export class TerminalManager {
+  private readonly managedTerminalIds = new Set<string>();
+  private readonly openingCommands = new Map<string, AbortController>();
+
+  async recoverCommandExits(): Promise<void> {
+    await this.options.managedCommandReceipts?.replay((exit) => {
+      this.managedTerminalIds.add(exit.terminalId);
+      this.options.sendMessage(exit);
+    });
+  }
   private readonly closeGracePeriodMs: number;
   private readonly exitedRetentionMs: number;
   private readonly maxExitedScrollbackBytes: number;
@@ -754,6 +777,9 @@ export class TerminalManager {
   }
 
   async handleMessage(message: HostDaemonServerTerminalMessage): Promise<void> {
+    if (message.type === "terminal.close")
+      this.openingCommands.get(message.terminalId)?.abort();
+
     if (
       message.type === "terminal.attach" &&
       !this.sessions.has(message.terminalId)
@@ -802,7 +828,7 @@ export class TerminalManager {
 
         return;
       case "terminal.close":
-        this.closeTerminal({
+        await this.closeTerminal({
           reason: message.reason,
           terminalId: message.terminalId,
         });
@@ -822,9 +848,12 @@ export class TerminalManager {
   async shutdownAll(
     reason: TerminalSessionCloseReason = "daemon-disconnect",
   ): Promise<void> {
+    for (const controller of this.openingCommands.values()) controller.abort();
+
     const terminalIds = new Set([
       ...this.sessions.keys(),
       ...this.openingTerminalIds,
+      ...this.terminalOperations.keys(),
     ]);
 
     await Promise.all(
@@ -838,33 +867,18 @@ export class TerminalManager {
   }
 
   private async openTerminal(message: TerminalOpenMessage): Promise<void> {
-    try {
-      await this.options.runtimeManager.runWorkspaceCommand(
-        { paths: [], unscopedWriter: true },
-        () => this.openTerminalAdmitted(message),
-      );
-    } catch (error) {
-      if (
-        !(error instanceof ExpectedCommandDispatchError) ||
-        error.code !== "workspace_identity_busy"
-      )
-        throw error;
-      this.sendTerminalError({
-        code: error.code,
-        message: "Workspace setup is in progress. Try again shortly.",
-        requestId: message.requestId,
-        terminalId: message.terminalId,
-      });
-    }
-  }
+    const managed =
+      message.start.mode === "argv" && message.start.timeoutMs !== undefined;
 
-  private async openTerminalAdmitted(
-    message: TerminalOpenMessage,
-  ): Promise<void> {
-    if (this.sessions.has(message.terminalId)) {
+    if (
+      this.managedTerminalIds.has(message.terminalId) ||
+      this.sessions.has(message.terminalId)
+    ) {
       this.sendTerminalError({
         code: "terminal_exists",
-        message: "Terminal session is already open",
+        message: managed
+          ? "Managed command was already dispatched"
+          : "Terminal session is already open",
         requestId: message.requestId,
         terminalId: message.terminalId,
       });
@@ -872,27 +886,107 @@ export class TerminalManager {
       return;
     }
 
-    this.openingTerminalIds.add(message.terminalId);
+    if (managed) {
+      this.managedTerminalIds.add(message.terminalId);
+      this.openingCommands.set(message.terminalId, new AbortController());
+    }
 
     try {
-      const target = await this.resolveTerminalOpenTarget(message);
-      const shell = await this.resolveShell();
-
-      const pty = this.ptyAdapter.spawn({
-        args: terminalShellArgs({ shell, start: message.start }),
-        cols: message.cols,
-        cwd: target.cwd,
-        env: operationEnvironment(
-          message.contributedEnv,
-          buildTerminalEnv({
-            shellEnv: this.options.runtimeManager.getShellEnv(),
-            terminalId: message.terminalId,
-          }),
-        ),
-        file: shell,
-        logger: this.options.logger,
-        rows: message.rows,
+      if (this.options.authorizeOpen) await this.options.authorizeOpen(message);
+      await this.options.runtimeManager.runWorkspaceCommand(
+        { paths: [], unscopedWriter: true },
+        () => this.openTerminalAdmitted(message),
+      );
+    } catch (error) {
+      if (
+        !(error instanceof ExpectedCommandDispatchError) ||
+        ![
+          "workspace_identity_busy",
+          "runtime_update_held",
+          "direct_access_held",
+          "shared_execution_unavailable",
+        ].includes(error.code)
+      )
+        throw error;
+      await this.rejectOpen({
+        code: error.code,
+        ...(managed ? { notStarted: true } : {}),
+        message:
+          error.code === "workspace_identity_busy"
+            ? "Workspace setup is in progress. Try again shortly."
+            : error.message,
+        requestId: message.requestId,
+        terminalId: message.terminalId,
       });
+    } finally {
+      this.openingCommands.delete(message.terminalId);
+    }
+  }
+
+  private async openTerminalAdmitted(
+    message: TerminalOpenMessage,
+  ): Promise<void> {
+    this.openingTerminalIds.add(message.terminalId);
+
+    const signal = this.openingCommands.get(message.terminalId)?.signal;
+    let launched: TerminalPtyProcess | undefined;
+
+    try {
+      if (signal && !supportsManagedCommands()) {
+        await this.rejectOpen({
+          code: "terminal_containment_unsupported",
+          message: "Managed commands require process containment",
+          requestId: message.requestId,
+          terminalId: message.terminalId,
+          notStarted: true,
+        });
+
+        return;
+      }
+
+      const target = await this.resolveTerminalOpenTarget(message);
+      signal?.throwIfAborted();
+
+      const env = operationEnvironment(
+        message.contributedEnv,
+        buildTerminalEnv({
+          shellEnv: this.options.runtimeManager.getShellEnv(),
+          terminalId: message.terminalId,
+        }),
+      );
+
+      let shell: string;
+      let pty: TerminalPtyProcess;
+
+      if (
+        message.start.mode === "argv" &&
+        message.start.timeoutMs !== undefined
+      ) {
+        const [command, ...args] = message.start.argv;
+
+        if (!command || message.start.argv.some((arg) => arg.includes("\0")))
+          throw new Error("Invalid command arguments");
+        shell = command;
+        pty = await spawnManagedCommand({
+          request: { command, args, cwd: target.cwd, env },
+          logger: this.options.logger,
+          timeoutMs: message.start.timeoutMs,
+          gracePeriodMs: this.closeGracePeriodMs,
+          cancelled: () => signal?.aborted === true,
+        });
+        launched = pty;
+      } else {
+        shell = await this.resolveShell();
+        pty = this.ptyAdapter.spawn({
+          args: terminalShellArgs({ shell, start: message.start }),
+          cols: message.cols,
+          cwd: target.cwd,
+          env,
+          file: shell,
+          logger: this.options.logger,
+          rows: message.rows,
+        });
+      }
 
       const session: TerminalSession = {
         startup:
@@ -931,13 +1025,17 @@ export class TerminalManager {
       }
 
       session.disposables.push(
-        pty.onData((data) => this.handleTerminalOutput(session, data)),
+        pty.onData((data) => {
+          if (pty.stopManaged) this.bufferTerminalOutput(session, data);
+          else this.handleTerminalOutput(session, data);
+        }),
         pty.onExit((event) => {
           void this.runTerminalOperation({
             operation: () =>
               this.finishTerminalSession({
                 closeReason: session.closeReason ?? "process-exit",
                 exitCode: event.exitCode,
+                ...("treeTermination" in event ? { managed: event } : {}),
                 session,
               }),
             terminalId: session.terminalId,
@@ -963,14 +1061,30 @@ export class TerminalManager {
         rows: message.rows,
       });
     } catch (error) {
+      if (launched?.stopManaged) {
+        const result = await launched.stopManaged();
+        const session = this.sessions.get(message.terminalId);
+
+        if (session)
+          await this.finishTerminalSession({
+            closeReason: "open-timeout",
+            exitCode: null,
+            managed: result,
+            session,
+          });
+
+        return;
+      }
+
       const code =
         error instanceof ExpectedCommandDispatchError &&
         error.code === "workspace_type_mismatch"
           ? error.code
           : "terminal_open_failed";
 
-      this.sendTerminalError({
+      await this.rejectOpen({
         code,
+        ...(signal ? { notStarted: true } : {}),
         message: error instanceof Error ? error.message : String(error),
         requestId: message.requestId,
         terminalId: message.terminalId,
@@ -1171,10 +1285,11 @@ export class TerminalManager {
     session.pty.resize(args.cols, args.rows);
   }
 
-  private closeTerminal(args: CloseTerminalArgs): void {
+  private async closeTerminal(args: CloseTerminalArgs): Promise<void> {
     const session = this.sessions.get(args.terminalId);
 
     if (!session) {
+      if (this.managedTerminalIds.has(args.terminalId)) return;
       this.options.sendMessage({
         type: "terminal.exited",
         terminalId: args.terminalId,
@@ -1191,6 +1306,18 @@ export class TerminalManager {
 
     this.finishShellStartup(session, "discard");
     session.closeReason = args.reason;
+
+    if (session.pty.stopManaged) {
+      await this.finishTerminalSession({
+        managed: await session.pty.stopManaged(),
+        closeReason: args.reason,
+        exitCode: null,
+        session,
+      });
+
+      return;
+    }
+
     session.closeTimeout = setTimeout(() => {
       session.closeTimeout = null;
       void this.runTerminalOperation({
@@ -1246,7 +1373,7 @@ export class TerminalManager {
     });
   }
 
-  private shutdownTerminal(args: ShutdownTerminalArgs): void {
+  private shutdownTerminal(args: ShutdownTerminalArgs): void | Promise<void> {
     const session = this.sessions.get(args.terminalId);
 
     if (!session) {
@@ -1254,6 +1381,8 @@ export class TerminalManager {
     }
 
     this.stopOutputStream(session);
+
+    if (session.pty.stopManaged) return this.closeTerminal(args);
 
     try {
       session.pty.kill();
@@ -1521,7 +1650,9 @@ export class TerminalManager {
     }
   }
 
-  private finishTerminalSession(args: FinishTerminalSessionArgs): void {
+  private async finishTerminalSession(
+    args: FinishTerminalSessionArgs,
+  ): Promise<void> {
     if (this.sessions.get(args.session.terminalId) !== args.session) {
       return;
     }
@@ -1569,12 +1700,44 @@ export class TerminalManager {
       );
     }
 
-    this.options.sendMessage({
+    const exit: TerminalExit = {
       type: "terminal.exited",
       terminalId: args.session.terminalId,
       exitCode: args.exitCode,
       closeReason: args.closeReason,
-    });
+    };
+
+    await this.sendExit(exit, args.managed);
+  }
+
+  private async rejectOpen(args: SendTerminalErrorArgs): Promise<void> {
+    this.sendTerminalError(args);
+
+    if (args.notStarted)
+      await this.sendExit(
+        {
+          type: "terminal.exited",
+          terminalId: args.terminalId,
+          exitCode: null,
+          closeReason: "open-timeout",
+        },
+        { treeTermination: "confirmed", timedOut: false, exitCode: null },
+      );
+  }
+
+  private async sendExit(
+    exit: TerminalExit,
+    managed?: ManagedCommandExit,
+  ): Promise<void> {
+    if (managed) {
+      exit.treeTermination = managed.treeTermination;
+      exit.timedOut = managed.timedOut;
+      exit.daemonInstanceId = this.options.managedCommandReceipts?.instanceId;
+      exit.exitedAt = Date.now();
+      await this.options.managedCommandReceipts?.save(exit);
+    }
+
+    this.options.sendMessage(exit);
   }
 
   private retainExitedSession(session: TerminalSession): void {
@@ -1689,6 +1852,7 @@ export class TerminalManager {
   private sendTerminalError(args: SendTerminalErrorArgs): void {
     this.options.sendMessage({
       type: "terminal.error",
+      ...(args.notStarted ? { notStarted: true } : {}),
       requestId: args.requestId,
       terminalId: args.terminalId,
       code: args.code,

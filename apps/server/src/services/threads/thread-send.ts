@@ -199,6 +199,7 @@ interface SendThreadMessageQueueRequest {
 }
 
 interface AppendAndQueueSendThreadMessageArgs {
+  interactionSenderThreadId?: string;
   retryOf?: TurnRequestRetryMarker;
   beforeAppendInTransaction?: SendThreadMessageTransactionPreflight;
   db: DbConnection;
@@ -462,6 +463,7 @@ export function captureUserMessageSentTelemetry(
 }
 
 function appendAndQueueSendThreadMessageInTransaction({
+  interactionSenderThreadId,
   retryOf,
   beforeAppendInTransaction,
   db,
@@ -513,6 +515,7 @@ function appendAndQueueSendThreadMessageInTransaction({
             ...(inputGroups !== undefined ? { inputGroups } : {}),
             execution,
             initiator,
+            interactionSenderThreadId,
             systemMessageKind: messageNotice?.kind,
             systemMessageSubject: messageNotice?.subject,
             senderThreadId,
@@ -791,7 +794,7 @@ async function sendThreadMessageWithoutContextClear(
     group.map((item) => resolvedByInput.get(item) ?? item),
   );
 
-  const { initiator } =
+  const { initiator, interactionSenderThreadId } =
     args.preparation?.author ??
     resolveDispatchAuthor({
       ...(args.maintenance !== undefined
@@ -901,6 +904,7 @@ async function sendThreadMessageWithoutContextClear(
       environment,
       execution,
       initiator,
+      interactionSenderThreadId,
       input,
       inputGroups,
       requestId,
@@ -1074,6 +1078,7 @@ async function sendThreadMessageWithoutContextClear(
           },
           requestId,
           senderThreadId,
+          interactionSenderThreadId,
           systemNotice: args.systemNotice,
           target,
           thread,
@@ -1187,6 +1192,7 @@ async function sendThreadMessageWithoutContextClear(
     },
     requestId,
     senderThreadId,
+    interactionSenderThreadId,
     systemNotice: args.systemNotice,
     target,
     thread,

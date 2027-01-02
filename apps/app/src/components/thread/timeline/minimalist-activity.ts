@@ -10,6 +10,7 @@ import {
   isFailedTimelineWork,
   timelineRowToWorkFailureSteps,
 } from "./timeline-work-summary-note";
+import type { InterruptionHistory } from "./timeline-turn-activity";
 
 type Message = Extract<Row, { kind: "conversation" }>;
 
@@ -188,6 +189,7 @@ export function minimalistActivityRows(
   active: boolean,
   cutoff: number | null,
   showIdle = false,
+  interruptions?: InterruptionHistory,
 ): Row[] {
   const output: Row[] = [];
   let section: Row[] = [];
@@ -204,6 +206,12 @@ export function minimalistActivityRows(
     const unresolved = unresolvedRows(section);
 
     for (const row of section) {
+      if (interruptions?.has(row.id)) {
+        progress = null;
+        history.push(row);
+        continue;
+      }
+
       if (!routine(row) || unresolved.has(row)) {
         visible.push(row);
         continue;
@@ -251,6 +259,8 @@ export function minimalistActivityRows(
     section = [];
   }
 
+  let awaitingSteerReply = false;
+
   for (const row of unpack(rows, cutoff)) {
     const previous = section.at(-1) ?? anchor;
 
@@ -264,7 +274,25 @@ export function minimalistActivityRows(
       sectionKey = "unread:" + row.id;
     }
 
-    const message = row.kind === "conversation" && !routineMessage(row);
+    if (interruptions?.has(row.id)) {
+      section.push(row);
+      continue;
+    }
+
+    let message = false;
+
+    if (row.kind === "conversation") {
+      message = !routineMessage(row);
+
+      if (row.role === "user" && isHumanThreadInput(row)) {
+        awaitingSteerReply =
+          row.turnRequest.kind === "steer" &&
+          row.turnRequest.status === "accepted";
+      } else if (row.role === "assistant") {
+        message ||= awaitingSteerReply;
+        awaitingSteerReply = false;
+      }
+    }
 
     if (
       message ||

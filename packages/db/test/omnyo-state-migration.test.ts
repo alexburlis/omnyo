@@ -339,6 +339,7 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         "bot_reservations",
         "bot_windows",
         "resource_grants",
+        "command_admissions",
         "coordinator_store",
         "dispatched_queued_thread_messages",
         "machine_access_decisions",
@@ -421,6 +422,21 @@ it("upgrades the unchanged published 0–160 schema once without rewriting histo
         name: "bot_usage_idx",
         type: "index",
         tableName: "bot_reservations",
+      },
+      {
+        name: "command_admissions_operation",
+        type: "index",
+        tableName: "command_admissions",
+      },
+      {
+        name: "command_admissions_pending",
+        type: "index",
+        tableName: "command_admissions",
+      },
+      {
+        name: "command_admissions_terminal_id_unique",
+        type: "index",
+        tableName: "command_admissions",
       },
       {
         name: "dispatched_queued_thread_messages_dispatched_at_idx",

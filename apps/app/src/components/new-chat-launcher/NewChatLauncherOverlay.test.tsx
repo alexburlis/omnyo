@@ -168,16 +168,21 @@ afterEach(() => {
 });
 
 describe("NewChatLauncherOverlay", () => {
-  it("opens as a dialog over the current view", () => {
+  it("keeps the dialog named without a visible header or close button", () => {
     renderOverlay();
 
-    expect(screen.getByRole("dialog", { name: "New chat" })).not.toBeNull();
+    const dialog = screen.getByRole("dialog", { name: "New chat" });
+    expect(dialog.querySelector("header")).toBeNull();
+    expect(screen.getByText("New chat").classList.contains("sr-only")).toBe(
+      true,
+    );
+    expect(screen.queryByRole("button", { name: "Close new chat" })).toBeNull();
     expect(
       screen.getByRole("textbox", { name: "Launcher editor" }),
     ).not.toBeNull();
   });
 
-  it("keeps the launcher open during composition and offers a visible close action", () => {
+  it("ignores Escape during composition", () => {
     const { store } = renderOverlay();
     fireEvent.keyDown(
       screen.getByRole("textbox", { name: "Launcher editor" }),
@@ -187,7 +192,11 @@ describe("NewChatLauncherOverlay", () => {
       },
     );
     expect(store.get(newChatLauncherAtom).open).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Close new chat" }));
+  });
+
+  it("closes when the backdrop is clicked", () => {
+    const { store } = renderOverlay();
+    fireEvent.click(document.querySelector(".omnyo-new-chat-backdrop")!);
     expect(store.get(newChatLauncherAtom).open).toBe(false);
   });
 

@@ -1283,13 +1283,14 @@ export async function prepareOriginCheckout(args: {
       cowRoot: join(args.dataDir, "cow-workspaces"),
     });
 
-    const compatibleBase = await cowEngine
-      .findCompatibleBase({
-        sourcePath: args.sourcePath,
-        targetCommit: args.head,
-        prepareDependencies: "auto",
-      })
-      .catch(() => null);
+    const compatibleBase = args.unsaved
+      ? null
+      : await cowEngine.findCompatibleBase({
+          sourcePath: args.sourcePath,
+          targetCommit: args.head,
+          prepareDependencies: "auto",
+          requirePreparedBase: true,
+        });
 
     if (compatibleBase) {
       await mkdir(originCheckoutsRoot(args.dataDir), { recursive: true });
@@ -1301,6 +1302,8 @@ export async function prepareOriginCheckout(args: {
         baseRef: args.head,
         branchMode: "detach",
         basePolicy: "require-existing",
+        requirePreparedBase: true,
+        allowIncrementalSetup: false,
         disableGitHooks: true,
       });
       await git(args.sourcePath, [
