@@ -678,6 +678,7 @@ describe("codex command output capture across reordering", () => {
 
   it("releases a deferred command before turn completion when no raw result arrives", () => {
     const h = createHarness();
+    h.translate(turnStarted(shellCall.turnId, shellCall.providerThreadId));
     h.translate(rawShellCall(shellCall));
     expect(
       h.translate(
@@ -942,6 +943,7 @@ describe("codex subagent activity correlation", () => {
 
   it("links a child that already finished before the delegation arrived", () => {
     const h = createHarness();
+    h.translate(turnStarted("parent-turn"));
     h.translator.observeChildThread("agent-thread-1");
     expect(h.translate(turnStarted("early", "agent-thread-1"))).toEqual([]);
     expect(h.translate(turnCompleted("early", "agent-thread-1"))).toEqual([]);
@@ -986,6 +988,7 @@ describe("codex subagent activity correlation", () => {
 
   it("materializes subagent activity as a nested delegation lifecycle", () => {
     const h = createHarness();
+    h.translate(turnStarted("parent-turn"));
     expect(
       h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" })),
     ).toEqual([
@@ -1066,6 +1069,7 @@ describe("codex subagent activity correlation", () => {
 
   it("opens a new delegation in the follow-up's turn when a completed subagent is interacted with again", () => {
     const h = createHarness();
+    h.translate(turnStarted("parent-turn"));
     h.translate(subAgentActivity({ id: "subagent-call-1", kind: "started" }));
     expect(h.translate(turnStarted("child-turn-1"))).toContainEqual(
       expect.objectContaining({
@@ -1075,6 +1079,8 @@ describe("codex subagent activity correlation", () => {
       }),
     );
     h.translate(turnCompleted("child-turn-1"));
+    h.translate(turnCompleted("parent-turn"));
+    h.translate(turnStarted("parent-turn-2"));
 
     expect(
       h.translate(
@@ -1202,6 +1208,10 @@ describe("codex subagent activity correlation", () => {
       ),
     ).toEqual([
       expect.objectContaining({
+        type: "turn/started",
+        scope: turnScope(h.turnId("parent-turn")),
+      }),
+      expect.objectContaining({
         type: "item/started",
         scope: turnScope(h.turnId("parent-turn")),
         item: expect.objectContaining({
@@ -1248,6 +1258,7 @@ describe("codex subagent activity correlation", () => {
 
   it("links a rawless resumed subagent when its child turn starts", () => {
     const h = createHarness();
+    h.translate(turnStarted("parent-turn"));
     expect(
       h.translate(
         subAgentActivity({ id: "rawless-followup", kind: "interacted" }),
@@ -1277,6 +1288,7 @@ describe("codex subagent activity correlation", () => {
 
   it("keeps root input correlation independent from a rawless resumed child thread", () => {
     const h = createHarness();
+    h.translate(turnStarted("parent-turn"));
     expect(
       h.translate(
         subAgentActivity({ id: "rawless-followup", kind: "interacted" }),
