@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { threadPreviewFiles } from "./portable";
 import { formatInlineVisReport, validateInlineVis } from "./validate";
 
 const fence = (body: string, marker = "```") =>
@@ -8,6 +9,25 @@ const messages = (markdown: string) =>
   validateInlineVis(markdown).problems.map(
     (problem) => `${problem.severity}:${problem.line}:${problem.message}`,
   );
+
+it("only selects renderable thread documents outside fences for machine moves", () => {
+  const doc = (file: string) =>
+    '::inline-vis{file="' + file + '" source="thread-storage"}';
+
+  expect([
+    ...threadPreviewFiles(
+      [
+        fence(doc("example.html"), "~~~~"),
+        "    literal " + doc("literal.html"),
+        '::inline-vis{file="workspace.html"}',
+        doc("../escape.md"),
+        doc("C:/absolute.htm"),
+        doc("notes/read me.md"),
+        "::inline-vis[source=thread-storage file=demo.html]",
+      ].join("\n"),
+    ),
+  ]).toEqual(["notes/read me.md", "demo.html"]);
+});
 
 describe("validateInlineVis", () => {
   it("passes a self-contained page and counts fences and directives", () => {

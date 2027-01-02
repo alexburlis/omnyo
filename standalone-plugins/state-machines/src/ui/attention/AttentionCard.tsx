@@ -33,6 +33,7 @@ export function AttentionCard({
   const now = useNow(true, 30_000);
   const [requestId, setRequestId] = useState(newRequestId);
   const titleId = useId();
+  const status = item.kind === "uncertain" ? "Blocked" : "Needs you";
 
   async function decide(decision: AttentionDecision, evidence: string) {
     try {
@@ -156,14 +157,14 @@ export function AttentionCard({
       >
         {inInstance ? (
           <header className="flex items-center justify-between gap-2">
-            <Pill tone="attention">Needs you</Pill>
+            <Pill tone="attention">{status}</Pill>
             <span className="text-muted-foreground text-xs tabular-nums">
               waiting {formatRelativeDuration(now - item.createdAt)}
             </span>
           </header>
         ) : (
           <header className="flex flex-wrap items-center gap-2">
-            {compact ? null : <Pill tone="attention">Needs you</Pill>}
+            {compact ? null : <Pill tone="attention">{status}</Pill>}
             <button type="button" className="stm-attention-machine m-0 text-sm" onClick={openState}>
               {item.stateTitle === item.title
                 ? item.machineName

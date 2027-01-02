@@ -57,6 +57,8 @@ interface ProtectedAcceptance {
 
 interface AcceptSubmissionArgs {
   createThread?: typeof createThreadFromRequest;
+  /** Checked inside the receipt transaction, only for a new launch. */
+  beforeNewThread?: (tx: DbTransaction) => void;
   protection?: ProtectedAcceptance;
   actor: InboxActor;
   launchedByThreadId: string | null;
@@ -660,7 +662,11 @@ export async function acceptSubmission(
         const outcome = await commitSubmission(deps, {
           protection: args.protection,
           action: "new-thread",
-          create,
+          create: (tx) => {
+            args.beforeNewThread?.(tx);
+
+            return create(tx);
+          },
           digest,
           key,
         });

@@ -13,12 +13,14 @@ import {
   parseExtensionKind,
 } from "@omnyo/domain";
 import {
-  getStoredTurnRequestEventForTurn,
   getThread,
   hasStoredTurnStarted,
   type DbQueryConnection,
 } from "@omnyo/db";
-import { parseStoredTurnRequestEvent } from "../services/threads/thread-events.js";
+import {
+  acceptedQuestionOrigin,
+  hasLinkedProviderQuestion,
+} from "../services/interactions/question-links.js";
 import {
   isParentNotifiableChildThread,
   resolveQuestionOwnerThread,
@@ -89,20 +91,10 @@ export function resolveTurnInteractionSenderThreadId(
   db: DbQueryConnection,
   args: { threadId: string; turnId: string | null },
 ): string | null {
-  if (args.turnId === null) {
-    return null;
-  }
-
-  const requestRow = getStoredTurnRequestEventForTurn(db, {
-    threadId: args.threadId,
-    turnId: args.turnId,
-  });
-
-  if (requestRow === null) {
-    return null;
-  }
-
-  return parseStoredTurnRequestEvent(requestRow).senderThreadId;
+  return (
+    acceptedQuestionOrigin(db, args.threadId, args.turnId)?.sourceThreadId ??
+    null
+  );
 }
 
 function resolveInteractionNoticeRecipientThreadId(
@@ -167,7 +159,11 @@ function requestChildThreadNeedsAttentionNotification(
 ): void {
   const childThread = getThread(deps.db, args.interaction.threadId);
 
-  if (!childThread) {
+  if (
+    !childThread ||
+    (isUserQuestionPendingInteractionPayload(args.interaction.payload) &&
+      hasLinkedProviderQuestion(deps.db, childThread.id, args.interaction.id))
+  ) {
     return;
   }
 

@@ -410,7 +410,7 @@ describe("QueuedMessagesList", () => {
     expect(
       toggle.querySelector('[data-icon="ChevronDown"]')?.getAttribute("class"),
     ).toContain("rotate-180");
-    expect(queueCount(container)?.textContent).toBe("+1");
+    expect(queueCount(container)?.textContent).toBe("2");
     expect(queueRow(container, "q_two")?.hasAttribute("inert")).toBe(false);
     expect(document.activeElement).toBe(toggle);
 
@@ -484,7 +484,8 @@ describe("QueuedMessagesList", () => {
     expect(queueMode(container)).toBe("collapsed");
     fireEvent.click(toggleQueueButton());
     expect(queueMode(container)).toBe("drawer");
-    expect(surface?.style.height).toBe("149px");
+    expect(surface?.style.height).toBe("133px");
+    expect(queueCount(container)?.textContent).toBe("5");
     fireEvent.click(toggleQueueButton());
     expect(queueMode(container)).toBe("collapsed");
     expect(surface?.style.height).toBe("34px");

@@ -281,18 +281,16 @@ export function ComposerEditorSlot({
           data-promptbox-resize=""
           aria-label={expanded ? "Collapse editor" : "Expand editor"}
           aria-expanded={expanded}
-          className="mx-auto flex h-6 w-1/2 cursor-pointer items-center justify-center gap-1 rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          className="mx-auto flex h-6 w-24 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             setHeightMode(expanded ? "limited" : "expanded");
           }}
         >
-          <span className="h-px w-6 bg-current opacity-50" />
           <Icon
             name={expanded ? "ChevronDown" : "ChevronUp"}
             className="size-4"
           />
-          <span className="h-px w-6 bg-current opacity-50" />
         </button>
       )}
       <div

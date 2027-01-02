@@ -1,11 +1,15 @@
 import type { ActiveThinking, ThreadTimelinePendingTodos } from "@omnyo/domain";
 import { summarizeLiveActivity } from "@/components/thread/timeline/live-activity";
+import { isRetryableInterruption } from "@/components/thread/timeline/timeline-turn-activity";
 import type { TimelineRow } from "@omnyo/server-contract";
 
 export type ComposerWorkingState = "timeline" | ComposerActivity;
 
 export interface ComposerActivity {
   label: string;
+  lastActivityAt?: number | null;
+  hostLastSeenAt?: number | null;
+  reconnecting?: boolean;
   detail: string;
   kind: "generic" | "detail";
   startedAt: number | null;
@@ -39,11 +43,25 @@ export function activeTurnStartedAt(
   return startedAt;
 }
 
+function lastThreadActivity(rows: readonly TimelineRow[]) {
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index]!;
+
+    if (row.kind !== "conversation" || row.role === "assistant") return row;
+  }
+
+  return undefined;
+}
+
 export function resolveComposerWorkingState({
   activeThinking,
   rows,
   pendingTodos,
+  hostLastSeenAt,
+  disconnected = false,
 }: {
+  hostLastSeenAt?: number | null;
+  disconnected?: boolean;
   activeThinking: ActiveThinking | null;
   rows: readonly TimelineRow[];
   pendingTodos: ThreadTimelinePendingTodos | null;
@@ -64,7 +82,21 @@ export function resolveComposerWorkingState({
     activity.label ??
     (activity.isThinking || thinkingDetails !== null ? "Thinking" : "Working");
 
+  const last = lastThreadActivity(rows);
+
+  const reconnecting =
+    disconnected ||
+    (last !== undefined &&
+      isRetryableInterruption(last) &&
+      activeThinking === null);
+
+  const lastActivityAt =
+    Math.max(last?.createdAt ?? 0, activeThinking?.updatedAt ?? 0) || null;
+
   return {
+    reconnecting,
+    hostLastSeenAt,
+    lastActivityAt,
     label,
     detail: activity.detail ?? label,
     kind:

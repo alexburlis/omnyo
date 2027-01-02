@@ -23,7 +23,9 @@ omnyo state-machines start --machine MACHINE_ID --version VERSION_ID --environme
 omnyo state-machines status INSTANCE_ID --json
 ```
 
-Every run gets a home chat in the machine's project. Its agent steps run in chats nested under it, and every gate, unknown outcome or stopped step opens there as a form that says which step stopped and why. The owner sees it in the sidebar, the Inbox and notifications, not only in this panel. Pass `--home-thread THREAD_ID` to `start` to use an existing chat instead of a new one.
+Every run gets a home chat in the machine's project. Agent steps run in chats nested under it. A decision opens a form in the home chat and reaches the owner through the sidebar, Inbox and notifications. Pass `--home-thread THREAD_ID` to `start` to use an existing chat instead of a new one.
+
+When a machine is busy, the run shows how long it has been waiting. The step starts automatically when capacity returns. Waiting uses no execution slot, attempt or repair round. If a launch might have succeeded, Omnyo keeps ownership and checks the worker automatically. The run shows the unresolved step and blocks duplicate work.
 
 `local-check-loop` reads the bound directory every five minutes. `release-loop` creates an incomplete draft modeled on the reference graph: select models, bind commands and supply actual authority before publishing or running it. Agent steps default to Full access. Choose another supported mode in the step's Permission mode picker or set `action.permissionMode` in the draft JSON. The plugin creates no provider account, credential, remote integration or paid service tier.
 

@@ -2805,33 +2805,42 @@ async function handleChildNotification(
     session.subAgentUnloader.observe(method, params);
   }
 
-  if (method === "turn/started") {
-    const parsed = codexTurnNotificationPeekSchema.safeParse(params);
+  const started =
+    method === "turn/started"
+      ? codexTurnNotificationPeekSchema.safeParse(params).data
+      : undefined;
 
-    if (parsed.success) {
-      if (
-        session.codexThreadId &&
-        parsed.data.threadId !== session.codexThreadId
-      ) {
-        session.translator.observeChildThread(
-          parsed.data.threadId,
-          session.sharedConnection?.subagentToRootCodexThreadId.get(
-            parsed.data.threadId,
-          ) ?? session.codexThreadId,
-        );
-      }
+  const threadId =
+    started?.threadId ??
+    (method.startsWith("item/")
+      ? extractNotificationThreadId(params)
+      : undefined);
 
-      session.codexThreadIdsByTurnId.set(
-        parsed.data.turn.id,
-        parsed.data.threadId,
+  if (threadId && session.codexThreadId && threadId !== session.codexThreadId) {
+    const turnId =
+      started?.turn.id ??
+      (typeof params === "object" && params !== null && "turnId" in params
+        ? params.turnId
+        : undefined);
+
+    if (typeof turnId === "string" && turnId.length > 0) {
+      session.translator.observeChildThread(
+        threadId,
+        session.sharedConnection?.subagentToRootCodexThreadId.get(threadId) ??
+          session.codexThreadId,
+        turnId,
       );
+    }
+  }
 
-      if (
-        parsed.data.threadId === session.codexThreadId &&
-        !session.stalledTurnIds.has(parsed.data.turn.id)
-      ) {
-        markResponseOpenedTurnNativelyStarted(session, parsed.data.turn.id);
-      }
+  if (started) {
+    session.codexThreadIdsByTurnId.set(started.turn.id, started.threadId);
+
+    if (
+      started.threadId === session.codexThreadId &&
+      !session.stalledTurnIds.has(started.turn.id)
+    ) {
+      markResponseOpenedTurnNativelyStarted(session, started.turn.id);
     }
   }
 

@@ -321,6 +321,95 @@ export function isUpdatePauseRow(row: ThreadTimelineViewRow): boolean {
   );
 }
 
+export const legacyRetryDetail = "Please retry the thread to continue.";
+
+export function isRetryableInterruption(row: ThreadTimelineViewRow): boolean {
+  if (row.kind !== "system") return false;
+
+  if (row.systemKind === "error") {
+    return (
+      row.errorCode === "host_daemon_restarted" ||
+      row.errorCode === "host_connection_lost" ||
+      row.errorCode === "provider_turn_idle" ||
+      row.errorCode === "app_update" ||
+      (row.errorCode === "thread_command_failed" &&
+        row.detail === legacyRetryDetail)
+    );
+  }
+
+  return isUpdatePauseRow(row) || row.systemKind === "reconnect";
+}
+
+type InterruptionState = "resumed" | "reconnecting";
+
+export type InterruptionHistory = ReadonlyMap<string, InterruptionState>;
+
+/** A later attempt can be running long before its final answer. */
+export function interruptionHistory(
+  rows: readonly TimelineRow[],
+  running: boolean,
+): InterruptionHistory {
+  const history = new Map<string, InterruptionState>();
+  const interrupted = new Map<string, InterruptionState>();
+  const threadId = rows[0]?.threadId;
+  let later: TimelineRow | undefined;
+
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index]!;
+
+    if (row.threadId !== threadId) continue;
+
+    if (isRetryableInterruption(row)) {
+      const resumed =
+        later &&
+        later.sourceSeqStart > row.sourceSeqEnd &&
+        (later.turnId !== row.turnId ||
+          (row.kind === "system" && row.systemKind === "reconnect"));
+
+      // INVARIANT: Runtime can advance before the timeline confirms recovery.
+      if (!resumed && (!running || later)) continue;
+      const state = resumed ? "resumed" : "reconnecting";
+      history.set(row.id, state);
+
+      // INVARIANT: Thread-scoped update markers have no turn id.
+      const prior = rows[index - 1];
+
+      const id =
+        row.turnId ??
+        (prior?.kind === "turn" &&
+        prior.threadId === threadId &&
+        prior.status === "interrupted"
+          ? prior.turnId
+          : null);
+
+      if (id !== null) interrupted.set(id, state);
+    }
+
+    if (row.turnId === null) continue;
+
+    const state = interrupted.get(row.turnId);
+
+    if (
+      state &&
+      ((row.kind === "turn" &&
+        (row.status === "interrupted" || row.status === "error")) ||
+        (row.kind === "work" && row.status === "interrupted"))
+    )
+      history.set(row.id, state);
+
+    if (
+      !later &&
+      (row.kind === "turn" ||
+        row.kind === "work" ||
+        (row.kind === "conversation" &&
+          (row.role === "assistant" || row.turnRequest.status === "accepted")))
+    )
+      later = row;
+  }
+
+  return history;
+}
+
 export function findUpdatePauseResumedAt(
   rows: readonly ThreadTimelineViewRow[],
   afterIndex: number,

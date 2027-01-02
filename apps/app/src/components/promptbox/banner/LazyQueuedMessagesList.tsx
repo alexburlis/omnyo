@@ -132,15 +132,8 @@ function QueuedMessagesLoadingStatus({
   );
 }
 
-function isAttachedToComposer({
-  attachedToComposer,
-  inlineEditor,
-}: QueuedMessagesListProps): boolean {
-  return attachedToComposer && inlineEditor === undefined;
-}
-
 function QueuedMessagesListLoading(props: QueuedMessagesListProps) {
-  const attached = isAttachedToComposer(props);
+  const attached = props.attachedToComposer;
   const count = props.queuedMessages.length;
 
   return (
@@ -166,7 +159,7 @@ function QueuedMessagesListFailure({
 }: QueuedMessagesListProps & { retry: () => void }) {
   return (
     <QueuedMessagesCardFrame
-      attached={isAttachedToComposer(props)}
+      attached={props.attachedToComposer}
       height={getQueuedMessagesDrawerHeight(props)}
     >
       <SplitLoadFailure retry={retry} />

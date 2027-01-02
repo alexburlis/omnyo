@@ -169,7 +169,8 @@ function parseDraft(
 
 export function useQuestionFormDraft(
   draftKey: string | undefined,
-  questions: readonly Question[],
+  visible: readonly Question[],
+  questions: readonly Question[] = visible,
 ) {
   const storageKey = draftKey ? `${STORAGE_PREFIX}${draftKey}` : null;
   const signature = JSON.stringify(questions);
@@ -233,15 +234,7 @@ export function useQuestionFormDraft(
     () => initialDraft,
   );
 
-  const updateDraft = (update: (current: QuestionDraft) => QuestionDraft) => {
-    if (!storageKey || typeof window === "undefined") {
-      setLocalDraft(update);
-
-      return;
-    }
-
-    const draft = update(getSnapshot());
-
+  const writeDraft = (storageKey: string, draft: QuestionDraft) => {
     const raw = JSON.stringify({
       version: 2,
       questions: questionSignatures(questions),
@@ -262,10 +255,29 @@ export function useQuestionFormDraft(
     window.dispatchEvent(new Event(CHANGE_EVENT));
   };
 
+  const updateDraft = (update: (current: QuestionDraft) => QuestionDraft) => {
+    if (!storageKey || typeof window === "undefined") {
+      setLocalDraft(update);
+
+      return;
+    }
+
+    writeDraft(storageKey, update(getSnapshot()));
+  };
+
+  const visibleIndex = (index: number) =>
+    visible === questions
+      ? index
+      : Math.max(
+          0,
+          visible.findIndex((entry) => entry.id === questions[index]?.id),
+        );
+
   const draft = retainedDraft ?? (storageKey ? storedDraft : localDraft);
 
   return {
     ...draft,
+    currentIndex: visibleIndex(draft.currentIndex),
     savingImage: storageKey ? sharedUpload : localUpload,
     setSavingImage: (saving: boolean) => {
       if (!storageKey) {
@@ -284,21 +296,69 @@ export function useQuestionFormDraft(
         formState: update(current.formState),
       })),
     setCurrentIndex: (update: number | ((index: number) => number)) =>
-      updateDraft((current) => ({
-        ...current,
-        currentIndex:
-          typeof update === "number" ? update : update(current.currentIndex),
-      })),
+      updateDraft((current) => {
+        const index =
+          typeof update === "number"
+            ? update
+            : update(visibleIndex(current.currentIndex));
+
+        return {
+          ...current,
+          currentIndex:
+            visible === questions
+              ? index
+              : Math.max(
+                  0,
+                  questions.findIndex(
+                    (entry) => entry.id === visible[index]?.id,
+                  ),
+                ),
+        };
+      }),
     clearDraft: () => {
       setRetainedDraft(draft);
 
+      if (!storageKey || typeof window === "undefined") return;
+
+      try {
+        const raw = readStoredDraft(storageKey);
+
+        if (raw !== null) {
+          const value: unknown = JSON.parse(raw);
+
+          if (
+            !isRecord(value) ||
+            JSON.stringify(storedSignatures(value)) !==
+              JSON.stringify(questionSignatures(questions))
+          )
+            return;
+        }
+      } catch {
+        return;
+      }
+
+      const current = getSnapshot();
+
       if (
-        !storageKey ||
-        typeof window === "undefined" ||
-        JSON.stringify(getSnapshot().formState) !==
-          JSON.stringify(draft.formState)
+        visible.some(
+          ({ id }) =>
+            JSON.stringify(current.formState[id]) !==
+            JSON.stringify(draft.formState[id]),
+        )
       )
         return;
+
+      if (visible.length < questions.length) {
+        writeDraft(storageKey, {
+          ...current,
+          formState: {
+            ...current.formState,
+            ...createInitialFormState(visible),
+          },
+        });
+
+        return;
+      }
 
       try {
         window.localStorage.removeItem(storageKey);

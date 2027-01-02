@@ -15,6 +15,7 @@ import {
   recordExplicitWaitDeferral,
 } from "../inbox/explicit-dispatch.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
+import { stageThreadPreviews } from "./move-previews.js";
 import { assertIdlePlacement } from "./idle-move-state.js";
 import { checkWorkAttempt } from "./work-assignments.js";
 import { messageSourceNotice } from "./message-source.js";
@@ -2020,6 +2021,16 @@ async function admitPendingThread(
     }
   }
 
+  const checkPreviews = args.move
+    ? await stageThreadPreviews(deps, {
+        thread: args.thread,
+        ownerUserId: args.ownerUserId,
+        origin: args.move.source.origin,
+        target: args.move.target,
+        sequence: args.move.source.seq,
+      })
+    : undefined;
+
   const claimedRow = args.claimed?.[0] ?? null;
   let startingThread: Thread;
   let admittedMoveNote: string | null = null;
@@ -2073,6 +2084,7 @@ async function admitPendingThread(
             execution.permissionMode !== args.move.source.row.permissionMode)
         )
           throw new PendingThreadAdmissionLost();
+        checkPreviews?.();
         admittedMoveNote = admittedContext.moveNote;
 
         if (admittedMoveNote) {

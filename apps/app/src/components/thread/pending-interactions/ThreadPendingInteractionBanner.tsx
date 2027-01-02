@@ -166,7 +166,7 @@ export function ThreadPendingInteractionBanners({
 
   return interactions.map((interaction, index) => (
     <PendingInteractionBanner
-      key={interaction.id}
+      key={`${threadId}:${interaction.id}`}
       interaction={interaction}
       sourceThread={sourceThread}
       threadId={threadId}
@@ -496,18 +496,20 @@ function ThreadUserQuestionPendingInteractionBanner({
       headerActions={headerActions}
       testId="user-question-banner"
     >
-      {() =>
+      {(_expanded, minimize) =>
         isCompactViewport && sourceThread === undefined ? (
           <ProviderQuestionDrawerBody
             interaction={interaction}
             questions={questions}
             threadId={threadId}
             providerName={providerName}
+            onLater={minimize}
           />
         ) : (
           <UserQuestionAnswerForm
             interactionId={interaction.id}
             isResolving={isResolving}
+            onLater={minimize}
             questions={questions}
             threadId={threadId}
           />
@@ -522,11 +524,13 @@ function ProviderQuestionDrawerBody({
   questions,
   threadId,
   providerName,
+  onLater,
 }: {
   interaction: PendingInteraction;
   questions: readonly PendingInteractionUserQuestionQuestion[];
   threadId: string;
   providerName?: string;
+  onLater: () => void;
 }) {
   const answering = useProviderQuestionAnswering({
     threadId,
@@ -539,6 +543,7 @@ function ProviderQuestionDrawerBody({
     <DecisionDrawerBody
       key={interaction.id}
       request={providerDecisionRequest(interaction, answering)}
+      onLater={onLater}
       threadId={threadId}
       providerName={providerName}
     />

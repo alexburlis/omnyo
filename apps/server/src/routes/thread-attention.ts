@@ -1,3 +1,10 @@
+import { getRequestCallerSurface } from "../caller-surface.js";
+import { browserRequestProblem } from "../browser-request-guard.js";
+import {
+  linkedQuestions,
+  requireQuestionLink,
+} from "../services/interactions/question-links.js";
+import type { DbQueryConnection } from "@omnyo/db";
 import {
   PLUGIN_RPC_CALLER_HEADER,
   type PluginRpcCallerResolution,
@@ -21,7 +28,11 @@ import {
 import type { Hono } from "hono";
 import type { AppDeps } from "../types.js";
 import { ApiError } from "../errors.js";
-import { getRequestPrincipal, requireOwnerRole } from "../request-context.js";
+import {
+  getRequestAuthSource,
+  getRequestPrincipal,
+  requireOwnerRole,
+} from "../request-context.js";
 import { requirePublicThread } from "../services/lib/entity-lookup.js";
 import {
   executeAttentionCommand,
@@ -33,6 +44,20 @@ import { inboxActorFromHeaders } from "../services/inbox/actor.js";
 import { humanActionContext } from "../services/system/bot-access.js";
 import { adoptLegacyAttention } from "../services/interactions/thread-attention-adoption.js";
 
+function isQuestionViewer(context: {
+  get(key: string): unknown;
+  req: { header(name: string): string | undefined };
+}) {
+  const auth = getRequestAuthSource(context);
+
+  return (
+    getRequestCallerSurface(context) === "app" &&
+    (auth === "local-owner" || auth === "gate-session") &&
+    context.req.header(PLUGIN_RPC_CALLER_HEADER) === undefined &&
+    inboxActorFromHeaders((name) => context.req.header(name)).kind === "owner"
+  );
+}
+
 export function registerThreadAttentionRoutes(
   app: Hono,
   deps: AppDeps,
@@ -43,15 +68,102 @@ export function registerThreadAttentionRoutes(
       new ApiError(400, "invalid_request", message),
   });
 
-  get(publicApiRoutes.attention.snapshot, (context) =>
-    context.json(
-      threadAttentionSnapshot(
-        deps,
-        getRequestPrincipal(context).userId,
-        humanActionContext(context)?.ownerInteractive === true,
-      ),
-    ),
-  );
+  get(publicApiRoutes.attention.snapshot, (context) => {
+    const owner = getRequestPrincipal(context).userId;
+
+    const snapshot = threadAttentionSnapshot(
+      deps,
+      owner,
+      humanActionContext(context)?.ownerInteractive === true,
+    );
+
+    if (!isQuestionViewer(context)) return context.json(snapshot);
+
+    const links = linkedQuestions(deps.db, owner, snapshot.questions).filter(
+      (q) =>
+        !deps.workerQuestions?.binding(q.threadId) &&
+        !deps.workerQuestions?.binding(q.sourceThreadId),
+    );
+
+    return context.json(
+      links.length ? { ...snapshot, linkedQuestions: links } : snapshot,
+    );
+  });
+
+  post(publicApiRoutes.attention.answerLinked, async (context, command) => {
+    const threadId = context.req.param("id");
+    const owner = getRequestPrincipal(context).userId;
+
+    if (!isQuestionViewer(context))
+      throw new ApiError(
+        403,
+        "forbidden",
+        "Answer from the signed-in Omnyo app.",
+      );
+
+    const problem = browserRequestProblem(context, deps, {
+      requireJsonForMutation: true,
+    });
+
+    if (problem)
+      throw new ApiError(problem.status, "forbidden_origin", problem.error);
+
+    const checkLink = (db: DbQueryConnection) => {
+      if (
+        context.req.raw.signal.aborted ||
+        deps.workerQuestions?.binding(threadId) ||
+        deps.workerQuestions?.binding(command.sourceThreadId)
+      )
+        throw new ApiError(
+          409,
+          "invalid_request",
+          "This question is no longer available here.",
+        );
+      requireQuestionLink(
+        db,
+        owner,
+        threadId,
+        command,
+        command.kind === "provider"
+          ? [
+              {
+                kind: "provider",
+                questionId: command.interactionId,
+                revision: 1,
+              },
+            ]
+          : command.answers.map((q) => ({
+              kind: "native",
+              questionId: q.id,
+              revision: q.revision,
+            })),
+      );
+    };
+
+    checkLink(deps.db);
+
+    if (command.kind === "provider") {
+      const interaction = deps.pendingInteractions.resolvePendingInteraction({
+        threadId,
+        interactionId: command.interactionId,
+        resolution: command.resolution,
+        checkLink,
+      });
+
+      return context.json({ kind: "provider" as const, interaction });
+    }
+
+    const result = await executeAttentionCommand(
+      deps,
+      threadId,
+      { action: "answers", answers: command.answers },
+      { kind: "owner" },
+      undefined,
+      checkLink,
+    );
+
+    return context.json({ kind: "native" as const, result });
+  });
   get(publicApiRoutes.attention.thread, (context) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
 

@@ -368,7 +368,8 @@ export function attentionView(
     cause: item.cause,
     homeThreadId: instance.homeThreadId,
     createdAt: item.createdAt,
-    decisions: item.decisions.map((decision) => {
+    // Older runs may still store a manual reconciliation action.
+    decisions: (kind === "uncertain" ? [] : item.decisions).map((decision) => {
       const target =
         decision.targetStateId === null
           ? null
@@ -562,7 +563,8 @@ export function createStateMachineRpcHandlers(
               stateTitle: instance.summary,
               ...(instance.checkEveryMs !== undefined && { checkEveryMs: instance.checkEveryMs }),
               homeThreadId: instance.homeThreadId,
-              openAttentionCount: history.attention.length,
+              openAttentionCount: history.attention.filter((item) => item.kind !== "uncertain")
+                .length,
               openCheckoffCount: projection.openCheckoffCount,
               openBlockedCount: projection.openBlockedCount,
               skippedExceptionCount: history.skippedInvocations.filter(

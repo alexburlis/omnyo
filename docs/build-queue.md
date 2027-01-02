@@ -2,7 +2,7 @@
 
 ## Queue entry points
 
-All heavy commands in this repository share `<gitCommonDir>/omnyo-cache/build-queue`.
+Linked worktrees share `<gitCommonDir>/omnyo-cache/build-queue`.
 This includes `pnpm install`, `turbo`, `xcodebuild`, `pod install` and `electron-builder`.
 Use the root wrappers for `pnpm build`, `pnpm test`, `pnpm typecheck`,
 `pnpm run test:integration` and `pnpm run queue:run -- <cmd>`.
@@ -13,6 +13,19 @@ See [Sharing the Mac](#sharing-the-mac) for priority and
 [Measuring model round trips](#measuring-model-round-trips) for comparisons.
 
 `pnpm run queue:status` shows the owner and the waiting list across worktrees.
+For managed temporary Git copies, check `node scripts/build-queue.mjs --status --json`.
+Copies of this project on the same host and user account should report
+`queueScope` of `temporary-copy-project` and the same absolute `queueDir` under
+`~/.omnyo/build-queues`. Each copy keeps its own dependencies, Git files and
+build outputs. A new copy can still need its own install.
+
+Automatic sharing requires the agent's project and thread IDs and a matching
+copy under the daemon's temporary-copy directory. A shell without this context
+uses the local Git queue. To join an existing queue from that shell, set
+`OMNYO_BUILD_QUEUE_DIR` to the absolute `queueDir` from the trusted project's
+agent on the same host. Verify the directory and owner before submitting.
+Wait for jobs from older checkouts to finish before switching queues.
+
 Submit related files from one checkout together. For example,
 
 ```sh
@@ -272,6 +285,22 @@ A JavaScript extension alone says nothing about dependencies. For example,
 generated files or native modules, prepare them through the build queue and
 run the affected checks. A missing dependency leaves the check incomplete.
 Lint, merge and release requirements still apply.
+
+## Windows native installs
+
+For a direct root `pnpm install --frozen-lockfile` on Windows, the queue
+checks the configured `npm_config_node_gyp` path or probes Visual Studio C++
+tools with `vswhere`. The pinned pnpm 10.34.5 bundles node-gyp 11.5.0,
+which recognizes Visual Studio 2019 and 2022 on Node 22. When only newer
+tools are detected, the queue warns before attempting the install. A prebuilt
+`better-sqlite3` binary can still work. Explicitly forced source builds stop
+on a known mismatch. An unavailable probe leaves compatibility unverified.
+
+Use an existing compatible `node-gyp.js` such as 12.4.0 by setting
+`npm_config_node_gyp` to its absolute path for the queued command.
+Keep that path independent of other temporary copies. The queue leaves
+tool selection to the caller. Verify the native module after installation
+with a queued `node scripts/ensure-native-modules.mjs --check`.
 
 ## Measuring model round trips
 

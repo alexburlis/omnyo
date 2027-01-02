@@ -35,6 +35,7 @@ import {
 } from "@/test/fixtures/thread-timeline-rows";
 import type { TimelineRow } from "@omnyo/server-contract";
 import { resetCollapsedDecisionProseForTests } from "./decision-duplicate-prose";
+import { pendingInteraction } from "@/test/fixtures/pending-interactions";
 import {
   expandDecisionRequest,
   writeProseAskDraft,
@@ -455,6 +456,38 @@ afterEach(() => {
 });
 
 describe("ThreadDecisionViewLayer", () => {
+  it("uses Later to minimize a provider question without stopping or losing the draft", () => {
+    const ask = pendingInteraction({
+      threadId: THREAD_ID,
+      payload: {
+        kind: "user_question",
+        questions: [
+          {
+            id: "layout",
+            prompt: "Choose the layout",
+            multiSelect: false,
+            allowFreeText: false,
+            options: [
+              { value: "grid", label: "Grid" },
+              { value: "list", label: "List" },
+            ],
+          },
+        ],
+      },
+    });
+
+    renderLayer([], { pendingInteractions: [ask] });
+    fireEvent.click(screen.getByRole("radio", { name: /Grid/u }));
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(decisionView()).toBeNull();
+    expect(mocks.stop).not.toHaveBeenCalled();
+    expect(mocks.resolve).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /^Answer/u }));
+    expect(
+      screen.getByRole("radio", { name: /Grid/u }).getAttribute("aria-checked"),
+    ).toBe("true");
+  });
+
   it("keeps the transcript and header interactive above a single decision in the footer", () => {
     renderLayer([nativeQuestion()]);
 

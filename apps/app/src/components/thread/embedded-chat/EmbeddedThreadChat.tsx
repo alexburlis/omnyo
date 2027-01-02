@@ -1182,6 +1182,7 @@ function EmbeddedThreadChatWithComposer({
           stack={null}
           working={timelineWorkingVisible ? "timeline" : null}
           queue={queuedMessagesStack}
+          editingQueue={Boolean(inlineEditor && queuedMessagesStack)}
           queuedMessageCount={
             hasComposerBlockingPendingInteraction ? 0 : queuedMessages.length
           }

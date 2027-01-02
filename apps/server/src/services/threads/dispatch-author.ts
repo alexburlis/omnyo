@@ -15,13 +15,25 @@ interface ResolveDispatchAuthorArgs {
 export interface DispatchAuthor {
   initiator: ThreadTurnInitiator;
   senderThreadId: string | null;
+  interactionSenderThreadId?: string;
 }
 
 export function resolveDispatchAuthor(
   args: ResolveDispatchAuthorArgs,
 ): DispatchAuthor {
-  if (args.maintenance !== undefined || args.retrying || args.systemNotice) {
+  if (args.maintenance !== undefined || args.systemNotice) {
     return { initiator: "system", senderThreadId: null };
+  }
+
+  if (args.retrying) {
+    // SAFETY: Only the server's recovery requester can delegate, never the send payload.
+    return {
+      initiator: "system",
+      senderThreadId: null,
+      ...(args.startedOnBehalfOf?.initiator === "system"
+        ? { interactionSenderThreadId: args.startedOnBehalfOf.senderThreadId }
+        : {}),
+    };
   }
 
   if (args.senderThreadId !== null) {

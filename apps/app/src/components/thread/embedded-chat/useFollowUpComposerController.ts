@@ -25,7 +25,10 @@ import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { useComposerAttachmentUploads } from "./useComposerAttachmentUploads";
 import { inlineQueuedExecutionControls } from "./inline-queued-execution";
 import { useQueuedMessageComposerHost } from "./useQueuedMessageComposerHost";
-import { buildInlineDraftComposer } from "./buildInlineDraftComposer";
+import {
+  buildInlineDraftComposer,
+  QUEUED_MESSAGE_SAVE,
+} from "./buildInlineDraftComposer";
 
 interface UseFollowUpComposerControllerArgs {
   ownerThreadId: string;
@@ -379,6 +382,8 @@ export function useFollowUpInlineQueuedEditor({
         promptActions: inlinePromptActions,
         promptPlaceholder,
         submit: handleInlineComposerSubmit,
+        ...QUEUED_MESSAGE_SAVE,
+        onEscape: dismissInlineQueuedMessageEditor,
         submitMode: { kind: "ready" },
         textEffects: queuedComposerTextEffects,
         threadRuntimeDisplayStatus: runtimeDisplayStatus,

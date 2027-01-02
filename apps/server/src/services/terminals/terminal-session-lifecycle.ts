@@ -1,6 +1,7 @@
 import { emitPluginTerminalInput } from "../plugins/plugin-thread-events.js";
 import { audienceForThread } from "../../ws/audience.js";
 import { resolveHostEnvironment } from "../hosts/host-environment.js";
+import { CommandAdmission, COMMAND_LIMIT_MS } from "./command-admission.js";
 import { randomUUID } from "node:crypto";
 import {
   createTerminalSession,
@@ -309,7 +310,12 @@ interface ListTerminalsArgs {
   query: TerminalListQuery;
 }
 
-interface CreateTerminalArgs {
+interface ManagedAccess {
+  bind?: (terminalId: string) => void;
+  check?: (row: TerminalSessionRow) => void;
+}
+
+interface CreateTerminalArgs extends ManagedAccess {
   ownerUserId?: string;
   payload: CreateTerminalRequest;
   remoteCommandThreadId?: string | null;
@@ -322,13 +328,15 @@ interface GetTerminalArgs {
 }
 
 interface TerminalCreatePayload {
+  admission?: CreateTerminalRequest["admission"];
+  target: TerminalCreateTarget;
   cols: number;
   rows: number;
   start?: NonNullable<CreateTerminalRequest["start"]>;
   title?: string;
 }
 
-interface CreateTerminalForTargetArgs {
+interface CreateTerminalForTargetArgs extends ManagedAccess {
   ownerUserId?: string;
   payload: TerminalCreatePayload;
   target: TerminalLaunchTarget;
@@ -630,6 +638,7 @@ export class TerminalSessionLifecycle {
     TerminalClientSocket,
     boolean
   >();
+  private readonly commands: CommandAdmission;
   private readonly outputFlow: TerminalOutputFlowControl;
   private commandExitListener?: (terminal: TerminalSessionRow) => void;
   private hasPendingMaintenanceExits = true;
@@ -638,6 +647,12 @@ export class TerminalSessionLifecycle {
     listener: (terminal: TerminalSessionRow) => void,
   ): void {
     this.commandExitListener = listener;
+
+    if (
+      !isMaintenanceFrozen(this.options.db) &&
+      !isServerMoveSnapshotFenced(this.options.db)
+    )
+      this.commands.recoverUnsent();
   }
 
   private notifyCommandExit(terminal: TerminalSessionRow): void {
@@ -647,6 +662,20 @@ export class TerminalSessionLifecycle {
   }
 
   constructor(private readonly options: TerminalSessionLifecycleOptions) {
+    this.commands = new CommandAdmission(
+      options.db,
+      (session) =>
+        this.notifyExitedTerminalSession({
+          session,
+          code: "terminal_closed",
+          message: "Managed command did not start",
+        }),
+      (terminalId) =>
+        this.options.logger.warn(
+          { terminalId },
+          "Managed command launch was interrupted",
+        ),
+    );
     this.outputFlow = new TerminalOutputFlowControl({
       sendDaemonMessage: (daemonSessionId, message) => {
         this.options.hub.sendDaemonSessionMessage(daemonSessionId, message);
@@ -808,6 +837,10 @@ export class TerminalSessionLifecycle {
     return toTerminalSession(session);
   }
 
+  existingManagedCommand(ownerId: string, operationId: string) {
+    return this.commands.existing(ownerId, operationId);
+  }
+
   async createTerminal(args: CreateTerminalArgs): Promise<TerminalSession> {
     const { target } = args.payload;
 
@@ -827,6 +860,8 @@ export class TerminalSessionLifecycle {
     return this.createTerminalForTarget({
       ownerUserId: args.ownerUserId,
       payload: args.payload,
+      bind: args.bind,
+      check: args.check,
       target: launchTarget,
       threadId:
         target.kind === "thread"
@@ -920,7 +955,7 @@ export class TerminalSessionLifecycle {
 
     const start = args.payload.start ?? DEFAULT_TERMINAL_START;
 
-    const startingSession = createTerminalSession(this.options.db, {
+    const sessionInput = {
       cols: args.payload.cols,
       daemonSessionId: daemonSession.id,
       environmentId: launchTarget.environmentId,
@@ -928,11 +963,117 @@ export class TerminalSessionLifecycle {
       initialCwd: launchTarget.initialCwd,
       rows: args.payload.rows,
       singleCommand: start.mode !== "shell",
-      status: "starting",
+      status: "starting" as const,
       threadId: args.threadId,
       title: args.title,
-    });
+    };
 
+    const admission = args.payload.admission;
+
+    if (admission) {
+      const bootId = this.options.hub.managedCommandBoot(daemonSession.id);
+
+      if (
+        !args.ownerUserId ||
+        start.mode !== "argv" ||
+        !daemonSession.instanceId ||
+        bootId === undefined
+      )
+        throw new ApiError(
+          409,
+          "managed_command_unsupported",
+          "This machine cannot verify managed command termination.",
+        );
+
+      const row = this.commands.submit({
+        session: sessionInput,
+        ownerId: args.ownerUserId,
+        instanceId: daemonSession.instanceId,
+        bootId,
+        admission,
+        identity: [
+          args.threadId,
+          launchTarget.hostId,
+          launchTarget.initialCwd,
+          args.payload.target,
+          launchTarget.environmentId,
+          start.argv,
+          admission.mode,
+        ],
+        bind: args.bind,
+        check: args.check,
+        launch: async (starting) => {
+          await this.openTerminal(
+            args,
+            launchTarget,
+            daemonSession.id,
+            starting,
+          );
+        },
+      });
+
+      return toTerminalSession(row);
+    }
+
+    const row = createTerminalSession(this.options.db, sessionInput);
+
+    return this.openTerminal(args, launchTarget, daemonSession.id, row);
+  }
+
+  private openStillAuthorized(
+    args: CreateTerminalForTargetArgs,
+    row: TerminalSessionRow,
+    daemonSessionId: string,
+  ) {
+    const { db } = this.options;
+
+    if (isServerMoveSnapshotFenced(db) || isMaintenanceFrozen(db))
+      throw serverMovingError();
+    const requested = args.payload.target;
+
+    const target =
+      requested.kind === "thread"
+        ? this.resolveThreadTerminalCreateTarget(
+            requested.threadId,
+            args.ownerUserId,
+          )
+        : requested;
+
+    const current = this.resolveTerminalLaunchTarget(target, args.ownerUserId);
+
+    if (
+      current.hostId !== row.hostId ||
+      current.environmentId !== row.environmentId ||
+      current.initialCwd !== row.initialCwd ||
+      requireConnectedHostSession(this.options, row.hostId, args.ownerUserId)
+        .id !== daemonSessionId
+    )
+      throw new ApiError(
+        409,
+        "command_target_changed",
+        "The command target changed while waiting.",
+      );
+
+    if (!args.ownerUserId)
+      throw new ApiError(403, "command_unauthorized", "Missing command owner");
+    assertHostAllowsExecutionForUser(this.options, {
+      hostId: row.hostId,
+      ownerUserId: args.ownerUserId,
+      ownerOnly: true,
+    });
+    args.check?.(row);
+
+    return current.daemonTarget;
+  }
+
+  private async openTerminal(
+    args: CreateTerminalForTargetArgs,
+    launchTarget: ResolvedTerminalLaunchTarget,
+    daemonSessionId: string,
+    startingSession: TerminalSessionRow,
+  ): Promise<TerminalSession> {
+    const start = args.payload.start ?? DEFAULT_TERMINAL_START;
+    const managed = !!args.payload.admission;
     const requestId = randomUUID();
 
     const openMessage: HostDaemonServerWsMessage = {
@@ -949,32 +1090,71 @@ export class TerminalSessionLifecycle {
       requestId,
       terminalId: startingSession.id,
       ...(args.threadId !== null ? { threadId: args.threadId } : {}),
-      target: launchTarget.daemonTarget,
+      target: managed
+        ? this.openStillAuthorized(args, startingSession, daemonSessionId)
+        : launchTarget.daemonTarget,
       cols: args.payload.cols,
       rows: args.payload.rows,
-      start,
+      start:
+        managed && start.mode === "argv"
+          ? { ...start, timeoutMs: COMMAND_LIMIT_MS }
+          : start,
     };
 
+    if (managed && !this.commands.dispatch(startingSession))
+      throw new ApiError(
+        409,
+        "command_cancelled",
+        "Command cancelled before launch",
+      );
+
     const pendingOpenKey = terminalRpcKey(
-      daemonSession.id,
+      daemonSessionId,
       startingSession.id,
       requestId,
     );
 
     const pendingOpen = this.pendingOpens.claim({
-      daemonSessionId: daemonSession.id,
+      daemonSessionId,
       requestId,
       rpcKey: pendingOpenKey,
       terminalId: startingSession.id,
     }).promise;
 
-    const sent = this.options.hub.sendDaemonSessionMessage(
-      daemonSession.id,
-      openMessage,
-    );
+    let sent: boolean;
+
+    try {
+      sent = this.options.hub.sendDaemonSessionMessage(
+        daemonSessionId,
+        openMessage,
+      );
+    } catch (error) {
+      this.pendingOpens.cancel(pendingOpenKey);
+
+      if (managed) {
+        this.commands.finish(startingSession.id, false);
+
+        const exited = updateTerminalById(this.options.db, startingSession.id, {
+          kind: "exit",
+          closeReason: "daemon-disconnect",
+          exitCode: null,
+        });
+
+        if (exited)
+          this.notifyExitedTerminalSession({
+            session: exited,
+            code: "host_disconnected",
+            message: "Command dispatch could not be confirmed",
+          });
+      }
+
+      throw error;
+    }
 
     if (!sent) {
       this.pendingOpens.cancel(pendingOpenKey);
+
+      if (managed) this.commands.finish(startingSession.id, true);
 
       const exited = updateTerminalById(this.options.db, startingSession.id, {
         closeReason: "daemon-disconnect",
@@ -1002,6 +1182,9 @@ export class TerminalSessionLifecycle {
       const code = error instanceof ApiError ? error.body.code : null;
       const fenced = isServerMoveSnapshotFenced(this.options.db);
 
+      if (managed && !fenced && code !== "host_disconnected")
+        this.commands.finish(startingSession.id, false);
+
       if (code === "terminal_open_timeout" || code === "server_moving") {
         if (!fenced) {
           const exited = updateTerminalById(
@@ -1020,7 +1203,7 @@ export class TerminalSessionLifecycle {
           }
         }
 
-        this.options.hub.sendDaemonSessionMessage(daemonSession.id, {
+        this.options.hub.sendDaemonSessionMessage(daemonSessionId, {
           type: "terminal.close",
           terminalId: startingSession.id,
           reason: "open-timeout",
@@ -1043,18 +1226,20 @@ export class TerminalSessionLifecycle {
 
     const runningSession = updateTerminalSession(this.options.db, {
       scope: {
-        daemonSessionId: daemonSession.id,
+        daemonSessionId,
         kind: "daemon",
         statuses: ["starting"],
         terminalId: startingSession.id,
       },
       update: {
         cols: opened.cols,
-        daemonSessionId: daemonSession.id,
+        daemonSessionId,
         initialCwd: opened.initialCwd,
         kind: "running",
         rows: opened.rows,
-        title: args.payload.title ?? opened.title,
+        title: managed
+          ? "Managed command"
+          : (args.payload.title ?? opened.title),
       },
     });
 
@@ -1065,7 +1250,7 @@ export class TerminalSessionLifecycle {
       );
 
       const originalDaemonSession = getSessionById(this.options.db, {
-        sessionId: daemonSession.id,
+        sessionId: daemonSessionId,
       });
 
       if (
@@ -1075,14 +1260,14 @@ export class TerminalSessionLifecycle {
         originalDaemonSession?.status === "active" &&
         originalDaemonSession.hostId === launchTarget.hostId &&
         this.options.hub.getDaemonSessionIdForHost(launchTarget.hostId) ===
-          daemonSession.id &&
+          daemonSessionId &&
         !isServerMoveSnapshotFenced(this.options.db)
       ) {
         return toTerminalSession(completedSession);
       }
 
       this.closeStaleOpenedTerminal({
-        daemonSessionId: daemonSession.id,
+        daemonSessionId,
         terminalId: startingSession.id,
       });
       throw new ApiError(
@@ -1093,7 +1278,7 @@ export class TerminalSessionLifecycle {
           details: {
             terminalId: startingSession.id,
             hostId: launchTarget.hostId,
-            daemonSessionId: daemonSession.id,
+            daemonSessionId,
             requestId,
           },
         },
@@ -1266,6 +1451,30 @@ export class TerminalSessionLifecycle {
     args: CloseTerminalSessionArgs,
   ): Promise<TerminalSession> {
     const current = args.current;
+
+    const claim = current.singleCommand
+      ? this.commands.get(current.id)
+      : undefined;
+
+    if (claim?.phase === "queued") {
+      const cancelled = this.commands.cancelQueued(
+        current.id,
+        args.payload.reason,
+      );
+
+      if (cancelled) return toTerminalSession(cancelled);
+    }
+
+    if (claim && current.status !== "exited") {
+      this.commands.cancelling(current.id);
+
+      if (current.status === "disconnected")
+        throw new ApiError(
+          409,
+          "command_stop_pending",
+          "Command stop will be requested when this machine reconnects.",
+        );
+    }
 
     if (current.status === "exited") {
       return toTerminalSession(current);
@@ -1460,6 +1669,23 @@ export class TerminalSessionLifecycle {
       args.ownerUserId,
     );
 
+    if (
+      current.singleCommand &&
+      (current.status === "starting" || current.status === "exited")
+    ) {
+      const claim = this.commands.get(current.id);
+
+      if (claim && (current.status === "starting" || !claim.dispatched))
+        return {
+          chunks: [],
+          nextSeq: 0,
+          truncated: false,
+          status: current.status,
+          exitCode: null,
+          closeReason: current.closeReason,
+        };
+    }
+
     if (isRunningBrowserTerminalSession(current)) {
       return this.readRunningTerminalOutput({
         query: args.query,
@@ -1600,6 +1826,23 @@ export class TerminalSessionLifecycle {
     };
   }
 
+  stopManagedCommands(threadId: string): void {
+    for (const { id } of this.commands.forThread(threadId)) {
+      const current = getTerminalById(this.options.db, id);
+
+      if (!current || current.status === "exited") continue;
+      void this.closeTerminalSession({
+        current,
+        payload: { mode: "force", reason: "user" },
+      }).catch(() =>
+        this.options.logger.warn(
+          { terminalId: id },
+          "Managed command stop requires reconciliation",
+        ),
+      );
+    }
+  }
+
   closeDeletedThreadTerminals(args: CloseDeletedThreadTerminalsArgs): void {
     this.closeTerminalsForLifecycle({
       listScope: { kind: "thread", threadId: args.threadId },
@@ -1650,6 +1893,12 @@ export class TerminalSessionLifecycle {
       getSessionById(this.options.db, { sessionId: args.daemonSessionId })
         ?.instanceId ?? null;
 
+    this.commands.recover(
+      args.hostId,
+      openedInstanceId,
+      this.options.hub.managedCommandBoot(args.daemonSessionId) ?? null,
+    );
+
     const disconnected = listTerminalSessions(this.options.db, {
       scope: { hostId: args.hostId, kind: "host", statuses: ["disconnected"] },
       visible: false,
@@ -1689,6 +1938,13 @@ export class TerminalSessionLifecycle {
         type: "session-updated",
         session: toTerminalSession(reconnected),
       });
+
+      if (this.commands.get(session.id)?.phase === "cancelling")
+        this.options.hub.sendDaemonSessionMessage(args.daemonSessionId, {
+          type: "terminal.close",
+          terminalId: session.id,
+          reason: "user",
+        });
       this.requestTerminalCatchUp({
         daemonSessionId: args.daemonSessionId,
         terminalId: reconnected.id,
@@ -1914,6 +2170,9 @@ export class TerminalSessionLifecycle {
 
         const status = admissionHeld ? 409 : 502;
         const errorOptions = admissionHeld ? { retryable: true } : undefined;
+
+        if (args.message.notStarted && this.pendingOpens.key(rpcKey))
+          this.commands.finish(args.message.terminalId, true);
         this.pendingOpens.fail(
           rpcKey,
           new ApiError(
@@ -1950,6 +2209,41 @@ export class TerminalSessionLifecycle {
           this.options.db,
           args.message.terminalId,
         );
+
+        const claim = this.commands.get(args.message.terminalId);
+
+        if (claim && claim.phase !== "finished") {
+          const reporter = getSessionById(this.options.db, {
+            sessionId: args.sessionId,
+          });
+
+          if (
+            claim.phase === "queued" ||
+            claim.hostId !== args.hostId ||
+            args.message.daemonInstanceId !== claim.instanceId ||
+            reporter?.hostId !== args.hostId ||
+            reporter.status !== "active" ||
+            this.options.hub.getDaemonSessionIdForHost(args.hostId) !==
+              args.sessionId
+          )
+            return;
+          const confirmed = args.message.treeTermination === "confirmed";
+
+          if (terminal && terminal.status !== "exited") {
+            const receipt = this.toTerminalExitReceipt(terminal, args.message);
+
+            if (!confirmed || args.message.timedOut) receipt.exitCode = null;
+
+            if (
+              !this.persistDaemonTerminalExit(terminal, receipt, args.sessionId)
+            )
+              return;
+          }
+
+          this.commands.finish(claim.terminalId, confirmed);
+
+          return "exit-ack";
+        }
 
         if (terminal === null) return "exit-ack";
 
@@ -2070,6 +2364,7 @@ export class TerminalSessionLifecycle {
   }
 
   deferMaintenanceTerminalExit(args: DaemonTerminalExitArgs): void {
+    if (this.commands.get(args.message.terminalId)) return;
     const terminal = getTerminalById(this.options.db, args.message.terminalId);
 
     if (terminal === null || !this.ownsReportedTerminal(args, terminal)) return;
@@ -2083,6 +2378,13 @@ export class TerminalSessionLifecycle {
 
   replayPendingMaintenanceExits(): void {
     const { db, config } = this.options;
+
+    if (
+      !isMaintenanceFrozen(db) &&
+      !isServerMoveSnapshotFenced(db) &&
+      !db.$client.inTransaction
+    )
+      this.commands.resume();
 
     if (
       !this.hasPendingMaintenanceExits ||
@@ -2204,6 +2506,15 @@ export class TerminalSessionLifecycle {
       scope: args.listScope,
       visible: false,
     });
+
+    for (const row of currentSessions) {
+      if (!row.singleCommand) continue;
+      const claim = this.commands.get(row.id);
+
+      if (claim?.phase === "queued")
+        this.commands.cancelQueued(row.id, args.closeReason);
+      else if (claim) this.commands.cancelling(row.id);
+    }
 
     this.requestTerminalCloses({
       closeReason: args.closeReason,
@@ -2454,7 +2765,42 @@ export class TerminalSessionLifecycle {
   private disconnectDaemonSessionTerminals(
     args: DisconnectDaemonSessionTerminalsArgs,
   ): void {
+    for (const row of listTerminalSessions(this.options.db, {
+      scope: {
+        kind: "daemon",
+        daemonSessionId: args.daemonSessionId,
+        statuses: ["starting"],
+      },
+      visible: false,
+    })) {
+      if (row.singleCommand && this.commands.get(row.id)?.phase === "queued")
+        this.commands.cancelQueued(row.id, "daemon-disconnect");
+    }
+
+    const interruptedLaunches = listTerminalSessions(this.options.db, {
+      scope: {
+        kind: "daemon",
+        daemonSessionId: args.daemonSessionId,
+        statuses: ["starting"],
+      },
+      visible: false,
+    })
+      .filter((row) => row.singleCommand && this.commands.get(row.id))
+      .flatMap((row) => {
+        const updated = updateTerminalSession(this.options.db, {
+          scope: {
+            kind: "terminal",
+            terminalId: row.id,
+            statuses: ["starting"],
+          },
+          update: { kind: "disconnect", retainDaemonSession: true },
+        });
+
+        return updated ? [updated] : [];
+      });
+
     const disconnected = [
+      ...interruptedLaunches,
       ...updateTerminalSessions(this.options.db, {
         scope: {
           daemonSessionId: args.daemonSessionId,
@@ -2525,6 +2871,12 @@ export class TerminalSessionLifecycle {
       !(error instanceof ApiError) ||
       error.body.code !== "terminal_close_timeout"
     ) {
+      return;
+    }
+
+    if (this.commands.get(pending.terminalId)) {
+      this.commands.finish(pending.terminalId, false);
+
       return;
     }
 

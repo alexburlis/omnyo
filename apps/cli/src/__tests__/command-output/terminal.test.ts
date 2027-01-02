@@ -25,6 +25,8 @@ import {
   resolveSendData,
 } from "../../commands/terminal.js";
 
+const operationId = "09fd2341-2db1-487a-bb84-e7c7179f5a21";
+
 function makeTerminalSession(overrides: Record<string, unknown> = {}) {
   return {
     id: "term-1",
@@ -106,6 +108,86 @@ describe("omnyo run", () => {
     });
     expect(write).toHaveBeenCalledWith(Buffer.from("main"));
   });
+
+  it("uses one terminal while waiting for shared admission and streams only command output", async () => {
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const result = api["v1.terminals.:terminalId.output.$get"];
+
+    const output = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ...result,
+        status: "starting",
+        exitCode: null,
+        chunks: [],
+        nextSeq: 0,
+      })
+      .mockResolvedValue(result);
+
+    const { spies } = await runCliCase({
+      args: [
+        ...args.slice(0, 3),
+        "--admission",
+        "shared",
+        "--operation-id",
+        operationId.toUpperCase(),
+        "--",
+        "build",
+        "--admission",
+        "child argument",
+      ],
+      register,
+      env: { OMNYO_PROJECT_ID: "proj-1", OMNYO_THREAD_ID: "thr_self" },
+      api: {
+        ...api,
+        "v1.terminals.$post": makeTerminalSession({ status: "starting" }),
+        "v1.terminals.:terminalId.output.$get": output,
+      },
+    });
+
+    const create = spies["v1.terminals.$post"];
+    expect(create).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledWith({
+      json: expect.objectContaining({
+        admission: { mode: "shared", operationId },
+        start: {
+          mode: "argv",
+          argv: ["build", "--admission", "child argument"],
+        },
+        target: { kind: "environment", environmentId: "env-1" },
+      }),
+    });
+    expect(output).toHaveBeenCalledTimes(2);
+    expect(collectLogLines(vi.mocked(console.error)).join(" ")).toContain(
+      "term-1",
+    );
+    expect(write).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledWith(Buffer.from("main"));
+  });
+
+  it.each([
+    ["--admission", "shared"],
+    ["--operation-id", operationId],
+    ["--admission", "invalid", "--operation-id", operationId],
+    ["--admission", "exclusive", "--operation-id", "invalid"],
+  ])(
+    "rejects incomplete or invalid admission before dispatch %#",
+    async (...flags) => {
+      const create = vi.fn();
+      await expect(
+        runCliCase({
+          args: [...args.slice(0, 3), ...flags, ...args.slice(3)],
+          register,
+          env: { OMNYO_PROJECT_ID: "proj-1" },
+          api: { ...api, "v1.terminals.$post": create },
+        }),
+      ).rejects.toThrow("process.exit:1");
+      expect(create).not.toHaveBeenCalled();
+      expect(collectLogLines(vi.mocked(console.error)).join(" ")).toContain(
+        "--operation-id",
+      );
+    },
+  );
 
   it("uses the current project's registered folder without a checkout", async () => {
     vi.spyOn(process.stdout, "write").mockReturnValue(true);
@@ -435,49 +517,93 @@ describe("omnyo terminal command output", () => {
     },
   );
 
-  it("returns a handle for an enabled chat's command without arming a wake", async () => {
-    const session = makeTerminalSession({
-      threadId: "thr_self",
-      status: "exited",
-      exitCode: 7,
-    });
+  it.each([
+    { status: "exited", exitCode: 7, flags: [], admission: undefined },
+    {
+      status: "starting",
+      exitCode: null,
+      flags: ["--admission", "exclusive", "--operation-id", operationId],
+      admission: { mode: "exclusive", operationId },
+    },
+  ])(
+    "returns an enabled chat's $status handle without arming a wake",
+    async ({ status, exitCode, flags, admission }) => {
+      const session = makeTerminalSession({
+        threadId: "thr_self",
+        status,
+        exitCode,
+      });
 
-    const { json, spies } = await runCliCase({
-      args: [
-        "terminal",
-        "create",
-        "--thread",
-        "thr_self",
-        "--json",
-        "--",
-        "build",
-      ],
-      register,
-      env: { OMNYO_THREAD_ID: "thr_self" },
-      api: {
-        "v1.threads.:id.explicit-waits.$get": {
-          version: 1,
-          enabled: true,
-          current: null,
+      const { json, spies } = await runCliCase({
+        args: [
+          "terminal",
+          "create",
+          "--thread",
+          "thr_self",
+          "--json",
+          ...flags,
+          "--",
+          "build",
+        ],
+        register,
+        env: { OMNYO_THREAD_ID: "thr_self" },
+        api: {
+          "v1.threads.:id.explicit-waits.$get": {
+            version: 1,
+            enabled: true,
+            current: null,
+          },
+          "v1.terminals.$post": session,
+          "v1.threads.:id.waits.$post": {},
         },
-        "v1.terminals.$post": session,
-        "v1.threads.:id.waits.$post": {},
-      },
-    });
+      });
 
-    expect(spies["v1.threads.:id.explicit-waits.$get"]).toHaveBeenCalledWith({
-      param: { id: "thr_self" },
-    });
-    expect(spies["v1.terminals.$post"]).toHaveBeenCalledOnce();
-    expect(spies["v1.terminals.$post"]).toHaveBeenCalledWith({
-      json: expect.objectContaining({ explicitWaitVersion: 1 }),
-    });
-    expect(spies["v1.threads.:id.waits.$post"]).not.toHaveBeenCalled();
-    expect(json()).toEqual({
-      ...session,
-      handle: { kind: "terminal", id: session.id },
-    });
-  });
+      expect(spies["v1.threads.:id.explicit-waits.$get"]).toHaveBeenCalledWith({
+        param: { id: "thr_self" },
+      });
+      expect(spies["v1.terminals.$post"]).toHaveBeenCalledOnce();
+      expect(spies["v1.terminals.$post"]).toHaveBeenCalledWith({
+        json: expect.objectContaining({ admission, explicitWaitVersion: 1 }),
+      });
+      expect(spies["v1.threads.:id.waits.$post"]).not.toHaveBeenCalled();
+      expect(json()).toEqual({
+        ...session,
+        handle: { kind: "terminal", id: session.id },
+      });
+    },
+  );
+
+  it.each([
+    { parts: [], hint: "argv" },
+    { parts: ["--command", "build"], hint: "argv" },
+    { parts: ["--attach", "--", "build"], hint: "--attach" },
+  ])(
+    "rejects incompatible admission options before launch %#",
+    async ({ parts, hint }) => {
+      const create = vi.fn();
+      await expect(
+        runCliCase({
+          args: [
+            "terminal",
+            "create",
+            "--thread",
+            "thr_self",
+            "--admission",
+            "exclusive",
+            "--operation-id",
+            operationId,
+            ...parts,
+          ],
+          register,
+          api: { "v1.terminals.$post": create },
+        }),
+      ).rejects.toThrow("process.exit:1");
+      expect(create).not.toHaveBeenCalled();
+      expect(collectLogLines(vi.mocked(console.error)).join(" ")).toContain(
+        hint,
+      );
+    },
+  );
 
   it.each([
     {

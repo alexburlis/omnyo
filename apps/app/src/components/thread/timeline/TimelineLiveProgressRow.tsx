@@ -21,6 +21,7 @@ import {
 } from "./TimelineWorkingIndicator.js";
 
 export interface TimelineLiveProgressRowProps {
+  docked?: boolean;
   label?: string;
   isThinking?: boolean;
   details?: string;

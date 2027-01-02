@@ -34,7 +34,8 @@ import { mountTaskManagerList, useTaskManager } from "../lib/task-manager.ts";
 import { useTaskUsage, type TaskUsage } from "../lib/use-task-usage.ts";
 import { ChatActionsMenu, ChatRowMenu } from "./chat-actions.tsx";
 import { ChatSelection, useChatSelected } from "./chat-selection.tsx";
-import { openFromClick } from "./feed.tsx";
+import { ProjectOrbit } from "./chat-spinner.tsx";
+import { openFromClick, RunProgressBar } from "./feed.tsx";
 import { useMinute } from "./row-rail.tsx";
 import { tagMenuItems } from "./tags.tsx";
 import { ProjectItems } from "./project-items.tsx";
@@ -47,15 +48,6 @@ const names = { agents: "Chats", inbox: "Inbox", bots: "Bots" } as const;
 const live = ["active", "shelved"] as const;
 
 const history = ["archived"] as const;
-
-function Project({ thread, bot }: { thread: PluginSidebarThread; bot: boolean }) {
-  return (
-    <span className="ct-project-mark" data-bot={bot || undefined}>
-      <ProjectIcon projectId={thread.projectId} className="ct-project-icon" />
-      {bot && <span>BOT</span>}
-    </span>
-  );
-}
 
 function ConversationRow({
   row,
@@ -82,7 +74,7 @@ function ConversationRow({
   tags: TagState;
   usage: TaskUsage;
 }) {
-  const { node, bot, group, failed, depth, expanded, last } = row;
+  const { node, bot, group, failed, run, depth, expanded, last } = row;
   const { id, displayTitle: title, isUnread, isArchived } = thread;
   const at = threadActivityAt(thread);
   const now = useMinute();
@@ -114,7 +106,7 @@ function ConversationRow({
     project,
     bot && "Bot",
     child && (node.continuation ? "Earlier chat" : "Subchat"),
-    isArchived ? "Archived" : failed ? "Failed" : group,
+    isArchived ? "Archived" : failed ? "Failed" : run ? "Working" : group,
     isUnread && "Unread",
     draft && "Unsent draft",
     selected && "Selected",
@@ -122,7 +114,19 @@ function ConversationRow({
     .filter(Boolean)
     .join(" · ");
 
-  const projectIcon = <Project thread={thread} bot={bot} />;
+  const projectIcon = (
+    <span className="ct-project-mark" aria-hidden>
+      {child && !toggle ? (
+        <Icon
+          name={node.continuation ? "Clock" : "Bot"}
+          className="size-3.5 text-muted-foreground"
+        />
+      ) : (
+        <ProjectIcon projectId={thread.projectId} className="ct-project-icon" />
+      )}
+      {run && <ProjectOrbit />}
+    </span>
+  );
 
   return (
     <ChatRowMenu
@@ -136,7 +140,7 @@ function ConversationRow({
         data-last={last || undefined}
         data-open-in-pane={openInPane || undefined}
         data-unread={isUnread}
-        data-state={failed ? "failed" : group === "Needs you" ? "need" : node.state}
+        data-state={failed ? "failed" : group === "Needs you" ? "need" : run ? "run" : node.state}
         data-sidebar-row-presentation="owned"
         style={child ? { marginInlineStart: Math.min(depth - 1, 4) * 14 } : undefined}
         onKeyDown={(event) => {
@@ -185,20 +189,18 @@ function ConversationRow({
             });
           }}
         >
-          {toggle ? (
-            <span className="ct-project-mark" aria-hidden />
-          ) : child ? (
-            <Icon
-              name={node.continuation ? "Clock" : "Bot"}
-              className="size-3.5 shrink-0 text-muted-foreground"
-              aria-hidden
-            />
-          ) : (
-            projectIcon
+          {toggle ? <span className="ct-project-mark" aria-hidden /> : projectIcon}
+          {bot && (
+            <span className="ct-bot-label" aria-hidden>
+              BOT
+            </span>
           )}
           <span className="ct-conversation-text">
             <span className="ct-conversation-title">
-              <span data-thread-title="">{rename.editor ?? title}</span>
+              <span className="ct-conversation-name">
+                <span data-thread-title="">{rename.editor ?? title}</span>
+                {run && <RunProgressBar progress={run.progress} />}
+              </span>
               {draft && (
                 <Icon
                   name="Edit"
@@ -206,18 +208,14 @@ function ConversationRow({
                   className="size-3 shrink-0 text-muted-foreground"
                 />
               )}
-              {isUnread && (
-                <span className="ct-conversation-unread" aria-label="Unread" role="img" />
-              )}
               {!isArchived &&
+                !run &&
                 (failed ? (
                   <StatusDot tone="error" />
                 ) : group === "Needs you" ? (
                   <span className="op-question-mark">
                     <ThreadStatusGlyph indicator="waiting-for-input" size="compact" />
                   </span>
-                ) : node.state === "run" || group === "Working" ? (
-                  <StatusDot tone="active" spin />
                 ) : group === "Waiting" || node.state === "que" ? (
                   <StatusDot tone="pending" />
                 ) : null)}
@@ -380,10 +378,15 @@ export function ConversationList({
         >
           {group}
           <Icon name="ChevronRight" className={open ? "size-3 rotate-90" : "size-3"} />
-          <span className="ml-auto inline-flex items-center gap-1.5">
-            {!!unread && <span className="ct-group-unread">{unread} unread</span>}
-            <span className="op-group-count">{count}</span>
-          </span>
+          {!open && (
+            <span className="op-group-count">
+              {unread > 0 && <span className="ct-group-unread">{unread} unread</span>}
+              <span>
+                {count}
+                <span className="sr-only"> total</span>
+              </span>
+            </span>
+          )}
         </button>
       );
     }

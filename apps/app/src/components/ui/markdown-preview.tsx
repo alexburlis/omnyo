@@ -3323,8 +3323,26 @@ function MarkdownPreviewComponent({
       ? usesIncrementalBlocks && findMarkdownPieceCandidates(body).length === 0
       : promptMentions === undefined);
 
+  // INVARIANT: Remark transforms mutate the parsed tree. Link handlers and display settings do not.
+  const workerParseConfig = useMemo(
+    () => ({
+      baseRemarkPlugins,
+      codeFenceRegistry,
+      messageDirectiveRegistry,
+      sourcePrefix,
+      streamingTailOwner,
+    }),
+    [
+      baseRemarkPlugins,
+      codeFenceRegistry,
+      messageDirectiveRegistry,
+      sourcePrefix,
+      streamingTailOwner,
+    ],
+  );
+
   const prepared = usePreparedMarkdownParse({
-    config: workerRenderConfig,
+    config: workerParseConfig,
     directives: hasMessageDirectives,
     enabled: usesWorker,
     source: body,

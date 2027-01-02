@@ -19,6 +19,28 @@ The command prints output and
 returns the exit code. After 30 seconds, use the reported terminal ID to
 continue waiting. Do not start the command again.
 
+Coordinating one command on a machine
+
+Use shared admission for a build or preparation step that can run alongside
+other shared commands. Choose exclusive for a measurement that needs the other
+managed commands on that machine to finish first. Keep each command in the
+foreground until its work is complete.
+
+  omnyo run --machine laptop --admission shared --operation-id <build-uuid> -- pnpm build
+  omnyo terminal create --thread <thread-id> --admission exclusive --operation-id <measurement-uuid> --json -- ./measure --samples 5
+
+Generate a fresh UUID for each operation. If the create response is lost,
+retry the identical request with the same UUID. Once you have the terminal ID,
+follow that terminal. `run` prints its ID on stderr and keeps the usual 30-second
+wait. `terminal create` returns immediately and includes a handle in chats with
+explicit waits. A queued terminal has status `starting`. The queue and the
+running command each have a 30-minute limit.
+
+Pass the executable and its arguments after `--`. Admission excludes interactive
+shells, `--command` and `--attach`. It coordinates only commands that opt in.
+Other processes can still run on the machine. Existing access checks and
+project launch rules still apply.
+
 Use terminals for long-running commands that should stay alive for the user,
 such as dev servers, watch tasks, REPLs, and database consoles. A terminal is a
 real persistent PTY and appears in the Omnyo UI.

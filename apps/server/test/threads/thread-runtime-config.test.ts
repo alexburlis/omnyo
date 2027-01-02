@@ -1854,6 +1854,10 @@ describe("thread runtime config", () => {
             required: ["path"],
           }),
         }),
+        expect.objectContaining({
+          name: "parallel_tasks",
+          description: expect.stringContaining("Keep the main work here"),
+        }),
       ]);
       expect(runtimeConfig.instructions).not.toContain(
         "You are working inside Omnyo, an agentic IDE",

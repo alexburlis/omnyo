@@ -18,6 +18,7 @@ type NativeQuestionSubmission = {
   id: string;
   revision: number;
   submittedAt: number;
+  pending: boolean;
 };
 
 export function nativeQuestionSubmissionKey(
@@ -52,6 +53,7 @@ export function useNativeQuestionSubmissions() {
           ? parsed.data.map((question) => ({
               ...question,
               submittedAt: mutation.state.submittedAt,
+              pending: mutation.state.status === "pending",
             }))
           : [];
       });
@@ -66,6 +68,7 @@ export function useNativeQuestionSubmissions() {
           submission.threadId !== current.threadId ||
           submission.id !== current.id ||
           submission.revision !== current.revision ||
+          submission.pending !== current.pending ||
           submission.submittedAt !== current.submittedAt
         );
       })
@@ -125,7 +128,15 @@ export function projectSubmittedNativeQuestions(
         (submission) =>
           submission.threadId === question.threadId &&
           submission.id === question.id &&
-          submission.revision === question.revision,
+          submission.revision === question.revision &&
+          (!submission.pending ||
+            !snapshot.linkedQuestions?.some(
+              (link) =>
+                link.kind === "native" &&
+                link.threadId === question.threadId &&
+                link.questionId === question.id &&
+                link.revision === question.revision,
+            )),
       ),
   );
 

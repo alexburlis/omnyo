@@ -103,6 +103,7 @@ interface RequestThreadTargetReprovisionArgs {
   initiator: ThreadTurnInitiator;
   retryOf?: TurnRequestRetryMarker;
   senderThreadId: string | null;
+  interactionSenderThreadId?: string;
   systemMessageKind?: SystemMessageKind;
   systemMessageSubject?: SystemMessageSubject | null;
   provider: {
@@ -387,6 +388,7 @@ export function requestThreadProvision(
       systemMessageKind: args.systemMessageKind,
       systemMessageSubject: args.systemMessageSubject,
       senderThreadId,
+      interactionSenderThreadId: args.author.interactionSenderThreadId,
       requestMethod: "thread/start",
       source: "spawn",
       target,
@@ -590,6 +592,7 @@ function appendReprovisionTurnRequest(
         execution: args.execution,
         initiator: args.initiator,
         senderThreadId: args.senderThreadId,
+        interactionSenderThreadId: args.interactionSenderThreadId,
         systemMessageKind: args.systemMessageKind,
         systemMessageSubject: args.systemMessageSubject,
         requestMethod: "turn/start",
@@ -807,6 +810,7 @@ async function advanceThreadProvisioningOnce(
     failThreadProvisioning(deps, {
       thread: failureThread,
       environmentId: context.state.environmentId ?? failureThread.environmentId,
+      ...(error instanceof ApiError ? { code: error.body.code } : {}),
       detail,
     });
   }

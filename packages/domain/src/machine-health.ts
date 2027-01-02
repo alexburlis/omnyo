@@ -102,6 +102,8 @@ export type MachineSample = MachineMetrics & { at: number };
 
 export interface MachineHealth {
   hostId: string;
+  /** The admission guard's current reason for refusing a new start, when available. */
+  startPressure?: string | null;
   status: "healthy" | "busy" | "degraded" | "unreachable" | "unknown";
   lastPingAt: number | null;
   lastWorkerAt: number | null;

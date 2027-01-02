@@ -65,6 +65,14 @@ const hostDraftMocks = vi.hoisted(() => ({
   subscribed: false,
 }));
 
+vi.mock("@/hooks/useHostDaemon", () => ({
+  useHostDaemon: () => ({ localHostId: "local" }),
+}));
+
+vi.mock("@/hooks/queries/host-queries", () => ({
+  useHosts: () => ({ data: [] }),
+}));
+
 vi.mock("@/components/machines/MachineAccessRequestCard", () => ({
   ThreadMachineAccess: ({ threadId }: { threadId: string }) => (
     <div data-testid="machine-review">{threadId}</div>

@@ -110,7 +110,7 @@
   --launch-offset: clamp(0.75rem, calc((100dvh - 29rem) * 0.4), 24dvh);
   top: var(--launch-offset);
   max-height: calc(100dvh - var(--launch-offset) - 0.75rem);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 /* Suggestions and menus portal outside the scrolling content. */
 .omnyo-new-chat-launcher [data-new-chat-launcher] {
@@ -137,9 +137,6 @@
   }
 }
 @media (height < 35rem) {
-  .omnyo-new-chat-launcher > header {
-    padding-block: 2px;
-  }
   .omnyo-new-chat-launcher [data-new-chat-dock] {
     --new-chat-list-limit: clamp(5rem, calc(100dvh - 16rem), 14rem);
   }

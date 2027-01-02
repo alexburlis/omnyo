@@ -101,6 +101,7 @@ export default defineConfig({
       input: {
         index: resolve(import.meta.dirname, "index.html"),
         current: resolve(import.meta.dirname, "current.html"),
+        composer: resolve(import.meta.dirname, "composer.html"),
       },
     },
     target: "esnext",

@@ -54,11 +54,13 @@ function groupItemsByDrawer(
 
 function buildStripGridColumns({
   panelCount,
+  isMode,
   hasItems,
   hasOverflow,
   hasTrailing,
 }: {
   panelCount: number;
+  isMode: boolean;
   hasItems: boolean;
   hasOverflow: boolean;
   hasTrailing: boolean;
@@ -70,7 +72,8 @@ function buildStripGridColumns({
     () => "minmax(0, 1fr)",
   );
 
-  if (hasItems) columns.push("minmax(0, 2fr)");
+  if (hasItems)
+    columns.push(isMode && panelCount ? "fit-content(65%)" : "minmax(0, 2fr)");
 
   if (hasOverflow) columns.push("auto");
 
@@ -168,6 +171,7 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
   const defaultOverflowGroup = overflowGroups[0];
 
   const gridColumns = buildStripGridColumns({
+    isMode: primary?.tone === "mode",
     panelCount: hasPanels ? panelCount : 0,
     hasItems: hasItems && (primary !== null || !hasPanels),
     hasOverflow:
@@ -181,7 +185,7 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
       : primary?.tone === "error"
         ? "bg-[color-mix(in_oklab,var(--destructive)_10%,transparent)]"
         : primary?.tone === "mode"
-          ? "bg-[color-mix(in_oklab,var(--timeline-accent)_8%,transparent)]"
+          ? "bg-[color-mix(in_oklab,var(--timeline-accent)_4%,transparent)]"
           : undefined;
 
   const handleStripKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -280,7 +284,8 @@ export const ComposerUnifiedStrip = memo(function ComposerUnifiedStrip({
         <div
           data-composer-strip-main=""
           className={cn(
-            "@container/composer-main order-10 row-start-2 flex min-h-9 min-w-0 items-stretch overflow-x-auto overscroll-x-contain [scrollbar-width:none] max-md:min-h-10",
+            primary.tone !== "mode" && "@container/composer-main",
+            "order-10 row-start-2 flex min-h-9 min-w-0 items-stretch overflow-x-auto overscroll-x-contain [scrollbar-width:none] max-md:min-h-10",
             toneTintClass,
           )}
         >

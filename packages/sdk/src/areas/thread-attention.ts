@@ -1,5 +1,7 @@
 import type {
   AttentionCommand,
+  LinkedAnswerCommand,
+  LinkedAnswerResult,
   ChatRequestCommand,
 } from "@omnyo/server-contract";
 import type {
@@ -20,6 +22,11 @@ export interface ExperimentalThreadAttentionArea {
     signal?: AbortSignal;
   }): Promise<ThreadAttentionSnapshot>;
   snapshot(args?: { signal?: AbortSignal }): Promise<ThreadAttentionSnapshot>;
+  answerLinked(args: {
+    threadId: string;
+    command: LinkedAnswerCommand;
+    signal?: AbortSignal;
+  }): Promise<LinkedAnswerResult>;
   command(args: {
     threadId: string;
     command: AttentionCommand;
@@ -53,6 +60,13 @@ export function createThreadAttentionArea({
       transport.readJson(
         transport.api.v1["thread-attention"].$get(
           {},
+          ...signalRequestArgs(args.signal),
+        ),
+      ),
+    answerLinked: (args) =>
+      transport.readJson(
+        transport.api.v1.threads[":id"].attention["linked-answer"].$post(
+          { param: { id: args.threadId }, json: args.command },
           ...signalRequestArgs(args.signal),
         ),
       ),
