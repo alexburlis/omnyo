@@ -6,10 +6,17 @@ a thread, run a saved command or enable a supervisor.
 
 ## Inspect current work
 
-Run from the repository root with the installed Omnyo CLI.
+Omnyo checks a chat's existing work summary when returning its list entry or details.
+`work.continuationCandidate` is true when the agent appears to own unfinished
+work and the summary shows no competing activity or input. It is advisory.
+The check never calls a model, looks up proofs or schedules another turn.
+Older servers can omit the field.
+
+Run from the repository root with the installed Omnyo CLI. With no arguments
+the script runs `shadow` once and exits.
 
 ```sh
-node scripts/supervisor.mjs shadow
+node scripts/supervisor.mjs
 node scripts/supervisor.mjs shadow --inspect
 node scripts/supervisor.mjs shadow --inspect --thread "$THREAD_ID"
 ```

@@ -183,6 +183,7 @@ const threadWorkPrimarySchema = z.object({
 });
 
 export const threadWorkSummarySchema = z.object({
+  continuationCandidate: z.boolean().optional(),
   unarchiveRevision: z.number().int().nonnegative().optional(),
   /** Stable through completion of the current turn. Invalidated by new work or reopening. */
   producerEpoch: z

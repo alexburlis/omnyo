@@ -139,6 +139,14 @@ it("observes an open goal on the public thread list and yields to newer owner in
       },
     };
 
+    const [listed] = await reader.list(id);
+    expect(listed.work).toMatchObject({ continuationCandidate: true });
+    const detail = await harness.app.request(`/api/v1/threads/${id}`);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({ work: listed.work });
+    expect(pendingSubmitCount(world, id)).toBe(0);
+    expect(listQueuedThreadMessages(harness.db, id)).toHaveLength(0);
+
     const report = await measure(
       harness.db.$client,
       (thread: string, seq: number) => predict(reader, thread, seq),
@@ -160,6 +168,8 @@ it("observes an open goal on the public thread list and yields to newer owner in
     expect(pendingSubmitCount(world, id)).toBe(0);
     expect(listQueuedThreadMessages(harness.db, id)).toHaveLength(0);
     await ownerSend(world, id, "Pause until the second fixture arrives");
+    const [paused] = await reader.list(id);
+    expect(paused.work).toMatchObject({ continuationCandidate: false });
     expect(await predict(reader, id, sourceSeq)).toBeNull();
     expect(pendingSubmitCount(world, id)).toBe(1);
   });
