@@ -9,14 +9,7 @@ import {
 import { useAtom, useStore } from "jotai";
 import { useLocation, type Location } from "react-router-dom";
 import type { KeyboardCommandId } from "@omnyo/domain";
-import { Icon } from "@omnyo/shared-ui/icon";
-import { OmnyoLogo } from "@/components/ui/omnyo-logo";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogTitle,
-} from "@omnyo/shared-ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   COMPOSER_SHORTCUT_COMMANDS,
@@ -347,16 +340,7 @@ export function NewChatLauncherOverlay() {
           if (closeReason.current === "opened") event.preventDefault();
         }}
       >
-        <header className="flex items-center gap-2 px-4 py-2">
-          <OmnyoLogo className="size-5" />
-          <DialogTitle className="text-[15px]">New chat</DialogTitle>
-          <DialogClose
-            aria-label="Close new chat"
-            className="ml-auto grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-10"
-          >
-            <Icon name="X" aria-hidden className="size-4" />
-          </DialogClose>
-        </header>
+        <DialogTitle className="sr-only">New chat</DialogTitle>
         {hasOpened ? (
           <Activity mode={open ? "visible" : "hidden"}>
             <LazyLauncherComposer
