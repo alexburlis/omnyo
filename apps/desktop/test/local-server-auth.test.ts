@@ -113,11 +113,25 @@ describe("standalone loopback desktop local auth", () => {
       },
     };
 
+    for (const target of [
+      { dataDir: customDataDir, serverUrl: "https://example.test" },
+      {
+        dataDir: join(homeDir, "missing"),
+        serverUrl: "http://127.0.0.1:38886",
+      },
+    ]) {
+      expect(
+        await installLocalServerSessionCookie({ cookies, ...target }),
+      ).toBe(false);
+    }
+
+    expect(installed).toEqual([]);
+
     const ok = await installLocalServerSessionCookie({
       cookies,
       dataDir: customDataDir,
       serverUrl: "http://127.0.0.1:38886",
-      windowUrl: "http://127.0.0.1:38886",
+      windowUrl: "https://example.test",
     });
 
     expect(ok).toBe(true);

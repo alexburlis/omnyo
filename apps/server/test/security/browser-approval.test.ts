@@ -147,6 +147,7 @@ it("starts a browser request only on direct same-origin loopback and keeps the A
     { "x-forwarded-for": "127.0.0.1" },
     { "sec-fetch-site": "cross-site" },
     { forwarded: "for=127.0.0.1" },
+    { "x-forwarded-host": "localhost" },
     { "x-omnyo-app-surface": "desktop" },
     { origin: origin.replace("127.0.0.1", "localhost") },
   ];
