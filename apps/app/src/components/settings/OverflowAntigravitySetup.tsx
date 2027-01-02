@@ -1,54 +1,12 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { z } from "zod";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
 import type { Host } from "@omnyo/domain";
 import { Button } from "@omnyo/shared-ui/button";
 import { Card } from "@omnyo/shared-ui/card";
-import { AntigravitySignIn } from "@/components/pickers/AntigravitySignIn";
 import { sdk } from "@/lib/sdk";
-
-const configuration = z.object({
-  overflow: z.object({
-    enabled: z.boolean(),
-    origins: z
-      .array(
-        z.object({
-          hostId: z.string(),
-          enabled: z.boolean(),
-          destinationHostIds: z.array(z.string()),
-        }),
-      )
-      .optional(),
-  }),
-  hosts: z.array(z.object({ id: z.string(), takesOverflow: z.boolean() })),
-});
-
-function destinations(config: z.infer<typeof configuration>) {
-  const { overflow, hosts } = config;
-  const ids = new Set<string>();
-
-  if (!overflow.enabled || !overflow.origins) return [];
-
-  const receivers = new Set(
-    hosts.filter((host) => host.takesOverflow).map((host) => host.id),
-  );
-
-  for (const origin of overflow.origins) {
-    if (!origin.enabled) continue;
-
-    for (const id of origin.destinationHostIds) {
-      if (id !== origin.hostId && receivers.has(id)) ids.add(id);
-    }
-  }
-
-  return [...ids];
-}
-
-type Batch = {
-  ids: string[];
-  ready: string[];
-  skipped: string[];
-};
+import { AntigravityAccountDialog } from "./AntigravityAccountDialog";
+import { overflowDestinations } from "./antigravity-overflow";
 
 export function OverflowAntigravitySetup({
   ownerId,
@@ -57,37 +15,20 @@ export function OverflowAntigravitySetup({
   ownerId: string;
   hosts: readonly Host[];
 }) {
-  const [batch, setBatch] = useState<Batch | null>(null);
-
   const routes = useQuery({
     queryKey: ["overflow-antigravity", ownerId],
-    queryFn: async ({ signal }) =>
-      destinations(
-        await sdk.plugins.callRpc({
-          pluginId: "concurrency-limit",
-          method: "getConfiguration",
-          input: null,
-          outputSchema: configuration,
-          signal,
-        }),
-      ),
+    queryFn: ({ signal }) => overflowDestinations(signal),
     retry: false,
     gcTime: 0,
   });
 
-  if (routes.isError || !routes.data?.length) return null;
-
-  const selected = routes.data;
-
   const targets = hosts.filter(
     (host) =>
-      selected.includes(host.id) &&
+      routes.data?.includes(host.id) &&
       host.sharing?.audience === "personal" &&
       host.executionEnabled &&
       host.type === "persistent",
   );
-
-  if (!targets.length) return null;
 
   const available = targets.filter(
     (host) =>
@@ -96,91 +37,101 @@ export function OverflowAntigravitySetup({
       host.lifecycle.phase === "active",
   );
 
-  const unavailable = targets.filter((host) => !available.includes(host));
+  const providerId = "acp-antigravity";
 
-  const current =
-    batch &&
-    available.find(
-      (host) =>
-        batch.ids.includes(host.id) &&
-        !batch.ready.includes(host.id) &&
-        !batch.skipped.includes(host.id),
+  const statuses = useQueries({
+    queries: available.map((host) => ({
+      queryKey: ["overflow-sign-in", ownerId, host.id],
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const usage = (
+          await sdk.system.usageLimits({
+            providerId,
+            hostId: host.id,
+            signal,
+            refresh: true,
+          })
+        )[providerId];
+
+        if (
+          usage?.status === "ok" ||
+          (usage?.status === "error" && usage.signedIn === true)
+        )
+          return "ready";
+
+        if (usage?.status === "unauthenticated" || usage?.status === "expired")
+          return "needs-login";
+
+        return "unavailable";
+      },
+      retry: false,
+      staleTime: 60_000,
+      gcTime: 0,
+    })),
+  });
+
+  if (routes.isError || !targets.length) return null;
+  const checking = statuses.some((result) => result.isPending);
+
+  const ready = statuses.filter(
+    (result) => result.isSuccess && result.data === "ready",
+  ).length;
+
+  const missing = available.filter(
+    (_, index) =>
+      statuses[index]?.isSuccess && statuses[index]?.data === "needs-login",
+  );
+
+  const unavailable = targets.filter((host) => {
+    const index = available.indexOf(host);
+
+    return (
+      index < 0 ||
+      statuses[index]?.isError ||
+      statuses[index]?.data === "unavailable"
     );
-
-  function advance(result: "ready" | "skipped") {
-    if (!current || !batch) return;
-    setBatch({ ...batch, [result]: [...batch[result], current.id] });
-  }
+  });
 
   return (
-    <Card variant="flat" className="space-y-2 px-3.5 py-3 text-xs">
-      <div className="font-medium">Antigravity on overflow machines</div>
-      {current ? (
-        <div className="space-y-2">
-          <p aria-live="polite">
-            {batch.ready.length + batch.skipped.length + 1} of{" "}
-            {batch.ids.length}
-          </p>
-          <AntigravitySignIn
-            key={current.id}
-            hostId={current.id}
-            hostName={current.name}
-            autoStart
-            onSuccess={() => advance("ready")}
-            onStartUnavailable={() => advance("skipped")}
-            onCancel={() => setBatch(null)}
-          />
-          <Button size="xs" variant="ghost" onClick={() => advance("skipped")}>
-            Skip this machine
-          </Button>
-        </div>
-      ) : (
-        <>
-          {batch ? <p role="status">{batch.ready.length} signed in</p> : null}
-          {batch?.skipped.length ? (
-            <p>
-              Skipped ·{" "}
-              {targets
-                .filter((host) => batch.skipped.includes(host.id))
-                .map((host) => host.name)
-                .join(", ")}
-              . Check the CLI and retry when available.
-            </p>
-          ) : null}
-          {available.length ? (
-            <>
-              <p className="text-muted-foreground">
-                Check {available.map((host) => host.name).join(", ")}. Approve
-                Google once for each signed-out machine.
-              </p>
-              <Button
-                size="xs"
-                variant="secondary"
-                disabled={routes.isFetching}
-                onClick={async () => {
-                  const fresh = await routes.refetch();
-
-                  if (fresh.isSuccess)
-                    setBatch({
-                      ids: available
-                        .filter((host) => fresh.data.includes(host.id))
-                        .map((host) => host.id),
-                      ready: [],
-                      skipped: [],
-                    });
-                }}
-              >
-                {batch ? "Check again" : "Set up Antigravity"}
-              </Button>
-            </>
-          ) : null}
-        </>
-      )}
-      {unavailable.length ? (
+    <Card
+      variant="flat"
+      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-xs"
+    >
+      <div className="min-w-0 space-y-1">
+        <div className="font-medium">Antigravity on overflow machines</div>
         <p className="text-muted-foreground">
-          Unavailable · {unavailable.map((host) => host.name).join(", ")}
+          {checking
+            ? "Checking sign-ins…"
+            : ready + " of " + targets.length + " signed in"}
         </p>
-      ) : null}
+        {unavailable.length ? (
+          <p className="break-words text-muted-foreground">
+            Unavailable · {unavailable.map((host) => host.name).join(", ")}
+          </p>
+        ) : null}
+      </div>
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="ghost" asChild>
+          <Link
+            to={getPluginConfigurationRoutePath({ pluginId: "account-pool" })}
+          >
+            Manage accounts
+          </Link>
+        </Button>
+        {!checking && missing.length ? (
+          <AntigravityAccountDialog
+            machines={missing}
+            overflowOnly
+            trigger={
+              <Button size="sm" variant="outline">
+                Sign in to Antigravity
+              </Button>
+            }
+            onOpenChange={(open) => {
+              if (!open) for (const result of statuses) void result.refetch();
+            }}
+          />
+        ) : null}
+      </div>
     </Card>
   );
 }

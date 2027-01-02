@@ -441,7 +441,7 @@ function printModelTable(models: AvailableModel[], providerId?: string): void {
   }
 }
 
-export function formatDeclaredSessionOptions(
+function formatDeclaredSessionOptions(
   models: readonly AvailableModel[],
 ): string[] {
   const options = collectDeclaredSessionOptions(models);

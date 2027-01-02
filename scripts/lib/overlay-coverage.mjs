@@ -115,29 +115,38 @@ export async function scanOverlayFiles(
   return { layers, sites: sites.sort() };
 }
 
-export async function listOverlayFiles() {
-  const { stdout } = await promisify(execFile)(
-    "git",
-    [
-      "ls-files",
-      "-z",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "--",
-      "apps",
-      "packages",
-      "plugins",
-      "standalone-plugins",
-      "examples",
-    ],
-    { cwd: root, maxBuffer: 8 * 1024 * 1024 },
-  );
+export async function listOverlayFiles(directory = root) {
+  const list = async (...flags) => {
+    const { stdout } = await promisify(execFile)(
+      "git",
+      [
+        "ls-files",
+        "-z",
+        ...flags,
+        "--",
+        "apps",
+        "packages",
+        "plugins",
+        "standalone-plugins",
+        "examples",
+      ],
+      { cwd: directory, maxBuffer: 8 * 1024 * 1024 },
+    );
 
-  return stdout
-    .split("\0")
+    return stdout.split("\0");
+  };
+
+  const [files, deleted] = await Promise.all([
+    list("--cached", "--others", "--exclude-standard"),
+    list("--deleted"),
+  ]);
+
+  const missing = new Set(deleted);
+
+  return files
     .filter(
       (file) =>
+        !missing.has(file) &&
         /\.(?:[cm]?[jt]sx?|s?css|html?|astro|svelte|vue)$/u.test(file) &&
         !/(?:^|\/)(?:__tests__|__fixtures__|test|tests|fixtures|node_modules|dist|build|generated|bundled-types|\.ladle\/catalog\/examples)\/|\.(?:stories|test|spec|bench|gen|generated|d)\./u.test(
           file,

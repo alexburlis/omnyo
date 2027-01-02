@@ -5,6 +5,7 @@ import {
 import type { ThreadWorkSummary } from "@omnyo/domain";
 import { removeCompletionReportFromDisplay } from "../completion-report";
 import { selectCompletionMessageId } from "./completion-message";
+import { MessageReferences } from "@/components/ui/message-reference-menu";
 import { MarkdownTablesContainedContext } from "@/components/ui/markdown-preview";
 import { formatLocalTimestamp } from "@/lib/local-time";
 import { markStartupChatRendered } from "@/lib/startup-settled";
@@ -1285,6 +1286,7 @@ const ConversationRowContent = memo(function ConversationRowContent({
         id={row.id}
         initiator={row.initiator}
         mentions={row.mentions}
+        browserAnnotations={row.browserAnnotations}
         onAddToChat={onSelectionAddToChat}
         onCopyLink={onCopyLink}
         onEdit={onEdit}
@@ -4148,7 +4150,9 @@ function ThreadTimelineRowsComponent(props: ThreadTimelineRowsProps) {
   return (
     <TimelineImageGallery key={ownerKey}>
       <SearchMessageLocationProvider threadId={props.threadId}>
-        <ThreadTimelineRowsForTimelineView {...props} />
+        <MessageReferences projectId={props.projectId}>
+          <ThreadTimelineRowsForTimelineView {...props} />
+        </MessageReferences>
       </SearchMessageLocationProvider>
     </TimelineImageGallery>
   );

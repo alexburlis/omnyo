@@ -272,6 +272,7 @@ export const uiPreferenceDefinitions = {
         "turnTime",
         "changes",
         "completedAt",
+        "referenceDetails",
         "chatAge",
         "chatContext",
         "chatStep",

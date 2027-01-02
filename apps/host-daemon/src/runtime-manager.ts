@@ -161,7 +161,7 @@ interface InjectedSkillsChangedNotification {
   sourceType: InjectedSkillsObservedChange["sourceType"];
 }
 
-export interface EnsureEnvironmentArgs {
+interface EnsureEnvironmentArgs {
   validateCheckout?: (actualPath: string) => Promise<void>;
   environmentId: string;
   injectedSkillSources?: readonly HostDaemonInjectedSkillSource[];
@@ -2128,10 +2128,6 @@ export class RuntimeManager {
 
   getThreadCatalogRevision(threadId: string): string | undefined {
     return this.threadCatalogRevisions.get(threadId);
-  }
-
-  clearThreadCatalogRevision(threadId: string): void {
-    this.threadCatalogRevisions.delete(threadId);
   }
 
   private provisionHostWorkspace(

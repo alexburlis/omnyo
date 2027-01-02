@@ -16,6 +16,8 @@ import {
   settlePluginFrontendDiscoveryPlugin,
   setPluginFrontendActiveIds,
   markPluginFrontendBootStarted,
+  handlePluginFrontendBootError,
+  readPluginStartup,
   markPluginFrontendsSettled,
   setPluginFrontendErrors,
 } from "@/lib/plugin-frontend-boot-state";
@@ -48,6 +50,7 @@ vi.mock("@/lib/plugin-slots", () => ({
 
 vi.mock("@/lib/plugin-frontend-lazy", () => ({
   retryPluginFrontends: mocks.boot,
+  bootPluginFrontends: mocks.boot,
 }));
 
 vi.mock("@/components/plugin/PluginPageLoad", () => ({
@@ -115,6 +118,28 @@ describe("missing plugin panels", () => {
     expect(screen.getByRole("alert").textContent).toContain("Error ID");
     expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
     mounted.unmount();
+  });
+
+  it("offers retry while a slow startup is still loading", async () => {
+    vi.useFakeTimers();
+    markPluginFrontendBootStarted();
+
+    const startup = readPluginStartup(
+      new Promise(() => {}),
+      "Plugin inventory",
+      15_000,
+      vi.fn(),
+    ).catch(handlePluginFrontendBootError);
+
+    render(view());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+      await startup;
+    });
+    expect(screen.getByText("Loading plugin")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(mocks.boot).toHaveBeenCalledOnce();
   });
 
   it("re-enables retry when the runtime load stalls", async () => {

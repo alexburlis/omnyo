@@ -32,14 +32,14 @@ export const PROVISIONING_READINESS_TTL_MS = 120_000;
 
 export const NEGATIVE_READINESS_TTL_MS = 0;
 
-export type ReadinessBlockedCode =
+type ReadinessBlockedCode =
   | "auth_missing"
   | "auth_expired"
   | "cli_missing"
   | "unsupported_version"
   | "prerequisite_failed";
 
-export type MachineReadinessState =
+type MachineReadinessState =
   | {
       phase: "unknown";
       invalidationEpoch: number;
@@ -80,8 +80,6 @@ export type MachineReadinessState =
       reason: string;
       actionableNextStep: string | null;
     };
-
-export type MachineReadinessPhase = MachineReadinessState["phase"];
 
 export type MachineReadinessEvent =
   | { type: "probe_started"; at: number }
@@ -125,7 +123,7 @@ export type MachineReadinessEvent =
     }
   | { type: "invalidated"; reason: string | null };
 
-export interface MachineReadinessKey {
+interface MachineReadinessKey {
   hostId: string;
   providerId: string;
   projectId?: string | null;
@@ -142,7 +140,7 @@ export interface MachineReadinessInvalidateScope {
   reason?: string;
 }
 
-export type MachineReadinessInvalidateListener = (
+type MachineReadinessInvalidateListener = (
   scope: MachineReadinessInvalidateScope,
 ) => void;
 
@@ -263,7 +261,7 @@ export function transitionMachineReadiness(
   }
 }
 
-export function machineReadinessKeyString(key: MachineReadinessKey): string {
+function machineReadinessKeyString(key: MachineReadinessKey): string {
   return `${key.hostId}\0${key.providerId}\0${key.projectId ?? ""}\0${key.actorUserId ?? ""}\0${key.claudeProfileId ?? ""}`;
 }
 
@@ -301,7 +299,7 @@ function keyMatchesScope(
   return true;
 }
 
-export function formatActionableLoginNextStep(
+function formatActionableLoginNextStep(
   providerId: string,
   health: Pick<ProviderHealth, "loginCommand" | "localLoginCommand">,
 ): string {
@@ -461,7 +459,7 @@ interface ReadinessEntry {
   inFlight: { epoch: number; promise: Promise<MachineReadinessState> } | null;
 }
 
-export interface CreateMachineReadinessServiceOptions {
+interface CreateMachineReadinessServiceOptions {
   now?: () => number;
   readyTtlMs?: number;
   unverifiedTtlMs?: number;
@@ -804,7 +802,7 @@ export function recordProviderAuthFailure(
   return getMachineReadinessService(db).recordProviderAuthFailure(key, reason);
 }
 
-export type MachineReadinessPreflightResult =
+type MachineReadinessPreflightResult =
   | {
       kind: "ready";
       state: Extract<MachineReadinessState, { phase: "ready" }>;
@@ -830,7 +828,7 @@ export type MachineReadinessPreflightResult =
         | "unsupported_result";
     };
 
-export interface MachineReadinessPreflightArgs {
+interface MachineReadinessPreflightArgs {
   hostId: string;
   providerId: string;
   projectId?: string | null;

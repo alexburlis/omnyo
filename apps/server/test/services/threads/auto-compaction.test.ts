@@ -416,6 +416,21 @@ async function publishArchiveReady(
   seedStoredEvent(harness.deps, {
     threadId,
     sequence: getLatestThreadSequence(harness.db, { threadId }) + 1,
+    type: "item/completed",
+    scope: turnScope("turn-1"),
+    data: {
+      item: {
+        type: "fileChange",
+        id: "edit",
+        approvalStatus: null,
+        status: "completed",
+        changes: [{ path: "example.ts", kind: "update", diff: "+fixed" }],
+      },
+    },
+  });
+  seedStoredEvent(harness.deps, {
+    threadId,
+    sequence: getLatestThreadSequence(harness.db, { threadId }) + 1,
     createdAt: Date.now() - 60 * MINUTE,
     type: "turn/completed",
     scope: turnScope("turn-1"),

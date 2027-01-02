@@ -1,6 +1,4 @@
-import { promptInputToDraft } from "@omnyo/client-core";
-import { composerDraftFromPromptDraft } from "@/lib/plugin-composer-handle";
-import { notifyComposerSubmitted } from "@/lib/composer-submissions";
+import { notifyComposerInputAccepted } from "@/lib/plugin-composer-handle";
 import {
   reserveComposerSend,
   type ComposerSendSlot,
@@ -404,12 +402,12 @@ export function useCreateThread(options?: { showErrorToast?: boolean }) {
     },
     onMutate: () => beginCreateThreadTransaction({ queryClient }),
     onSuccess: (thread, variables) => {
-      notifyComposerSubmitted(
+      notifyComposerInputAccepted(
         {
           kind: "new-thread",
           projectId: variables.projectId,
         },
-        composerDraftFromPromptDraft(promptInputToDraft(variables.input)),
+        variables.input,
       );
 
       if (!("pendingDetails" in thread))
@@ -549,9 +547,9 @@ function threadMessageSendMutation({
       composerSendTransactions.delete(variables);
 
       if (notifiesComposer)
-        notifyComposerSubmitted(
+        notifyComposerInputAccepted(
           { kind: "thread", threadId: variables.id },
-          composerDraftFromPromptDraft(promptInputToDraft(variables.input)),
+          variables.input,
         );
       applySendThreadMessageSuccess({
         queryClient,
@@ -637,9 +635,9 @@ function threadQueuedMessageCreateMutation({
       composerQueueTransactions.delete(variables);
 
       if (notifiesComposer)
-        notifyComposerSubmitted(
+        notifyComposerInputAccepted(
           { kind: "thread", threadId: variables.id },
-          composerDraftFromPromptDraft(promptInputToDraft(variables.input)),
+          variables.input,
         );
       applyQueuedMessageCreateResult({
         queryClient,

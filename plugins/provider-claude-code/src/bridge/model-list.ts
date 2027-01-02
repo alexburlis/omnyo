@@ -85,6 +85,7 @@ export async function listAccountModels(
   const signal = AbortSignal.timeout(CLAUDE_MODELS_TIMEOUT_MS);
   const url = parseClaudeModelsUrl(endpoint);
   url.searchParams.set("limit", "1000");
+  const cursors = new Set(url.searchParams.getAll("after_id"));
 
   while (true) {
     const response = await fetch(url, {
@@ -96,7 +97,7 @@ export async function listAccountModels(
       signal,
     });
 
-    if (response.status === 404) {
+    if (response.status === 404 && cursors.size === 0) {
       await response.body?.cancel();
 
       return null;
@@ -122,11 +123,7 @@ export async function listAccountModels(
       });
     }
 
-    if (
-      !page.has_more ||
-      page.last_id === null ||
-      page.last_id === url.searchParams.get("after_id")
-    ) {
+    if (!page.has_more) {
       if (models.length === 0) {
         throw new Error(
           `Listing Claude models from ${url.origin}${url.pathname} returned no models.`,
@@ -136,6 +133,13 @@ export async function listAccountModels(
       return models;
     }
 
+    if (!page.last_id?.trim() || cursors.has(page.last_id)) {
+      throw new Error(
+        "Claude model listing returned an invalid continuation cursor.",
+      );
+    }
+
+    cursors.add(page.last_id);
     url.searchParams.set("after_id", page.last_id);
   }
 }

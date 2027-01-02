@@ -507,11 +507,15 @@ describe("send outbox drain", () => {
 
     transport.failNextSubmit = new RetryableFailure("offline");
     await drainSendOutbox({ classify, store, transport, onDelivered });
+    expect(onDelivered).not.toHaveBeenCalled();
     const keptBytes = store.entries[0]?.attachments[0]?.blob.size;
     await drainSendOutbox({ classify, store, transport, onDelivered });
 
     const request = transport.requests[0];
 
+    expect(
+      onDelivered.mock.calls[0]?.[0].entry.action.message.input[1].path,
+    ).toBe("uploaded/notes.txt-1");
     expect({
       declared: request?.attachments,
       deliveredUploadedPath:

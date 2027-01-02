@@ -1,3 +1,17 @@
+import { ReferenceContext } from "./message-reference-menu";
+import {
+  REFERENCE_CLASS,
+  ReferenceLabel,
+  ReferenceList,
+  referenceDetail,
+} from "./message-reference-label";
+import {
+  githubReference,
+  githubHref,
+  rehypeMessageReferences,
+  requiresRepositoryName,
+  type Reference,
+} from "./message-references";
 import { VideoPreview } from "@omnyo/shared-ui/video-preview";
 import { ManagedPreviewLink } from "./managed-preview-link.js";
 import { parseLoopbackPreviewUrl } from "@omnyo/client-core";
@@ -205,6 +219,8 @@ export interface MarkdownThreadMentions {
 
 interface MarkdownAnchorProps
   extends ComponentPropsWithoutRef<"a">, ExtraProps {
+  "data-folder"?: string;
+  reference?: Reference;
   linkRouting?: MarkdownLinkRouting;
   rewriteLocalhostLinks?: boolean;
 }
@@ -745,6 +761,8 @@ function MarkdownAnchor({
 }
 
 function MarkdownPlainAnchor({
+  "data-folder": folder,
+  reference,
   openPanel,
   children,
   href,
@@ -755,13 +773,14 @@ function MarkdownPlainAnchor({
   isAppRouteHref: boolean;
   openPanel?: (() => boolean) | null;
 }) {
+  const scope = useContext(ReferenceContext);
   const localFileRouting = linkRouting?.localFile;
   const onOpenLocalFileLink = localFileRouting?.onOpenLink;
 
   const localFileLink =
     !isAppRouteHref && localFileRouting
       ? (resolveMarkdownDirectoryLink(
-          href,
+          folder && href && !href.endsWith("/") ? href + "/" : href,
           localFileRouting.absoluteLinks,
           localFileRouting.relativeLinks,
         ) ??
@@ -779,6 +798,32 @@ function MarkdownPlainAnchor({
     return <span>{children}</span>;
   }
 
+  if (
+    scope &&
+    folder &&
+    localFileLink &&
+    localFileLink.kind !== "directory" &&
+    anchorProps.download === undefined
+  ) {
+    const value = localFileLink.path;
+
+    return (
+      <button
+        type="button"
+        className={REFERENCE_CLASS}
+        {...scope.trigger({
+          kind: "folder",
+          value,
+          detail: "Folder outside this workspace",
+        })}
+      >
+        <ReferenceLabel reference={{ kind: "folder", value }}>
+          {children}
+        </ReferenceLabel>
+      </button>
+    );
+  }
+
   const contextMenuItems =
     localFileLink !== null && getContextMenuItems !== null
       ? getContextMenuItems(localFileLink)
@@ -790,12 +835,10 @@ function MarkdownPlainAnchor({
       : openTargets.find((target) => target.id === localFileLink.openTargetId);
 
   const handleAnchorClick = (event: MarkdownAnchorEvent) => {
+    if (event.defaultPrevented) return;
+
     if (openPanel) {
-      if (
-        !event.defaultPrevented &&
-        classifyOpenIntent(event) === "here" &&
-        openPanel()
-      ) {
+      if (classifyOpenIntent(event) === "here" && openPanel()) {
         event.preventDefault();
       }
 
@@ -821,34 +864,108 @@ function MarkdownPlainAnchor({
     }
   };
 
+  const ref =
+    scope && !openPanel && !isAppRouteHref && anchorProps.download === undefined
+      ? (reference ??
+        (localFileLink
+          ? {
+              kind:
+                localFileLink.kind === "directory"
+                  ? ("folder" as const)
+                  : ("file" as const),
+              value: localFileLink.path,
+            }
+          : githubReference(anchorHref)))
+      : null;
+
+  const range = localFileLink?.lineRange;
+
+  const location = range
+    ? "#L" +
+      range.startLineNumber +
+      (range.endLineNumber !== range.startLineNumber
+        ? "-L" + range.endLineNumber
+        : "")
+    : "";
+
+  const fullValue = localFileLink ? localFileLink.path + location : ref?.value;
+
+  const beside =
+    localFileLink && onOpenLocalFileLink
+      ? () =>
+          onOpenLocalFileLink(
+            { ...localFileLink, openTargetId: null },
+            { viewer: "builtin" },
+          )
+      : scope?.browser && ref
+        ? () => {
+            scope.browser?.(anchorHref);
+
+            return true;
+          }
+        : undefined;
+
+  const attrs =
+    ref && scope && fullValue
+      ? scope.trigger({
+          kind: ref.kind,
+          value: fullValue,
+          detail: localFileLink ? undefined : (ref.repo ?? anchorHref),
+          beside,
+        })
+      : undefined;
+
+  const authored =
+    children !== href &&
+    children !== anchorHref &&
+    children !== ref?.value &&
+    children !== fullValue
+      ? children
+      : undefined;
+
   const anchor = (
     <RouteAnchor
       {...anchorProps}
+      {...attrs}
       title={
         anchorProps.title ??
         (openTarget === undefined ? undefined : `Open in ${openTarget.label}`)
       }
       href={anchorHref}
-      className={cn(
-        "break-words [overflow-wrap:anywhere] underline underline-offset-2",
-      )}
+      className={
+        ref
+          ? REFERENCE_CLASS
+          : "break-words [overflow-wrap:anywhere] underline underline-offset-2"
+      }
       target="_blank"
       rel="noopener noreferrer"
       onClick={handleAnchorClick}
     >
-      {localFileLink
-        ? appendMarkdownLinkIcon(
-            children,
-            openTarget === undefined ? (
-              MARKDOWN_LOCAL_FILE_LINK_ICON
-            ) : (
-              <WorkspaceOpenTargetIcon
-                target={openTarget}
-                className="ml-1 inline-block size-3.5 align-[-0.2em]"
-              />
-            ),
-          )
-        : children}
+      {ref ? (
+        <>
+          <ReferenceLabel reference={ref}>{authored}</ReferenceLabel>
+          {openTarget ? (
+            <WorkspaceOpenTargetIcon
+              target={openTarget}
+              className="ml-1 inline-block size-3.5 align-[-0.2em]"
+            />
+          ) : null}
+        </>
+      ) : localFileLink ? (
+        appendMarkdownLinkIcon(
+          children,
+          openTarget === undefined ? (
+            MARKDOWN_LOCAL_FILE_LINK_ICON
+          ) : (
+            <WorkspaceOpenTargetIcon
+              target={openTarget}
+              className="ml-1 inline-block size-3.5 align-[-0.2em]"
+            />
+          ),
+        )
+      ) : (
+        children
+      )}
     </RouteAnchor>
   );
 
@@ -1116,7 +1233,7 @@ function MarkdownCode({
 
   const markdownFileHref = resolveInlineCodeMarkdownFileHref(
     codeText,
-    linkRouting?.localFile,
+    _node?.properties.dataLinkLabel ? undefined : linkRouting?.localFile,
   );
 
   if (markdownFileHref !== null) {
@@ -1702,6 +1819,7 @@ const EMPTY_THREAD_IDS: readonly string[] = [];
 interface MarkdownMediaConfig {
   codeCollapse: MarkdownCodeCollapse;
   hasThreadMentions: boolean;
+  requireRepo: boolean;
   imagePolicy: MarkdownImagePolicy;
   imageSourceOffset: number;
   linkRouting?: MarkdownLinkRouting;
@@ -2144,7 +2262,87 @@ function MarkdownDiv({
   return <div {...divProps}>{children}</div>;
 }
 
+function MarkdownReference(
+  props: React.JSX.IntrinsicElements["omnyo-reference"],
+) {
+  const scope = useContext(ReferenceContext);
+  const { linkRouting, requireRepo } = useMarkdownMediaConfig();
+  const kind = props["data-kind"];
+  const value = props["data-value"];
+
+  const original = props["data-code"] ? (
+    <code className="rounded bg-(--material-code) px-1.5 py-0.5 font-mono text-xs">
+      {value}
+    </code>
+  ) : (
+    value
+  );
+
+  if (!scope) return original;
+
+  if (kind === "file" || kind === "folder") {
+    const local = linkRouting?.localFile;
+
+    if (!local) return original;
+
+    const href =
+      kind === "folder"
+        ? resolveMarkdownDirectoryLink(
+            value,
+            local.absoluteLinks,
+            local.relativeLinks,
+          )
+          ? value
+          : null
+        : resolveMarkdownLocalFileTarget(
+            value,
+            local.absoluteLinks,
+            local.relativeLinks,
+          )?.href;
+
+    if (!href) return original;
+
+    return (
+      <MarkdownAnchor
+        href={href}
+        linkRouting={linkRouting}
+        reference={{ kind, value }}
+      />
+    );
+  }
+
+  const repo =
+    kind === "date" || (requireRepo && props["data-repo"] === undefined)
+      ? null
+      : scope.repository(props["data-repo"]);
+
+  const reference = { kind, value, repo: repo ?? props["data-repo"] };
+  const href = githubHref(reference, repo);
+
+  if (href)
+    return (
+      <MarkdownPlainAnchor
+        href={href}
+        isAppRouteHref={false}
+        reference={reference}
+        linkRouting={linkRouting}
+      />
+    );
+
+  return (
+    <button
+      type="button"
+      className={REFERENCE_CLASS}
+      {...scope.trigger({ kind, value, detail: referenceDetail(reference) })}
+    >
+      <ReferenceLabel reference={reference} />
+    </button>
+  );
+}
+
 const BASE_MARKDOWN_COMPONENTS: Components = {
+  "omnyo-reference": MarkdownReference,
+  "omnyo-reference-list": ReferenceList,
   a: MarkdownLink,
   blockquote: MarkdownBlockquote,
   code: MarkdownCodeRenderer,
@@ -2756,6 +2954,7 @@ function getMarkdownPieceLruKey({
   messageDirectiveNames,
   preferredTheme,
   rehypeKatexLoaded,
+  references,
   rewriteLocalhostLinks,
   sourcePrefix,
   threadMentions,
@@ -2770,6 +2969,7 @@ function getMarkdownPieceLruKey({
   messageDirectiveNames: ReadonlySet<string>;
   preferredTheme: Theme;
   rehypeKatexLoaded: boolean;
+  references: boolean;
   rewriteLocalhostLinks: boolean;
   sourcePrefix: string;
   threadMentions: MarkdownThreadMentions | undefined;
@@ -2791,6 +2991,7 @@ function getMarkdownPieceLruKey({
     mayRenderHtml ? "1" : "0",
     hasMessageDirectives ? "1" : "0",
     threadMentionsKey,
+    references ? "1" : "0",
     rehypeKatexLoaded ? "1" : "0",
     sourcePrefix,
     getLinkRoutingKey(linkRouting, body),
@@ -3053,10 +3254,14 @@ function MarkdownPreviewComponent({
 
   const rehypeKatex = useRehypeKatex(markdownMayContainMath(body));
 
-  const rehypePlugins = useMemo(
-    () => resolveRehypePlugins(rehypeKatex),
-    [rehypeKatex],
-  );
+  const references =
+    useContext(ReferenceContext) !== null && threadMentions !== undefined;
+
+  const rehypePlugins = useMemo((): MarkdownRehypePlugins => {
+    const plugins = resolveRehypePlugins(rehypeKatex);
+
+    return references ? [...plugins, rehypeMessageReferences] : plugins;
+  }, [rehypeKatex, references]);
 
   const documentRehypePlugins = useMemo(
     () => [...rehypePlugins, ...MARKDOWN_LEADING_REHYPE_PLUGINS],
@@ -3225,6 +3430,7 @@ function MarkdownPreviewComponent({
       messageDirectiveNames,
       preferredTheme,
       rehypeKatexLoaded: rehypeKatex !== null,
+      references,
       rewriteLocalhostLinks,
       sourcePrefix,
       threadMentions,
@@ -3242,6 +3448,7 @@ function MarkdownPreviewComponent({
     preferredTheme,
     rehypeKatex,
     rewriteLocalhostLinks,
+    references,
     sourcePrefix,
     streamingTail,
     threadMentions,
@@ -3464,10 +3671,21 @@ function MarkdownPreviewComponent({
 
   const hasThreadMentions = threadMentions !== undefined;
 
+  const prefixRequiresRepo = useMemo(
+    () => references && requiresRepositoryName(sourcePrefix),
+    [references, sourcePrefix],
+  );
+
+  const requireRepo = useMemo(
+    () => prefixRequiresRepo || (references && requiresRepositoryName(body)),
+    [prefixRequiresRepo, references, body],
+  );
+
   const mediaConfigValue = useMemo<MarkdownMediaConfig>(
     () => ({
       codeCollapse,
       hasThreadMentions,
+      requireRepo,
       imagePolicy,
       imageSourceOffset,
       linkRouting,
@@ -3479,6 +3697,7 @@ function MarkdownPreviewComponent({
     [
       codeCollapse,
       hasThreadMentions,
+      requireRepo,
       imagePolicy,
       imageSourceOffset,
       linkRouting,

@@ -5,11 +5,18 @@ import {
   mkdir,
   readdir,
   readFile,
-  rm,
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { pathToFileURL } from "node:url";
 import { mapLimit } from "./lib/build-cache.mjs";
 
@@ -35,19 +42,10 @@ export function buildSentryDebugIdSnippet(jsContent, debugId) {
 }
 
 export function injectDebugIdIntoMapJson(mapRaw, debugId) {
-  const trimmed = mapRaw.trim();
-
-  if (
-    trimmed.length > 2 &&
-    !trimmed.includes('"debugId"') &&
-    trimmed[0] === "{" &&
-    trimmed[trimmed.length - 1] === "}" &&
-    /^\{\s*"/u.test(trimmed)
-  ) {
-    return `{"debugId":${JSON.stringify(debugId)},${trimmed.slice(1)}\n`;
-  }
-
   const mapJson = JSON.parse(mapRaw);
+
+  if (mapJson === null || typeof mapJson !== "object" || Array.isArray(mapJson))
+    throw new Error("Expected a source map object");
   mapJson.debugId = debugId;
 
   return `${JSON.stringify(mapJson)}\n`;
@@ -60,11 +58,30 @@ async function walkFiles(dir) {
     entries.map((entry) => {
       const filePath = join(dir, entry.name);
 
+      if (entry.isSymbolicLink())
+        throw new Error("Unexpected link in build directory: " + filePath);
+
       return entry.isDirectory() ? walkFiles(filePath) : [filePath];
     }),
   );
 
   return nestedFiles.flat();
+}
+
+function resolveExistingParents(path) {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    if (error.code !== "ENOENT" || dirname(path) === path) throw error;
+
+    return join(resolveExistingParents(dirname(path)), basename(path));
+  }
+}
+
+function containsDirectory(parent, path) {
+  const rel = relative(parent, path);
+
+  return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 }
 
 export async function prepareWebSourcemaps(args) {
@@ -75,12 +92,22 @@ export async function prepareWebSourcemaps(args) {
     throw new Error(`Missing build directory ${distDir}`);
   }
 
-  await rm(sourcemapsDir, { recursive: true, force: true });
-  await mkdir(sourcemapsDir, { recursive: true });
+  const source = realpathSync(distDir);
+  const target = resolveExistingParents(sourcemapsDir);
+
+  if (containsDirectory(source, target) || containsDirectory(target, source))
+    throw new Error("Build and sourcemap directories must be separate");
 
   const mapFiles = (await walkFiles(distDir))
     .filter((filePath) => filePath.endsWith(".map"))
     .sort();
+
+  if (mapFiles.length === 0)
+    return { injectedCount: 0, totalMapCount: 0, sourcemapsDir };
+  await mkdir(sourcemapsDir, { recursive: true });
+
+  if ((await readdir(sourcemapsDir)).length > 0)
+    throw new Error("Choose an empty directory for prepared sourcemaps");
 
   const targetDirs = new Set(
     mapFiles.map((mapPath) =>
@@ -102,22 +129,16 @@ export async function prepareWebSourcemaps(args) {
       const snippet = buildSentryDebugIdSnippet(jsContent, debugId);
       const mapRaw = await readFile(mapPath, "utf8");
 
-      await Promise.all([
-        appendFile(assetPath, snippet, "utf8"),
-        writeFile(
-          targetMapPath,
-          injectDebugIdIntoMapJson(mapRaw, debugId),
-          "utf8",
-        ),
-      ]);
-
+      const output = injectDebugIdIntoMapJson(mapRaw, debugId);
+      await writeFile(targetMapPath, output, { flag: "wx" });
+      await appendFile(assetPath, snippet, "utf8");
       await unlink(mapPath);
 
       return 1;
     }
 
     const rawMap = await readFile(mapPath);
-    await writeFile(targetMapPath, rawMap);
+    await writeFile(targetMapPath, rawMap, { flag: "wx" });
     await unlink(mapPath);
 
     return 0;
@@ -133,12 +154,8 @@ export async function prepareWebSourcemaps(args) {
 }
 
 async function main() {
-  const [distArg, sourcemapsArg] = process.argv.slice(2);
-
-  const result = await prepareWebSourcemaps({
-    distDir: distArg ?? DEFAULT_DIST_DIR,
-    sourcemapsDir: sourcemapsArg ?? DEFAULT_SOURCEMAPS_DIR,
-  });
+  const [distDir, sourcemapsDir] = process.argv.slice(2);
+  const result = await prepareWebSourcemaps({ distDir, sourcemapsDir });
 
   console.log(
     `prepared ${result.injectedCount} JS sourcemaps (${result.totalMapCount} total .map files moved to ${result.sourcemapsDir})`,

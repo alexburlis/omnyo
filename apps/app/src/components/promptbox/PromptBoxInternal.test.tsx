@@ -7684,6 +7684,52 @@ describe("PromptBoxInternal prompt actions", () => {
     expect(onCommandQueryChange).toHaveBeenCalledWith("", "/");
   });
 
+  it.each([
+    ["Help", "Help /"],
+    ["Read docs/", "Read docs/ /"],
+    ["Help (", "Help (/"],
+    ["Help ", "Help /"],
+  ])(
+    "opens Skills after %j without changing the existing text",
+    async (draft, expected) => {
+      const { changes, promptBoxRef } = renderPromptBox(draft, {
+        commandSuggestions: [
+          createCommandSuggestion("review", { source: "skill" }),
+        ],
+      });
+
+      await focusPromptEnd(promptBoxRef);
+      await selectPromptAction("Skills");
+      expect(latestValue(changes)).toBe(expected);
+      await selectCommandSuggestion("review");
+      await waitFor(() =>
+        expect(latestValue(changes)).toBe(expected + "review "),
+      );
+      expect(latestChange(changes)?.mentions).toEqual([
+        createCommandMention("review", {
+          start: expected.length - 1,
+          source: "skill",
+        }),
+      ]);
+    },
+  );
+
+  it("reopens a dismissed skill query without inserting a second trigger", async () => {
+    const { changes, promptBoxRef } = renderPromptBox("Help /re", {
+      commandSuggestions: [
+        createCommandSuggestion("review", { source: "skill" }),
+      ],
+    });
+
+    await focusPromptEnd(promptBoxRef);
+    await screen.findByRole("option", { name: "review" });
+    fireEvent.keyDown(getPromptEditorElement(), { key: "Escape" });
+    expect(screen.queryByRole("option", { name: "review" })).toBeNull();
+    await selectPromptAction("Skills");
+    await selectCommandSuggestion("review");
+    await waitFor(() => expect(latestValue(changes)).toBe("Help /review "));
+  });
+
   it("does not duplicate the skills trigger when it is already active", async () => {
     const { changes } = renderPromptBox("/");
 
@@ -8462,6 +8508,34 @@ describe("PromptBoxInternal command typeahead navigation", () => {
       expect(screen.queryByText("Searching commands…")).toBeNull();
     },
   );
+
+  it("recognizes an already typed skill when the provider finishes loading", async () => {
+    const promptBoxRef = createRef<PromptBoxHandle>();
+    const onChange = vi.fn();
+    const onSubmit = vi.fn();
+    const props = { promptBoxRef, onChange, onSubmit, value: "$re" };
+    const view = renderBox(props);
+    await focusPromptEnd(promptBoxRef);
+    expect(screen.queryByRole("option")).toBeNull();
+
+    const typeahead = buildTypeaheadConfig({
+      commandSuggestions: [
+        createCommandSuggestion("read", { source: "skill" }),
+        createCommandSuggestion("review", { source: "skill" }),
+      ],
+    });
+
+    typeahead.command.triggers = ["/", "$"];
+    rerenderBox(view, { ...props, typeahead });
+    const row = await screen.findByRole("option", { name: "review" });
+    fireEvent.keyDown(getPromptEditorElement(), { key: "ArrowDown" });
+    expect(row.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith("$review ", [
+      createCommandMention("review", { trigger: "$", source: "skill" }),
+    ]);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
 
   it("uses the rendered section order for Arrow keys and Enter", async () => {
     const { changes, promptBoxRef } = renderPromptBox("/", {

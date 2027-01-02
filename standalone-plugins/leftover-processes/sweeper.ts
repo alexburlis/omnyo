@@ -28,13 +28,14 @@ import {
   isThreadBusy,
   stopClosure,
   threadStateOf,
-  type CpuSample,
   type PolicySettings,
 } from "./policy";
 import { judgeWorkloads, projectList } from "./projection";
 import type { Store } from "./store";
 
 const SCAN_TIMEOUT_MS = 120_000;
+
+const THREAD_RECHECK_BATCH_SIZE = 4;
 
 const STOP_TIMEOUT_MARGIN_MS = 30_000;
 
@@ -181,6 +182,7 @@ export function createSweeper(
   const installedAt = store.installedAt(Date.now());
   let queue: Promise<void> = Promise.resolve();
   let pending = 0;
+  const stopping = new Map<string, ReadonlyMap<string, StopTarget>>();
 
   function exclusive<T>(task: () => Promise<T>): Promise<T> {
     pending += 1;
@@ -213,13 +215,10 @@ export function createSweeper(
 
   async function readThreadFacts(
     threadId: string,
-    workloads: readonly ObservedProcess[],
-    baseline: ReadonlyMap<string, CpuSample>,
+    busy: boolean,
     previousTitle: string | null,
     now: number,
   ): Promise<{ facts: ThreadFacts; failure: string | null }> {
-    const busy = isThreadBusy(workloads, baseline, now);
-
     try {
       const thread = await api.sdk.threads.get({ threadId, signal: lifetime });
       const title = thread.title ?? thread.titleFallback ?? "Untitled chat";
@@ -338,8 +337,7 @@ export function createSweeper(
     for (const [threadId, workloads] of workloadsByThread) {
       const { facts, failure } = await readThreadFacts(
         threadId,
-        workloads,
-        baseline,
+        isThreadBusy(workloads, baseline, now),
         previousTitles.get(threadId) ?? null,
         now,
       );
@@ -373,6 +371,8 @@ export function createSweeper(
     let results: ProcessStopResult[];
     let failure: string | null = null;
 
+    stopping.set(host.id, byKey);
+
     try {
       const response = await hostClient.call(
         "stop",
@@ -401,6 +401,8 @@ export function createSweeper(
         outcome: "failed",
         detail: failure,
       }));
+    } finally {
+      stopping.delete(host.id);
     }
 
     const at = Date.now();
@@ -456,6 +458,35 @@ export function createSweeper(
     return next;
   }
 
+  async function refreshStopCandidates(snapshot: ScannedHost, targets: StopTarget[]) {
+    const ids = new Set(
+      targets.flatMap(({ reason, process }) =>
+        reason === "orphan-daemon" ? [] : [process.threadId],
+      ),
+    );
+
+    const candidates = snapshot.threads.filter((thread) => ids.has(thread.threadId));
+    const refreshed = new Map<string, ThreadFacts>();
+
+    for (let i = 0; i < candidates.length; i += THREAD_RECHECK_BATCH_SIZE) {
+      const batch = await Promise.all(
+        candidates
+          .slice(i, i + THREAD_RECHECK_BATCH_SIZE)
+          .map((thread) =>
+            readThreadFacts(thread.threadId, thread.busy, thread.title, snapshot.scannedAt),
+          ),
+      );
+
+      for (const { facts, failure } of batch) {
+        refreshed.set(facts.threadId, facts);
+
+        if (failure !== null) snapshot.failures.push(failure);
+      }
+    }
+
+    snapshot.threads = snapshot.threads.map((thread) => refreshed.get(thread.threadId) ?? thread);
+  }
+
   async function sweepHost(
     host: HostRef,
     threadId: string | null,
@@ -474,44 +505,61 @@ export function createSweeper(
       };
     }
 
-    const keeps = store.readKeeps(host.id);
-    store.pruneKeeps(host.id, [...snapshot.processes, ...(snapshot.orphanDaemons ?? [])]);
+    if (!snapshot.failures.length)
+      store.pruneKeeps(host.id, [...snapshot.processes, ...(snapshot.orphanDaemons ?? [])]);
 
     const byPid = indexByPid(snapshot.processes);
 
-    const targets: StopTarget[] = judgeWorkloads(snapshot, keeps, {
-      settings,
-      installedAt,
-      now: snapshot.scannedAt,
-      ignoreTimers,
-      idleGraceMsOverrideByHost,
-    })
-      .flatMap(({ process, thread, disposition }): StopTarget[] =>
-        disposition.kind === "stop" && (threadId === null || thread.threadId === threadId)
-          ? [{ process, title: thread.title, reason: disposition.reason }]
-          : [],
-      )
-      .sort((first, second) => {
-        const firstProc = byPid.get(first.process.pid);
-        const secondProc = byPid.get(second.process.pid);
+    function stopCandidates(view: ScannedHost, policy: PolicySettings) {
+      const keeps = store.readKeeps(host.id);
 
-        if (!firstProc || !secondProc) return 0;
+      const targets: StopTarget[] = judgeWorkloads(view, keeps, {
+        settings: policy,
+        installedAt,
+        now: view.scannedAt,
+        ignoreTimers,
+        idleGraceMsOverrideByHost,
+      })
+        .flatMap(({ process, thread, disposition }): StopTarget[] =>
+          disposition.kind === "stop" && (threadId === null || thread.threadId === threadId)
+            ? [{ process, title: thread.title, reason: disposition.reason }]
+            : [],
+        )
+        .sort((first, second) => {
+          const firstProc = byPid.get(first.process.pid);
+          const secondProc = byPid.get(second.process.pid);
 
-        return depthOf(secondProc, byPid) - depthOf(firstProc, byPid);
-      });
+          if (!firstProc || !secondProc) return 0;
 
-    if (
-      threadId === null &&
-      settings.autoStop &&
-      snapshot.scannedAt >= installedAt + NOTICE_PERIOD_MS
-    ) {
-      for (const daemon of snapshot.orphanDaemons ?? []) {
-        if (daemon.disposition.kind !== "reap-eligible") continue;
+          return depthOf(secondProc, byPid) - depthOf(firstProc, byPid);
+        });
 
-        if (keeps.has(identityKey(daemon))) continue;
+      if (
+        threadId === null &&
+        policy.autoStop &&
+        view.scannedAt >= installedAt + NOTICE_PERIOD_MS
+      ) {
+        for (const daemon of view.orphanDaemons ?? []) {
+          if (daemon.disposition.kind !== "reap-eligible") continue;
 
-        targets.push(orphanStopTarget(daemon));
+          if (keeps.has(identityKey(daemon))) continue;
+
+          targets.push(orphanStopTarget(daemon));
+        }
       }
+
+      return targets;
+    }
+
+    let targets = stopCandidates(snapshot, settings);
+
+    if (targets.length) {
+      const proposed = new Set(targets.map(({ process }) => identityKey(process)));
+      await refreshStopCandidates(snapshot, targets);
+      const latest = await readSettings();
+      targets = stopCandidates(snapshot, latest).filter(({ process }) =>
+        proposed.has(identityKey(process)),
+      );
     }
 
     const report = await stopTargets(host, targets);
@@ -598,7 +646,7 @@ export function createSweeper(
 
         store.saveSnapshot(snapshot);
 
-        if (snapshot.status === "ok")
+        if (snapshot.status === "ok" && !snapshot.failures.length)
           store.pruneKeeps(host.id, [...snapshot.processes, ...(snapshot.orphanDaemons ?? [])]);
       }),
     );
@@ -679,8 +727,12 @@ export function createSweeper(
   }
 
   function keep(hostId: string, identity: ProcessIdentity): ActionResult {
-    const snapshot = store.readSnapshot(hostId);
     const key = identityKey(identity);
+
+    if (stopping.get(hostId)?.has(key))
+      return { ok: false, detail: "Omnyo already requested a stop for this process." };
+
+    const snapshot = store.readSnapshot(hostId);
 
     const process =
       snapshot?.status === "ok"

@@ -66,6 +66,7 @@ const sharedPluginOperations = ["resource", "stylesheet", "render", "frontend"];
 
 const rpcCodes = [
   "timeout",
+  "body_read_failed",
   "invalid_json",
   "invalid_input",
   "handler_error",

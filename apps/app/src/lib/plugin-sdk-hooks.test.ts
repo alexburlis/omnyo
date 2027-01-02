@@ -155,6 +155,10 @@ describe("callPluginRpc", () => {
         rpc: PluginRpcClient,
         sdk: object,
       ): Promise<unknown>;
+      readProjectActions(
+        rpc: PluginRpcClient,
+        threadIds: string[],
+      ): Promise<unknown>;
       readProjectUnseen(
         rpc: PluginRpcClient,
         projectId: string,
@@ -208,6 +212,52 @@ describe("callPluginRpc", () => {
         expect(fetchImpl.mock.calls[1]?.[1]?.body).toBe(
           fetchImpl.mock.calls[0]?.[1]?.body,
         );
+      } finally {
+        setPluginErrorReporter(undefined);
+      }
+    },
+  );
+
+  it.each(["ready", "unavailable"])(
+    "retries Canvas actions once after a startup 503 (%s)",
+    async (outcome) => {
+      const { readProjectActions } = await loadCanvasRpc();
+      const report = vi.fn();
+      setPluginErrorReporter(report);
+
+      try {
+        const unavailable = jsonResponse(
+          { ok: false, error: "Canvas is starting" },
+          false,
+          503,
+        );
+
+        const fetchImpl = vi.fn<FetchLike>().mockResolvedValueOnce(unavailable);
+        fetchImpl.mockResolvedValue(
+          outcome === "ready"
+            ? jsonResponse({ ok: true, result: [] })
+            : unavailable,
+        );
+
+        const read = readProjectActions(
+          { call: callPluginRpc.bind(null, fetchImpl, "canvas") },
+          ["thr_test"],
+        );
+
+        if (outcome === "ready") {
+          await expect(read).resolves.toEqual([]);
+          expect(report).not.toHaveBeenCalled();
+        } else {
+          await expect(read).rejects.toMatchObject({ status: 503 });
+          expect(report).toHaveBeenCalledOnce();
+        }
+
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+        for (const [url, init] of fetchImpl.mock.calls) {
+          expect(url).toBe("/api/v1/plugins/canvas/rpc/project.actions");
+          expect(init?.body).toBe(JSON.stringify({ threadIds: ["thr_test"] }));
+        }
       } finally {
         setPluginErrorReporter(undefined);
       }

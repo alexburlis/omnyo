@@ -158,7 +158,7 @@ function instanceScoped(command: Command) {
     .option("--json", "Print machine-readable JSON output");
 }
 
-export function formatImportSources(
+function formatImportSources(
   result: ExperimentalDesktopBrowserImportSources,
 ): string {
   const lines = result.sources.map((source) => {
@@ -186,7 +186,7 @@ export function formatImportSources(
   return lines.join("\n");
 }
 
-export function formatImportOutcome(
+function formatImportOutcome(
   outcome: ExperimentalDesktopBrowserImportOutcome,
 ): string {
   if (!outcome.ok)
@@ -204,7 +204,7 @@ export function formatImportOutcome(
   return `Imported ${outcome.imported} cookies${skipped}`;
 }
 
-export function formatCookieSyncStatus(
+function formatCookieSyncStatus(
   status: ExperimentalDesktopBrowserCookieSyncStatus,
 ): string {
   if (status.source === null) return "Cookie sync is off";

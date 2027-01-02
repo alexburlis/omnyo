@@ -44,6 +44,23 @@ it("stores a completion assessment after consecutive admission timeouts without 
       type: "item/completed",
       data: {
         item: {
+          type: "fileChange",
+          id: "edit",
+          approvalStatus: null,
+          status: "completed",
+          changes: [{ path: "example.ts", kind: "update", diff: "+fixed" }],
+        },
+      },
+    });
+    seedEvent(server.deps, {
+      threadId: thread.id,
+      environmentId: environment.id,
+      providerThreadId: "native-completed-thread",
+      sequence: 4,
+      scope: turnScope("completed-turn"),
+      type: "item/completed",
+      data: {
+        item: {
           type: "agentMessage",
           id: "final-reply",
           text: "The requested work and verification are complete.",
@@ -54,7 +71,7 @@ it("stores a completion assessment after consecutive admission timeouts without 
       threadId: thread.id,
       environmentId: environment.id,
       providerThreadId: "native-completed-thread",
-      sequence: 4,
+      sequence: 5,
       scope: turnScope("completed-turn"),
       type: "turn/completed",
       data: {
@@ -193,7 +210,7 @@ it("stores a completion assessment after consecutive admission timeouts without 
           await sdk.threads.experimental_work({ threadId: thread.id }),
         ).toMatchObject({
           primary: { label: "open" },
-          assessment: { availability: "available", sourceSeq: 4 },
+          assessment: { availability: "available", sourceSeq: 5 },
           archive: { recommended: false },
         });
       });
@@ -213,7 +230,7 @@ it("stores a completion assessment after consecutive admission timeouts without 
             pluginId: "omnyo--composer-predictions",
             value: {
               availability: "available",
-              sourceSeq: 4,
+              sourceSeq: 5,
               archiveReady: true,
             },
           },

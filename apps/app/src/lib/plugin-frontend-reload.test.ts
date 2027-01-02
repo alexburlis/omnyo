@@ -20,6 +20,7 @@ import {
   installForeignDomMutationGuard,
   uninstallForeignDomMutationGuardForTest,
 } from "./foreign-dom-mutation-guard";
+import { beginForegroundThreadOpen } from "./foreground-thread-priority";
 import { definePluginApp } from "./plugin-app-definition";
 import {
   applyPluginCss,
@@ -744,6 +745,131 @@ describe("reconcilePluginFrontends", () => {
       expect(deps.importModule).toHaveBeenCalledOnce();
       expect(deps.setRegistrations).toHaveBeenCalledOnce();
       expect(deps.warn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps delayed imports pending while queued bundles start, then registers each once", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const state = createPluginFrontendReconcileState();
+
+      const deps = makeDeps(
+        ["a", "b", "c", "queued"].map((id) => candidate(id, "v1")),
+      );
+
+      const settlePlugin = vi.fn();
+      deps.discovery = {
+        beginPass: vi.fn(),
+        settlePlugin,
+        finishPass: vi.fn(),
+      };
+      deps.importModule.mockImplementation(async (url) => {
+        if (!url.includes("/queued/")) {
+          await new Promise((resolve) => setTimeout(resolve, 18_000));
+        }
+
+        return pluginModule("Work");
+      });
+
+      const loading = reconcilePluginFrontends(state, deps);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(state.diagnostics.get("queued")?.status).toBe("active");
+      expect(state.diagnostics.has("a")).toBe(false);
+      expect(settlePlugin).toHaveBeenCalledOnce();
+
+      await vi.advanceTimersByTimeAsync(3_000);
+      await loading;
+      expect(state.diagnostics.get("a")?.status).toBe("active");
+      expect(deps.importModule).toHaveBeenCalledTimes(7);
+      expect(
+        deps.importModule.mock.calls.filter(([url]) =>
+          url.includes("omnyo_retry=1"),
+        ),
+      ).toHaveLength(3);
+      expect(deps.setRegistrations).toHaveBeenCalledTimes(4);
+      expect(settlePlugin).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])(
+    "reports one timeout and prevents another automatic retry after expiry (foreground busy=%s)",
+    async (busy) => {
+      vi.useFakeTimers();
+
+      try {
+        const state = createPluginFrontendReconcileState();
+        const deps = makeDeps([candidate("linear", "v1")]);
+        deps.importModule.mockImplementationOnce(
+          () =>
+            new Promise((_, reject) =>
+              setTimeout(() => reject(new TypeError("Late failure")), 31_000),
+            ),
+        );
+        deps.importModule.mockImplementationOnce(() => new Promise(() => {}));
+        deps.diagnosticsChanged = vi.fn();
+
+        const loading = reconcilePluginFrontends(state, deps);
+        await vi.advanceTimersByTimeAsync(18_000);
+        expect(deps.diagnosticsChanged).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(11_000);
+        const finish = busy ? beginForegroundThreadOpen("thread") : undefined;
+
+        try {
+          await vi.advanceTimersByTimeAsync(busy ? 2_000 : 1_000);
+
+          if (busy) expect(deps.diagnosticsChanged).not.toHaveBeenCalled();
+          expect(deps.importModule).toHaveBeenCalledTimes(2);
+        } finally {
+          finish?.();
+        }
+
+        await loading;
+        expect(deps.diagnosticsChanged).toHaveBeenCalledOnce();
+        expect(state.diagnostics.get("linear")).toMatchObject({
+          status: "failed",
+          lastFailure: { phase: "load", code: "timeout" },
+        });
+
+        await reconcilePluginFrontends(state, deps);
+        expect(deps.importModule).toHaveBeenLastCalledWith(
+          "/api/v1/plugins/linear/assets/app.js?h=v1&omnyo_retry=2",
+        );
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(deps.importModule).toHaveBeenCalledTimes(3);
+        expect(state.diagnostics.get("linear")?.status).toBe("active");
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("ignores a delayed bundle removed from the inventory", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const state = createPluginFrontendReconcileState();
+      const deps = makeDeps([candidate("linear", "v1")]);
+      deps.importModule.mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve(pluginModule("Removed")), 18_000),
+          ),
+      );
+
+      deps.importModule.mockRejectedValueOnce(new TypeError("Retry failed"));
+      const loading = reconcilePluginFrontends(state, deps);
+      await vi.advanceTimersByTimeAsync(15_000);
+      deps.fetchCandidates.mockResolvedValue([]);
+      await reconcilePluginFrontends(state, deps);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await loading;
+      expect(deps.setRegistrations).not.toHaveBeenCalled();
+      expect(state.diagnostics.has("linear")).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -1762,6 +1888,140 @@ describe("createPluginFrontendReconcileScheduler", () => {
 });
 
 describe("bounded frontend imports", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("restores the active stylesheet when the replacement is superseded before mounting", async () => {
+    const state = createPluginFrontendReconcileState();
+    const deps = makeDeps([candidate("slow", "v1")]);
+    await reconcilePluginFrontends(state, deps);
+    deps.fetchCandidates.mockResolvedValue([candidate("slow", "v2")]);
+    let release!: () => void;
+
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    let started!: () => void;
+
+    const applying = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+
+    vi.mocked(deps.applyCss).mockImplementationOnce(() => {
+      started();
+
+      return held;
+    });
+    const load = reconcilePluginFrontends(state, deps);
+    await applying;
+    deps.fetchCandidates.mockResolvedValue([
+      { pluginId: "slow", starting: true },
+    ]);
+    await reconcilePluginFrontends(state, deps);
+    release();
+    await load;
+    expect(deps.applyCss).toHaveBeenLastCalledWith(
+      "slow",
+      candidate("slow", "v1").bundle.cssUrl,
+    );
+    expect(deps.setRegistrations).toHaveBeenCalledOnce();
+    expect(state.diagnostics.get("slow")?.active?.hash).toBe("v1");
+  });
+
+  it.each(["v1", "v2"])(
+    "only publishes the current bundle after overlapping inventory reads (%s)",
+    async (hash) => {
+      vi.useFakeTimers();
+      const state = createPluginFrontendReconcileState();
+      const deps = makeDeps([candidate("slow", "v1")]);
+      deps.importModule.mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve(pluginModule("Original")), 16_000),
+          ),
+      );
+      deps.importModule.mockRejectedValueOnce(new TypeError("Retry failed"));
+      const original = reconcilePluginFrontends(state, deps);
+      await vi.advanceTimersByTimeAsync(15_000);
+      deps.fetchCandidates.mockResolvedValue([candidate("slow", hash)]);
+      const update = reconcilePluginFrontends(state, deps);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await Promise.all([original, update]);
+      expect(deps.importModule).toHaveBeenCalledTimes(hash === "v1" ? 2 : 3);
+      expect(deps.setRegistrations).toHaveBeenCalledExactlyOnceWith(
+        "slow",
+        expect.anything(),
+        hash,
+      );
+      expect(state.diagnostics.get("slow")?.active?.hash).toBe(hash);
+    },
+  );
+
+  it.each(["starting", "v2"])(
+    "discards a late activation when inventory changes to %s during mount",
+    async (next) => {
+      vi.useFakeTimers();
+      const state = createPluginFrontendReconcileState();
+      const deps = makeDeps([candidate("slow", "v1")]);
+      const cleanup = vi.fn();
+      const secondMount = vi.fn();
+      const activeHashes: string[] = [];
+      deps.diagnosticsChanged = () => {
+        const active = state.diagnostics.get("slow")?.active;
+
+        if (active) activeHashes.push(active.hash);
+      };
+
+      const late = contentScriptModule((app) => {
+        app.contentScripts.register({
+          id: "held",
+          async mount() {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+
+            return cleanup;
+          },
+        });
+        app.contentScripts.register({ id: "second", mount: secondMount });
+      });
+
+      deps.importModule.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 16_000));
+
+        return late;
+      });
+
+      deps.importModule.mockRejectedValueOnce(new TypeError("Retry failed"));
+      const loading = reconcilePluginFrontends(state, deps);
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(state.pendingControllers.has("slow")).toBe(true);
+
+      const v2 = candidate("slow", "v2");
+      deps.fetchCandidates.mockResolvedValue([
+        next === "starting" ? { pluginId: "slow", starting: true } : v2,
+      ]);
+      const update = reconcilePluginFrontends(state, deps);
+      await vi.advanceTimersByTimeAsync(100);
+      await Promise.all([update, loading]);
+
+      if (next === "starting") {
+        expect(deps.setRegistrations).not.toHaveBeenCalled();
+        deps.fetchCandidates.mockResolvedValue([v2]);
+        await reconcilePluginFrontends(state, deps);
+      }
+
+      expect(deps.setRegistrations).toHaveBeenCalledExactlyOnceWith(
+        "slow",
+        expect.anything(),
+        "v2",
+      );
+      expect(activeHashes).toEqual(["v2"]);
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(secondMount).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["loaded", "late", "rejected", "stalled", "disposed"])(
     "keeps discovery open through one bounded retry after an import timeout (%s)",
     async (outcome) => {

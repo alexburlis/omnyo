@@ -6,6 +6,7 @@ import {
   sentryAutoSolveEffects,
   sentryWorkflowOutcomes,
 } from "../src/contracts/sentry-workflow.js";
+import { selectTransition } from "../src/contracts/events.js";
 import { compileDraft } from "../src/definition/draft.js";
 import { validateDefinition } from "../src/definition/validate.js";
 import type { ActionInvocation } from "../src/runtime/adapter.js";
@@ -227,6 +228,25 @@ describe("Sentry Auto-Solve template", () => {
 
     expect(validated.valid).toBe(true);
     expect(validated.problems).toEqual([]);
+  });
+
+  it.each(["failed", "timed-out"])("withholds retry solve when issue discovery %s", (type) => {
+    const { definition } = compileDraft(makeAutoSolveDraft({ onFailure: "pause-for-review" }));
+
+    if (!definition) throw new Error("Expected compiled definition");
+
+    const next = (from: string, event: string) =>
+      selectTransition(definition, from, { type: event, payload: {} }, definition.initialContext)
+        ?.to;
+
+    expect(next("check-issues", type)).toBe("needs-check");
+    const gate = definition.states.find((state) => state.id === "needs-check");
+
+    if (gate?.kind !== "manual") throw new Error("Missing check review");
+    expect(gate.decisions.map((decision) => decision.id)).toEqual(["retry-check", "wait-next"]);
+    expect(next(gate.id, "decision.retry-solve")).toBeUndefined();
+    expect(next(gate.id, "decision.retry-check")).toBe("check-issues");
+    expect(next(gate.id, "decision.wait-next")).toBe("watch");
   });
 
   it("avoids uninterpolated mustache placeholders in prompts", () => {
@@ -558,7 +578,12 @@ describe("Sentry Auto-Solve template", () => {
         "needs-person",
       );
       expect(f.service.listAttention({ instanceId: pauseInst.instanceId })).toMatchObject([
-        { cause: { stateId: "reproduce", reason: "Needs live Redis fixture" } },
+        {
+          cause: { stateId: "reproduce", reason: "Needs live Redis fixture" },
+          decisions: expect.arrayContaining([
+            expect.objectContaining({ name: "retry-solve", targetStateId: "solve" }),
+          ]),
+        },
       ]);
     } finally {
       f.database.close();

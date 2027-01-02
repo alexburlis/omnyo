@@ -10,6 +10,7 @@ import type {
   CreateQueuedMessageRequest,
   CreateThreadRequest,
 } from "@omnyo/server-contract";
+import { notifyComposerInputAccepted } from "../plugin-composer-handle";
 import { removeStagingFollowUp } from "./staging-follow-ups";
 import {
   isLocalAuthRequired,
@@ -368,6 +369,20 @@ function ensureRuntime(): SendOutboxRuntime {
     },
     classify: classifyOutboxFailure,
     onDelivered: ({ entry, receipt }) => {
+      if (
+        entry.action.kind === "thread-message" &&
+        receipt.action === "thread-message" &&
+        "threadId" in entry.action.target &&
+        entry.action.target.threadId === receipt.threadId &&
+        receipt.storeId === entry.storeId &&
+        receipt.submissionId === entry.submissionId
+      ) {
+        notifyComposerInputAccepted(
+          { kind: "thread", threadId: receipt.threadId },
+          entry.action.message.input,
+        );
+      }
+
       const prediction = threadMessagePredictions.get(entry.submissionId);
       threadMessagePredictions.delete(entry.submissionId);
       const queryClient = prediction?.queryClient ?? outboxQueryClient;
@@ -388,7 +403,26 @@ function ensureRuntime(): SendOutboxRuntime {
     withDrainLock,
   });
 
-  store.subscribe((staged) => {
+  store.subscribe((staged, remoteAcceptance) => {
+    if (remoteAcceptance !== undefined) {
+      const entry = snapshot.find(
+        (item) =>
+          item.submissionId === remoteAcceptance &&
+          item.storeId === storeId &&
+          item.state.kind === "waiting",
+      );
+
+      if (
+        entry?.action.kind === "thread-message" &&
+        "threadId" in entry.action.target
+      ) {
+        notifyComposerInputAccepted(
+          { kind: "thread", threadId: entry.action.target.threadId },
+          entry.action.message.input,
+        );
+      }
+    }
+
     // INVARIANT: Only a local follow-up publishes its own committed row. A pending read must be superseded.
     const publishedBySender =
       staged?.action.kind === "thread-message" &&

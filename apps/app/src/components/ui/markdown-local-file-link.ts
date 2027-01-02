@@ -36,6 +36,7 @@ export const EDITOR_FILE_URL_SCHEMES = [
 
 export type MarkdownPreviewLocalFileLinkHandler = (
   link: MarkdownPreviewLocalFileLink,
+  options?: { viewer: "builtin" },
 ) => boolean;
 
 interface MarkdownTrustedAbsoluteLocalFileLinkRouting {

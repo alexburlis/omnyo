@@ -51,9 +51,15 @@ import type {
   ThreadWithIncludesResponse,
 } from "@omnyo/server-contract";
 import { matchPath } from "react-router-dom";
-import { threadPluginBootstrapQueryKey } from "@/hooks/queries/query-keys";
+import {
+  pluginListQueryKey,
+  threadPluginBootstrapQueryKey,
+} from "@/hooks/queries/query-keys";
 import { markEnabledPluginListStale } from "@/hooks/cache-owners/plugin-cache-owner";
-import { pluginListQueryOptions } from "@/hooks/queries/plugin-settings-queries";
+import {
+  fetchInstalledPlugins,
+  pluginListQueryOptions,
+} from "@/hooks/queries/plugin-settings-queries";
 import { createRecordingToast } from "@/lib/notifications/plugin-toast-recording";
 import { appQueryClient } from "./app-query-client";
 import {
@@ -65,12 +71,12 @@ import {
   clearPluginFrontendDiscoveryOnAuthError,
   finishPluginFrontendDiscoveryPass,
   getPluginFrontendDiscoverySnapshot,
+  handlePluginFrontendBootError,
   isPluginFrontendDiscovering,
   markPluginFrontendBootStarted,
   markPluginFrontendsSettled,
   PLUGIN_STARTUP_READ_DEADLINE_MS,
   readPluginStartup,
-  setPluginFrontendLoadFailed,
   setPluginFrontendErrors,
   setPluginFrontendActiveIds,
   setPluginFrontendReconcilePending,
@@ -158,7 +164,13 @@ type PluginFrontendRecord =
       status: "loaded";
       module: Record<string, unknown>;
     }
-  | { pluginId: string; status: "failed"; error: string; code?: "timeout" }
+  | {
+      pluginId: string;
+      status: "failed";
+      error: string;
+      cause?: Error;
+      code?: "timeout";
+    }
   | {
       pluginId: string;
       status: "needs-update";
@@ -202,6 +214,7 @@ export type PluginFrontendDiagnostic =
     };
 
 interface PluginFrontendLoaderDeps {
+  releaseLane?: () => void;
   importModule: (url: string) => Promise<unknown>;
   retryUrl?: () => string | undefined;
   warn: (message: string) => void;
@@ -242,7 +255,11 @@ export async function loadOneBundle(
     try {
       mod = await read(first);
     } catch (error) {
-      if (!(error instanceof TypeError) && !isImportTimeout(error)) throw error;
+      const timedOut = isImportTimeout(error);
+
+      if (!(error instanceof TypeError) && !timedOut) throw error;
+
+      if (timedOut) deps.releaseLane?.();
       const retryUrl = deps.retryUrl?.();
 
       if (!retryUrl) throw error;
@@ -268,7 +285,22 @@ export async function loadOneBundle(
       module: mod as Record<string, unknown>,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
+
+    const ErrorType = error instanceof TypeError ? TypeError : Error;
+
+    const cause = new ErrorType(message, {
+      cause: error instanceof Error ? error.cause : undefined,
+    });
+
+    if (error instanceof Error) {
+      const { name, stack } = error;
+
+      if (name !== cause.name) cause.name = name;
+
+      if (stack && stack !== `${name}: ${message}`) cause.stack = stack;
+    }
+
     deps.warn(
       `[plugin:${pluginId}] frontend bundle failed to load: ${message}`,
     );
@@ -277,6 +309,7 @@ export async function loadOneBundle(
       pluginId,
       status: "failed",
       error: message,
+      cause,
       ...(isImportTimeout(error) ? { code: "timeout" as const } : {}),
     };
   }
@@ -368,9 +401,15 @@ export function installPluginRuntime(): void {
 
 const PLUGIN_INVENTORY_DEADLINE_MS = 10_000;
 
-interface ResumedInventory {
-  request: Promise<InstalledPlugin[]>;
-  requestedAuthRefresh: boolean;
+type ResumedInventory =
+  | "independent"
+  | { request: Promise<InstalledPlugin[]>; requestedAuthRefresh: boolean };
+
+function sharedInventoryFetching(): boolean {
+  return (
+    appQueryClient.getQueryState(pluginListQueryKey(true))?.fetchStatus ===
+    "fetching"
+  );
 }
 
 function isInventoryAuthError(error: unknown): error is OmnyoHttpError {
@@ -384,33 +423,35 @@ async function fetchEnabledPluginList(
   queryClient: QueryClient,
   resumed?: ResumedInventory,
 ) {
-  let requestedAuthRefresh = resumed?.requestedAuthRefresh ?? false;
+  let requestedAuthRefresh = false;
 
   for (;;) {
     try {
-      if (resumed) {
+      if (resumed && resumed !== "independent") {
         const { request } = resumed;
+        requestedAuthRefresh = resumed.requestedAuthRefresh;
         resumed = undefined;
 
         return await request;
       }
 
-      const request = queryClient.fetchQuery(
-        pluginListQueryOptions({ enabled: true }),
-      );
+      const request =
+        resumed === "independent"
+          ? fetchInstalledPlugins(fetch, undefined, undefined, {
+              bypassBootRead: true,
+            })
+          : queryClient.fetchQuery(pluginListQueryOptions({ enabled: true }));
 
-      if (isPluginFrontendDiscovering()) {
+      if (resumed !== "independent" && isPluginFrontendDiscovering()) {
         const resume = () => {
           if (state.tornDown || bootPromise !== null) return;
-          markPluginFrontendBootStarted();
-          void startPluginFrontends({ request, requestedAuthRefresh }).finally(
-            markPluginFrontendsSettled,
-          );
+          void startPluginFrontends({ request, requestedAuthRefresh });
         };
 
         return await readPluginStartup(
           request,
           "Plugin inventory",
+          PLUGIN_STARTUP_READ_DEADLINE_MS,
           resume,
           (cause) => {
             if (state.tornDown || bootPromise !== null) return true;
@@ -699,7 +740,7 @@ export function orderPluginFrontendCandidates(
 async function runWithConcurrencyLimit<T>(
   items: readonly T[],
   limit: number,
-  worker: (item: T) => Promise<void>,
+  worker: (item: T, releaseLane: () => void) => Promise<void>,
   order: (pending: readonly T[], inFlight: readonly T[]) => readonly T[],
 ): Promise<void> {
   const pending = [...items];
@@ -717,8 +758,12 @@ async function runWithConcurrencyLimit<T>(
       if (index !== -1) pending.splice(index, 1);
       inFlight.add(item);
 
+      let continuation: Promise<void> | undefined;
+
       try {
-        await worker(item);
+        await worker(item, () => {
+          continuation ??= lane();
+        });
       } catch (error) {
         if (!hasError) {
           hasError = true;
@@ -727,6 +772,8 @@ async function runWithConcurrencyLimit<T>(
       } finally {
         inFlight.delete(item);
       }
+
+      if (continuation) return continuation;
     }
   };
 
@@ -748,12 +795,19 @@ interface PluginFrontendReconcileState {
   records: Map<string, PluginFrontendRecord>;
   appliedHashes: Map<string, string>;
   failedImportAttempts: Map<string, { hash: string; count: number }>;
-  activeGenerations: Map<string, ActivePluginFrontendGeneration>;
+  activeGenerations: Map<
+    string,
+    ActivePluginFrontendGeneration & { cssUrl: string | null }
+  >;
   generationByPluginId: Map<string, number>;
   pendingControllers: Map<string, AbortController>;
   pendingStatusOwners: Map<string, symbol>;
-  inFlightLoads: Map<string, { hash: string; promise: Promise<void> }>;
+  inFlightLoads: Map<
+    string,
+    { candidate: PluginFrontendCandidate | null; promise: Promise<void> }
+  >;
   diagnostics: Map<string, PluginFrontendDiagnostic>;
+  inventoryRevision: number;
   allCandidates: PluginFrontendCandidate[];
   activatedDeferredSurfaces: Set<PluginDeferredSurface>;
   tornDown: boolean;
@@ -770,6 +824,7 @@ export function createPluginFrontendReconcileState(): PluginFrontendReconcileSta
     pendingStatusOwners: new Map(),
     inFlightLoads: new Map(),
     diagnostics: new Map(),
+    inventoryRevision: 0,
     allCandidates: [],
     activatedDeferredSurfaces: new Set(),
     tornDown: false,
@@ -963,14 +1018,21 @@ async function mountWithTimeout(
   controller: AbortController,
   statusOwner: symbol,
   deps: PluginFrontendReconcileDeps,
+  superseded: () => boolean,
 ): Promise<PluginContentScriptDisposer | null> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
 
   const mountPromise = Promise.resolve().then(() =>
     runWithPluginDomIsolationAsync(
-      () =>
-        registration.mount({
+      () => {
+        if (superseded()) {
+          controller.abort();
+
+          return;
+        }
+
+        return registration.mount({
           pluginId,
           generation,
           signal: controller.signal,
@@ -1038,7 +1100,8 @@ async function mountWithTimeout(
                 statusOwner,
               );
           },
-        }),
+        });
+      },
       pluginId,
       controller.signal,
     ),
@@ -1098,6 +1161,7 @@ async function activateContentScripts(
   statusOwner: symbol,
   cssRelease: (() => void) | null,
   deps: PluginFrontendReconcileDeps,
+  superseded: () => boolean,
 ): Promise<
   | { ok: true; activation: ActivePluginFrontendGeneration }
   | { ok: false; failure: PluginFrontendFailure }
@@ -1121,9 +1185,12 @@ async function activateContentScripts(
         controller,
         statusOwner,
         deps,
+        superseded,
       );
 
       activation.scripts.push({ id: registration.id, dispose });
+
+      if (controller.signal.aborted) break;
     }
 
     return { ok: true, activation };
@@ -1153,10 +1220,34 @@ function isCandidateUpToDate(
   const previous = state.records.get(candidate.pluginId);
 
   return (
-    previous !== undefined &&
-    previous.status !== "failed" &&
+    previous?.status === "loaded" &&
+    candidate.bundle.compatible &&
     state.appliedHashes.get(candidate.pluginId) === candidate.bundle.hash
   );
+}
+
+function replacePluginInventory(
+  state: PluginFrontendReconcileState,
+  candidates: PluginFrontendCandidate[],
+): void {
+  state.allCandidates = candidates;
+
+  for (const [pluginId, load] of state.inFlightLoads) {
+    if (!load.candidate) continue;
+    const { hash, compatible } = load.candidate.bundle;
+
+    if (
+      !candidates.some(
+        (entry) =>
+          entry.pluginId === pluginId &&
+          entry.bundle.hash === hash &&
+          entry.bundle.compatible === compatible,
+      )
+    ) {
+      load.candidate = null;
+      state.pendingControllers.get(pluginId)?.abort();
+    }
+  }
 }
 
 export async function reconcilePluginFrontends(
@@ -1164,9 +1255,19 @@ export async function reconcilePluginFrontends(
   deps: PluginFrontendReconcileDeps,
 ): Promise<void> {
   if (state.tornDown) return;
-  const inventory = await deps.fetchCandidates();
+  state.inventoryRevision++;
+  const revision = state.inventoryRevision;
+  let inventory: PluginFrontendInventoryEntry[];
 
-  if (state.tornDown) return;
+  try {
+    inventory = await deps.fetchCandidates();
+  } catch (error) {
+    if (state.tornDown || revision !== state.inventoryRevision) return;
+
+    throw error;
+  }
+
+  if (state.tornDown || revision !== state.inventoryRevision) return;
   const listedIds = new Set(inventory.map((entry) => entry.pluginId));
   const startingPluginIds = new Set<string>();
   const loadableCandidates: PluginFrontendCandidate[] = [];
@@ -1179,7 +1280,7 @@ export async function reconcilePluginFrontends(
     }
   }
 
-  state.allCandidates = loadableCandidates;
+  replacePluginInventory(state, loadableCandidates);
   const routePluginId = deps.routePluginId();
 
   const preference = normalizeThreadListPreference(
@@ -1216,17 +1317,19 @@ export async function reconcilePluginFrontends(
 
   try {
     for (const pluginId of [...state.records.keys()]) {
+      if (state.tornDown || state.allCandidates !== loadableCandidates) return;
+
       if (listedIds.has(pluginId)) continue;
-      state.pendingControllers.get(pluginId)?.abort();
       state.pendingControllers.delete(pluginId);
       await deactivateCommittedGeneration(pluginId, state, deps);
       state.records.delete(pluginId);
       state.appliedHashes.delete(pluginId);
+      state.failedImportAttempts.delete(pluginId);
       state.diagnostics.delete(pluginId);
       deps.diagnosticsChanged?.();
     }
 
-    if (state.tornDown) return;
+    if (state.tornDown || state.allCandidates !== loadableCandidates) return;
 
     const closeSlotBatch = deps.beginSlotBatch();
 
@@ -1376,10 +1479,17 @@ async function reconcileOneCandidate(
   state: PluginFrontendReconcileState,
   deps: PluginFrontendReconcileDeps,
   getActivePool: () => readonly PluginFrontendCandidate[],
+  releaseLane: () => void,
 ): Promise<void> {
   const pluginId = candidate.pluginId;
+  const previous = state.records.get(pluginId);
 
-  if (state.tornDown || isCandidateUpToDate(candidate, state)) {
+  const superseded = () =>
+    state.tornDown ||
+    state.inFlightLoads.get(pluginId)?.candidate === null ||
+    state.records.get(pluginId) !== previous;
+
+  if (superseded() || isCandidateUpToDate(candidate, state)) {
     return;
   }
 
@@ -1392,13 +1502,12 @@ async function reconcileOneCandidate(
   if (!isPriority && isForegroundThreadOpenBusy()) {
     await whenForegroundThreadIdle();
 
-    if (state.tornDown || isCandidateUpToDate(candidate, state)) {
+    if (superseded() || isCandidateUpToDate(candidate, state)) {
       return;
     }
   }
 
   deps.resetCrashedSlots(pluginId);
-  const previous = state.records.get(pluginId);
   const previousAttempt = state.failedImportAttempts.get(pluginId);
 
   let retryCount =
@@ -1432,9 +1541,10 @@ async function reconcileOneCandidate(
       bundle: { ...candidate.bundle, jsUrl: importUrl },
     },
     {
+      releaseLane,
       importModule: deps.importModule,
       retryUrl: () => {
-        if (state.tornDown) return undefined;
+        if (superseded()) return undefined;
         retryCount += 1;
 
         return appendPluginImportRetry(candidate.bundle.jsUrl, retryCount);
@@ -1447,7 +1557,7 @@ async function reconcileOneCandidate(
     await whenForegroundThreadIdle();
   }
 
-  if (state.tornDown) return;
+  if (superseded()) return;
 
   if (record.status === "failed") {
     state.failedImportAttempts.set(pluginId, {
@@ -1455,6 +1565,8 @@ async function reconcileOneCandidate(
       count: retryCount,
     });
     await deactivateCommittedGeneration(pluginId, state, deps);
+
+    if (superseded()) return;
     state.records.set(pluginId, record);
     publishDiagnostic(state, deps, {
       pluginId,
@@ -1475,6 +1587,8 @@ async function reconcileOneCandidate(
 
   if (record.status === "needs-update") {
     await deactivateCommittedGeneration(pluginId, state, deps);
+
+    if (superseded()) return;
     state.records.set(pluginId, record);
     publishDiagnostic(state, deps, {
       pluginId,
@@ -1509,6 +1623,8 @@ async function reconcileOneCandidate(
     deps.warn(`[plugin:${pluginId}] frontend registration failed: ${message}`);
     await deactivateCommittedGeneration(pluginId, state, deps);
 
+    if (superseded()) return;
+
     const failed: PluginFrontendRecord = {
       pluginId,
       status: "failed",
@@ -1529,6 +1645,15 @@ async function reconcileOneCandidate(
   const generation = (state.generationByPluginId.get(pluginId) ?? 0) + 1;
   state.generationByPluginId.set(pluginId, generation);
   await deps.applyCss(pluginId, candidate.bundle.cssUrl);
+
+  if (superseded()) {
+    await deps.applyCss(
+      pluginId,
+      state.activeGenerations.get(pluginId)?.cssUrl ?? null,
+    );
+
+    return;
+  }
 
   const cssRelease =
     collected.contentScripts.length > 0 ? deps.retainCss(pluginId) : null;
@@ -1558,12 +1683,13 @@ async function reconcileOneCandidate(
     statusOwner,
     cssRelease,
     deps,
+    superseded,
   );
 
   state.pendingControllers.delete(pluginId);
   state.pendingStatusOwners.delete(pluginId);
 
-  if (state.tornDown) {
+  if (superseded() || (activationResult.ok && controller.signal.aborted)) {
     if (activationResult.ok) {
       await disposeGeneration(pluginId, activationResult.activation, deps);
     }
@@ -1595,7 +1721,10 @@ async function reconcileOneCandidate(
     return;
   }
 
-  state.activeGenerations.set(pluginId, activationResult.activation);
+  state.activeGenerations.set(pluginId, {
+    ...activationResult.activation,
+    cssUrl: candidate.bundle.cssUrl,
+  });
   deps.setRegistrations(pluginId, collected, activationResult.activation.hash);
   state.records.set(pluginId, record);
   state.appliedHashes.set(pluginId, candidate.bundle.hash);
@@ -1632,6 +1761,7 @@ async function reconcileCandidates(
   deps: PluginFrontendReconcileDeps,
   passToken?: symbol,
 ): Promise<void> {
+  const inventory = state.allCandidates;
   let activePending: readonly PluginFrontendCandidate[] = [];
   let activeInFlight: readonly PluginFrontendCandidate[] = [];
 
@@ -1642,15 +1772,17 @@ async function reconcileCandidates(
 
   const loadOrCoalesce = async (
     candidate: PluginFrontendCandidate,
+    releaseLane: () => void,
   ): Promise<void> => {
     const pluginId = candidate.pluginId;
 
     for (;;) {
+      if (inventory !== state.allCandidates || state.tornDown) return;
       const existing = state.inFlightLoads.get(pluginId);
 
       if (existing === undefined) break;
 
-      if (existing.hash === candidate.bundle.hash) {
+      if (existing.candidate !== null) {
         await existing.promise;
 
         return;
@@ -1659,10 +1791,16 @@ async function reconcileCandidates(
       await existing.promise.catch(() => {});
     }
 
-    const work = reconcileOneCandidate(candidate, state, deps, getActivePool);
+    const work = reconcileOneCandidate(
+      candidate,
+      state,
+      deps,
+      getActivePool,
+      releaseLane,
+    );
 
     state.inFlightLoads.set(pluginId, {
-      hash: candidate.bundle.hash,
+      candidate,
       promise: work,
     });
 
@@ -1678,9 +1816,9 @@ async function reconcileCandidates(
   await runWithConcurrencyLimit(
     candidates,
     PLUGIN_FRONTEND_LOAD_CONCURRENCY,
-    async (candidate) => {
+    async (candidate, releaseLane) => {
       try {
-        await loadOrCoalesce(candidate);
+        await loadOrCoalesce(candidate, releaseLane);
       } finally {
         if (passToken !== undefined) {
           deps.discovery?.settlePlugin(passToken, candidate.pluginId);
@@ -1710,6 +1848,7 @@ export async function disposePluginFrontends(
   deps: PluginFrontendReconcileDeps,
 ): Promise<void> {
   state.tornDown = true;
+  state.inventoryRevision++;
   const pendingPluginIds = [...state.pendingControllers.keys()];
 
   for (const [pluginId, controller] of state.pendingControllers) {
@@ -1898,10 +2037,12 @@ function publishBrowserDiagnostics(): void {
         let error = browserFailureErrors.get(diagnostic.lastFailure);
 
         if (!error) {
+          const record = state.records.get(id);
+          const cause = record?.status === "failed" ? record.cause : undefined;
           error = identifyPluginError(
             id,
             "frontend",
-            Object.assign(new Error(diagnostic.lastFailure.message), {
+            Object.assign(cause ?? new Error(diagnostic.lastFailure.message), {
               code: diagnostic.lastFailure.code,
             }),
             "frontend",
@@ -2090,7 +2231,12 @@ async function reconcileBrowserFrontends(
 }
 
 export function bootPluginFrontends(): Promise<void> {
-  return startPluginFrontends();
+  const bypassStalledQuery =
+    bootPromise === null &&
+    state.inventoryRevision > 0 &&
+    sharedInventoryFetching();
+
+  return startPluginFrontends(bypassStalledQuery ? "independent" : undefined);
 }
 
 function startPluginFrontends(resumed?: ResumedInventory): Promise<void> {
@@ -2101,25 +2247,18 @@ function startPluginFrontends(resumed?: ResumedInventory): Promise<void> {
     state.activatedDeferredSurfaces.add("settings");
   }
 
-  setPluginFrontendLoadFailed(false);
-
   bootPromise ??= (async () => {
+    markPluginFrontendBootStarted();
     installPluginRuntime();
     installPluginFrontendPageLifecycle();
     requestToaster();
     await reconcileBrowserFrontends(resumed);
-  })().catch((error: unknown) => {
-    bootPromise = null;
-    setPluginFrontendLoadFailed(true);
-    setPluginFrontendErrors(
-      new Map([
-        ["*", identifyPluginError("plugins", "frontend", error, "frontend")],
-      ]),
-    );
-    console.warn(
-      `plugin frontend boot failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  });
+  })()
+    .catch((error: unknown) => {
+      bootPromise = null;
+      handlePluginFrontendBootError(error);
+    })
+    .finally(markPluginFrontendsSettled);
 
   return bootPromise;
 }
@@ -2146,17 +2285,20 @@ async function runLiveReconcile(): Promise<void> {
 
   try {
     await bootPromise;
-    await markEnabledPluginListStale({ queryClient: appQueryClient });
+    const resumed = sharedInventoryFetching() ? "independent" : undefined;
+
+    if (!resumed)
+      await markEnabledPluginListStale({ queryClient: appQueryClient });
 
     if (state.tornDown) {
       state.tornDown = false;
       bootPromise = null;
-      await bootPluginFrontends();
+      await startPluginFrontends(resumed);
 
       return;
     }
 
-    await reconcileBrowserFrontends();
+    await reconcileBrowserFrontends(resumed);
   } catch (error) {
     setPluginFrontendErrors(
       new Map([
@@ -2175,7 +2317,9 @@ let retryPromise: Promise<void> | null = null;
 
 export function retryPluginFrontends(): Promise<void> {
   retryPromise ??= (async () => {
-    await bootPluginFrontends();
+    if (bootPromise === null) return bootPluginFrontends();
+
+    await bootPromise;
 
     if (bootPromise === null) await bootPluginFrontends();
     else await runLiveReconcile();
@@ -2187,6 +2331,11 @@ export function retryPluginFrontends(): Promise<void> {
 }
 
 let liveScheduler: { schedule: () => void } | null = null;
+
+export function invalidatePluginFrontendInventory(): void {
+  state.inventoryRevision++;
+  replacePluginInventory(state, []);
+}
 
 export function schedulePluginFrontendReconcile(): void {
   if (bootPromise === null) return;

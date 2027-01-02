@@ -671,6 +671,27 @@
       "subtitle": "onFailure"
     },
     {
+      "id": "needs-check",
+      "kind": "manual",
+      "title": "Check failed",
+      "subtitle": "no issue selected",
+      "prompt": "Sentry did not return an issue to solve. Check the failure details, then retry or wait for the next check.",
+      "decisions": [
+        {
+          "id": "retry-check",
+          "label": "Recheck Sentry now",
+          "evidenceRequired": false,
+          "evidencePrompt": ""
+        },
+        {
+          "id": "wait-next",
+          "label": "Sleep until next check",
+          "evidenceRequired": false,
+          "evidencePrompt": ""
+        }
+      ]
+    },
+    {
       "id": "needs-person",
       "kind": "manual",
       "title": "Needs review",
@@ -895,6 +916,44 @@
       "priority": 1
     },
     {
+      "id": "tr_check_failed_pause",
+      "from": "check-issues",
+      "to": "needs-check",
+      "trigger": {
+        "kind": "failed"
+      },
+      "guard": {
+        "eq": [
+          {
+            "root": "context",
+            "segments": ["onFailure"]
+          },
+          "pause-for-review"
+        ]
+      },
+      "contextPatch": [],
+      "priority": 0
+    },
+    {
+      "id": "tr_check_timeout_pause",
+      "from": "check-issues",
+      "to": "needs-check",
+      "trigger": {
+        "kind": "timed-out"
+      },
+      "guard": {
+        "eq": [
+          {
+            "root": "context",
+            "segments": ["onFailure"]
+          },
+          "pause-for-review"
+        ]
+      },
+      "contextPatch": [],
+      "priority": 0
+    },
+    {
       "id": "tr_check_err",
       "from": "check-issues",
       "to": "handle-error",
@@ -903,7 +962,7 @@
       },
       "guard": null,
       "contextPatch": [],
-      "priority": 0
+      "priority": 1
     },
     {
       "id": "tr_check_timeout",
@@ -914,7 +973,7 @@
       },
       "guard": null,
       "contextPatch": [],
-      "priority": 0
+      "priority": 1
     },
     {
       "id": "tr_wake_timer",
@@ -2074,6 +2133,30 @@
       "priority": 1
     },
     {
+      "id": "tr_retry_check",
+      "from": "needs-check",
+      "to": "check-issues",
+      "trigger": {
+        "kind": "decision",
+        "decisionId": "retry-check"
+      },
+      "guard": null,
+      "contextPatch": [],
+      "priority": 0
+    },
+    {
+      "id": "tr_wait_check",
+      "from": "needs-check",
+      "to": "watch",
+      "trigger": {
+        "kind": "decision",
+        "decisionId": "wait-next"
+      },
+      "guard": null,
+      "contextPatch": [],
+      "priority": 1
+    },
+    {
       "id": "tr_person_retry_check",
       "from": "needs-person",
       "to": "check-issues",
@@ -2205,6 +2288,10 @@
         "x": 1580,
         "y": 600
       },
+      "needs-check": {
+        "x": -520,
+        "y": 80
+      },
       "needs-person": {
         "x": 1280,
         "y": 840
@@ -2214,6 +2301,8 @@
     "edgeLabels": {
       "tr_found": "issue found",
       "tr_idle": "no new issues",
+      "tr_check_failed_pause": "review failed check",
+      "tr_check_timeout_pause": "review timed-out check",
       "tr_check_err": "check failed",
       "tr_check_timeout": "check timed out",
       "tr_wake_timer": "poll schedule",
@@ -2267,6 +2356,8 @@
       "tr_unfixable_skip": "skip & continue",
       "tr_error_pause": "pause for review",
       "tr_error_skip": "skip & continue",
+      "tr_retry_check": "recheck Sentry",
+      "tr_wait_check": "sleep until next",
       "tr_person_retry_check": "recheck Sentry",
       "tr_person_retry_solve": "retry solve",
       "tr_person_skip": "skip issue",

@@ -650,6 +650,7 @@ interface ParsedRichClipboardValue {
 type PromptBoxMouseDownEvent = ReactMouseEvent<HTMLFormElement>;
 
 interface PromptActionInsertionRange {
+  text: string;
   from: number;
   to: number;
 }
@@ -1158,22 +1159,13 @@ function isPromptBoxChromeTarget(target: EventTarget | null): boolean {
   return target.closest(PROMPTBOX_INTERACTIVE_TARGET_SELECTOR) === null;
 }
 
-function promptActionTextImmediatelyBeforeCursor(
-  editor: Editor,
-  actionText: string,
-): boolean {
-  if (!editor.state.selection.empty) {
-    return false;
-  }
+function skillsTriggerText(before: string, trigger: string) {
+  const atBoundary = (text: string) => !text || /[\s([{]$/u.test(text);
 
-  const before = editor.state.doc.textBetween(
-    0,
-    editor.state.selection.from,
-    "\n",
-    "\n",
-  );
+  if (before.endsWith(trigger) && atBoundary(before.slice(0, -trigger.length)))
+    return null;
 
-  return before.endsWith(actionText);
+  return atBoundary(before) ? trigger : " " + trigger;
 }
 
 function withLeadingCommand(
@@ -1220,14 +1212,6 @@ function skillsTriggerInsertionRange(
 ): PromptActionInsertionRange | null {
   const selection = editor.state.selection;
 
-  if (!selection.empty) {
-    return { from: selection.from, to: selection.to };
-  }
-
-  if (promptActionTextImmediatelyBeforeCursor(editor, action.text)) {
-    return null;
-  }
-
   const activeTrigger = findActiveTrigger(editor, triggers);
 
   if (
@@ -1239,7 +1223,18 @@ function skillsTriggerInsertionRange(
     return null;
   }
 
-  return { from: selection.from, to: selection.to };
+  const before = editor.state.doc.textBetween(
+    Math.max(0, selection.from - action.text.length - 1),
+    selection.from,
+    "\n",
+    "\n",
+  );
+
+  const text = skillsTriggerText(before, action.text);
+
+  return text === null
+    ? null
+    : { from: selection.from, to: selection.to, text };
 }
 
 function promptActionCommandFromAction(
@@ -3987,8 +3982,10 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
         const currentDraft = getCurrentDraft();
         const currentValue = currentDraft.text;
 
-        if (currentValue.endsWith(action.text)) return;
-        onChangeRef.current(`${currentValue}${action.text}`, [
+        const text = skillsTriggerText(currentValue, action.text);
+
+        if (text === null) return;
+        onChangeRef.current(`${currentValue}${text}`, [
           ...currentDraft.mentions,
         ]);
 
@@ -4014,7 +4011,7 @@ export const PromptBoxInternal = memo(function PromptBoxInternal({
         .chain()
         .focus()
         .deleteRange({ from: insertionRange.from, to: insertionRange.to })
-        .insertContent(action.text)
+        .insertContent(insertionRange.text)
         .run();
       finishApply(currentEditor);
     },

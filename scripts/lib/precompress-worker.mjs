@@ -1,5 +1,5 @@
 import { constants as zlibConstants, brotliCompress, gzip } from "node:zlib";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { parentPort } from "node:worker_threads";
 import { promisify } from "node:util";
@@ -38,6 +38,54 @@ export async function compressAssetBuffers({
   };
 }
 
+export async function compressAndWriteAsset(
+  job,
+  { brotliQuality, gzipLevel, cacheDir },
+) {
+  const { filePath, cacheKey } = job;
+
+  const body =
+    job.body === undefined
+      ? await readFile(filePath)
+      : Buffer.from(job.body.buffer, job.body.byteOffset, job.body.byteLength);
+
+  const { brotli, gzip } = await compressAssetBuffers({
+    body,
+    filePath,
+    brotliQuality,
+    gzipLevel,
+  });
+
+  const writes = [];
+
+  for (const [suffix, bytes] of [
+    [".br", brotli],
+    [".gz", gzip],
+  ]) {
+    const path = filePath + suffix;
+    writes.push(
+      bytes === null ? rm(path, { force: true }) : writeFile(path, bytes),
+    );
+
+    if (cacheDir !== null && cacheKey !== null) {
+      const name = cacheKey + suffix + (bytes === null ? ".skip" : "");
+      writes.push(
+        atomicWriteFile(
+          join(cacheDir, cacheKey.slice(0, 2), name),
+          bytes ?? "",
+        ),
+      );
+    }
+  }
+
+  await Promise.all(writes);
+
+  return {
+    brotliFiles: Number(brotli !== null),
+    gzipFiles: Number(gzip !== null),
+  };
+}
+
 if (parentPort !== null) {
   parentPort.on(
     "message",
@@ -47,62 +95,14 @@ if (parentPort !== null) {
         let gzipFiles = 0;
 
         for (const job of jobs) {
-          const body =
-            job.body !== undefined
-              ? Buffer.from(
-                  job.body.buffer,
-                  job.body.byteOffset,
-                  job.body.byteLength,
-                )
-              : await readFile(job.filePath);
-
-          const { brotli, gzip: gzipped } = await compressAssetBuffers({
-            body,
-            filePath: job.filePath,
+          const result = await compressAndWriteAsset(job, {
             brotliQuality,
             gzipLevel,
+            cacheDir,
           });
 
-          const writes = [];
-
-          if (brotli !== null) {
-            brotliFiles += 1;
-            writes.push(writeFile(`${job.filePath}.br`, brotli));
-          }
-
-          if (gzipped !== null) {
-            gzipFiles += 1;
-            writes.push(writeFile(`${job.filePath}.gz`, gzipped));
-          }
-
-          if (cacheDir !== null && job.cacheKey !== null) {
-            const prefixDir = join(cacheDir, job.cacheKey.slice(0, 2));
-
-            writes.push(
-              atomicWriteFile(
-                join(
-                  prefixDir,
-                  brotli !== null
-                    ? `${job.cacheKey}.br`
-                    : `${job.cacheKey}.br.skip`,
-                ),
-                brotli ?? "",
-              ),
-            );
-            writes.push(
-              atomicWriteFile(
-                join(
-                  prefixDir,
-                  gzipped !== null
-                    ? `${job.cacheKey}.gz`
-                    : `${job.cacheKey}.gz.skip`,
-                ),
-                gzipped ?? "",
-              ),
-            );
-          }
-
-          await Promise.all(writes);
+          brotliFiles += result.brotliFiles;
+          gzipFiles += result.gzipFiles;
         }
 
         parentPort.postMessage({ ok: true, brotliFiles, gzipFiles });

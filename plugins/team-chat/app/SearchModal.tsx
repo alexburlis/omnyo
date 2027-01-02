@@ -1,10 +1,7 @@
 import { SearchResultsSkeleton } from "./load-state";
 import { LoadError } from "@omnyo/shared-ui/load-error";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  experimental_copyToClipboard,
-  useRpc,
-} from "@omnyo/plugin-sdk/app";
+import { experimental_copyToClipboard, useRpc } from "@omnyo/plugin-sdk/app";
 import {
   Dialog,
   DialogContent,
@@ -93,7 +90,12 @@ export const SearchModal = memo(function SearchModal({
   const [hasFile, setHasFile] = useState(false);
   const [onlyPinned, setOnlyPinned] = useState(false);
   const [threadsOnly, setThreadsOnly] = useState(false);
-  const [results, setResults] = useState<SearchResultItem[]>([]);
+  const [hits, setResults] = useState<SearchResultItem[]>([]);
+
+  const results = channelsById
+    ? hits.filter((item) => channelsById.get(item.message.channelId)?.isMember)
+    : hits;
+
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -136,7 +138,9 @@ export const SearchModal = memo(function SearchModal({
     }
 
     const filterChannelId =
-      inThisChannel && activeChannelId && !activeChannelId.startsWith("optimistic_")
+      inThisChannel &&
+      activeChannelId &&
+      !activeChannelId.startsWith("optimistic_")
         ? activeChannelId
         : undefined;
 
@@ -398,54 +402,54 @@ export const SearchModal = memo(function SearchModal({
                     <button
                       type="button"
                       aria-selected={isSelected}
-                    onMouseEnter={() => setSelectedIndex(idx)}
-                    onClick={() => selectResult(item)}
-                    className={`block w-full rounded-xl border p-2.5 text-left transition-colors duration-(--motion-duration-fast) ${
-                      isSelected
-                        ? "border-transparent bg-surface-selected"
-                        : "border-border bg-card hover:bg-state-hover"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <ProfileAvatar profile={author} size="sm" />
-                        <span className="rounded-md bg-surface-recessed px-1.5 py-0.5 text-caption font-medium text-foreground">
-                          {channel
-                            ? `${channel.kind === "dm" ? "" : "#"}${channelDisplayName(channel, profilesById)}`
-                            : item.channelKind === "dm"
-                              ? (author?.displayName ?? "Direct message")
-                              : `#${item.channelName}`}
-                        </span>
-                        <span className="truncate">
-                          {author?.displayName ?? item.message.authorUserId}
-                        </span>
-                        {isThread ? (
-                          <span className="rounded-md bg-surface-recessed px-1.5 py-0 text-2xs font-medium text-muted-foreground">
-                            Thread
+                      onMouseEnter={() => setSelectedIndex(idx)}
+                      onClick={() => selectResult(item)}
+                      className={`block w-full rounded-xl border p-2.5 text-left transition-colors duration-(--motion-duration-fast) ${
+                        isSelected
+                          ? "border-transparent bg-surface-selected"
+                          : "border-border bg-card hover:bg-state-hover"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <ProfileAvatar profile={author} size="sm" />
+                          <span className="rounded-md bg-surface-recessed px-1.5 py-0.5 text-caption font-medium text-foreground">
+                            {channel
+                              ? `${channel.kind === "dm" ? "" : "#"}${channelDisplayName(channel, profilesById)}`
+                              : item.channelKind === "dm"
+                                ? (author?.displayName ?? "Direct message")
+                                : `#${item.channelName}`}
                           </span>
-                        ) : null}
-                        {item.message.attachments.length > 0 ? (
-                          <span className="rounded-md bg-surface-recessed px-1.5 py-0 text-2xs font-medium text-muted-foreground">
-                            {item.message.attachments.length}{" "}
-                            {item.message.attachments.length === 1
-                              ? "file"
-                              : "files"}
+                          <span className="truncate">
+                            {author?.displayName ?? item.message.authorUserId}
                           </span>
-                        ) : null}
-                      </span>
-                      <span className="shrink-0 tabular-nums text-caption">
-                        {formatClockTime(item.message.createdAt)}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-sm text-foreground">
-                      <span className="sr-only">{item.snippet}</span>
-                      <span aria-hidden="true">
-                        <HighlightedSnippet
-                          text={item.snippet}
-                          tokens={queryTokens}
-                        />
-                      </span>
-                    </p>
+                          {isThread ? (
+                            <span className="rounded-md bg-surface-recessed px-1.5 py-0 text-2xs font-medium text-muted-foreground">
+                              Thread
+                            </span>
+                          ) : null}
+                          {item.message.attachments.length > 0 ? (
+                            <span className="rounded-md bg-surface-recessed px-1.5 py-0 text-2xs font-medium text-muted-foreground">
+                              {item.message.attachments.length}{" "}
+                              {item.message.attachments.length === 1
+                                ? "file"
+                                : "files"}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="shrink-0 tabular-nums text-caption">
+                          {formatClockTime(item.message.createdAt)}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-sm text-foreground">
+                        <span className="sr-only">{item.snippet}</span>
+                        <span aria-hidden="true">
+                          <HighlightedSnippet
+                            text={item.snippet}
+                            tokens={queryTokens}
+                          />
+                        </span>
+                      </p>
                     </button>
                   </ResourceContextMenu>
                 );

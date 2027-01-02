@@ -98,6 +98,7 @@ type World = {
   stops: Array<{ hostId: string; identities: ProcessIdentity[]; graceMs: number | undefined }>;
   stopResponse: ((identity: ProcessIdentity) => ProcessStopResult) | Error;
   gate: Promise<void> | null;
+  stopGate?: Promise<void>;
   scanCalls: number;
 };
 
@@ -137,6 +138,8 @@ async function hostRpc<Input>(world: World, hostId: string, method: string, inpu
   const request = hostContract.stop.input.parse(input);
 
   world.stops.push({ hostId, identities: request.identities, graceMs: request.graceMs });
+
+  if (world.stopGate) await world.stopGate;
 
   if (world.stopResponse instanceof Error) throw world.stopResponse;
 
@@ -423,6 +426,20 @@ describe("what defers a stop", () => {
       [61, "Kept", false],
     ]);
 
+    world.scans.set("host_mac", {
+      supported: true,
+      inventory: { devices: [], failures: [] },
+      processes: [],
+      memoryFailure: null,
+      scanFailures: ["Ownership uncertain"],
+    });
+    await list(owner, { refresh: true });
+    await scheduled(owner);
+    world.scans.set("host_mac", [parent, child]);
+    await settleBaseline(owner);
+    await scheduled(owner);
+    expect(world.stops).toEqual([]);
+    expect(rows(await list(owner))[0]?.ownKeep).toBe(true);
     world.scans.set("host_mac", []);
     await scheduled(owner);
     world.scans.set("host_mac", [{ ...parent, startedAt: "Mon Nov 2 10:00:00 2026" }]);
@@ -751,6 +768,86 @@ describe("machines", () => {
 });
 
 describe("the sweep guard", () => {
+  it("rechecks automatic stop permission after the process scan", async () => {
+    const { world, owner } = setupWorld({ processes: [workload({ pid: 95 })], thread: {} });
+    vi.setSystemTime(AFTER_NOTICE);
+    await settleBaseline(owner);
+    let release = () => {};
+
+    world.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const running = scheduled(owner);
+
+    try {
+      await vi.waitFor(() => expect(world.scanCalls).toBe(2));
+      await owner.harness.behavior.setSettings({ autoStop: false });
+    } finally {
+      release();
+      await running;
+      world.gate = null;
+    }
+
+    expect(world.stops).toEqual([]);
+    await owner.harness.behavior.setSettings({ autoStop: true });
+    vi.setSystemTime(Date.now() + SWEEP_GAP);
+    await scheduled(owner);
+    expect(world.stops).toHaveLength(1);
+  });
+
+  it("spares a chat that resumed during the sweep without blocking another idle chat", async () => {
+    const second = workload({ pid: 97, threadId: "thr_two" });
+
+    const { owner, world } = setupWorld({
+      processes: [workload({ pid: 96 }), second],
+      thread: {},
+      configure: (w) => {
+        w.threads.set("thr_two", {});
+      },
+    });
+
+    vi.setSystemTime(AFTER_NOTICE);
+    await settleBaseline(owner);
+    const first = world.threads.get("thr_one");
+
+    vi.spyOn(world.threads, "get").mockImplementationOnce(() => {
+      world.threads.set("thr_one", { status: "active" });
+
+      return first;
+    });
+
+    await scheduled(owner);
+
+    expect(world.stops.flatMap(({ identities }) => identities)).toEqual([identity(second)]);
+  });
+
+  it("does not promise to keep a process after its stop was dispatched", async () => {
+    const target = workload({ pid: 98 });
+    const { owner, world } = setupWorld({ processes: [target], thread: {} });
+    vi.setSystemTime(AFTER_NOTICE);
+    await settleBaseline(owner);
+    let release = () => {};
+
+    world.stopGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const running = scheduled(owner);
+
+    try {
+      await vi.waitFor(() => expect(world.stops).toHaveLength(1));
+
+      const result = await owner.harness.behavior.callRpc("keep", {
+        hostId: "host_mac",
+        identity: identity(target),
+      });
+
+      expect(result).toMatchObject({ ok: false });
+    } finally {
+      release();
+      await running;
+    }
+  });
+
   it("skips a scheduled sweep while another is running", async () => {
     let open = () => {};
 

@@ -51,30 +51,37 @@ const draftSchema = z
   .strict();
 
 function validMentionRanges(prompt: z.infer<typeof draftSchema>): boolean {
-  return prompt.mentions.every(
-    (mention) => mention.to > mention.from && mention.to <= prompt.text.length,
-  );
+  let end = 0;
+
+  for (const { from, to } of [...prompt.mentions].sort(
+    (a, b) => a.from - b.from,
+  )) {
+    if (from < end || to <= from || to > prompt.text.length) return false;
+    end = to;
+  }
+
+  return true;
 }
+
+const attachmentFields = {
+  type: z.enum(["localImage", "localFile"]),
+  path: z.string(),
+  name: z.string(),
+  sizeBytes: z.number().nonnegative().optional(),
+  mimeType: z.string().optional(),
+};
 
 export const attachmentSchema = z.union([
   z
     .object({
-      type: z.enum(["localImage", "localFile"]),
-      path: z.string(),
-      name: z.string(),
-      sizeBytes: z.number().nonnegative().optional(),
-      mimeType: z.string().optional(),
+      ...attachmentFields,
       sourceProjectId: z.string().optional(),
       hostId: z.never().optional(),
     })
     .passthrough(),
   z
     .object({
-      type: z.enum(["localImage", "localFile"]),
-      path: z.string(),
-      name: z.string(),
-      sizeBytes: z.number().nonnegative().optional(),
-      mimeType: z.string().optional(),
+      ...attachmentFields,
       sourceProjectId: z.never().optional(),
       hostId: z.string(),
     })
@@ -103,12 +110,16 @@ const snippetSchema = z
 
 export type PromptSnippet = z.infer<typeof snippetSchema>;
 
+const promptFields = {
+  id: z.string(),
+  prompt: promptSchema,
+  snippet: snippetSchema,
+};
+
 const starredPromptSchema = z
   .object({
     kind: z.literal("starred"),
-    id: z.string(),
-    prompt: promptSchema,
-    snippet: snippetSchema,
+    ...promptFields,
     createdAt: z.number(),
     lastUsedAt: z.number().nullable(),
   })
@@ -119,9 +130,7 @@ export type StarredPromptRow = z.infer<typeof starredPromptSchema>;
 const recentPromptSchema = z
   .object({
     kind: z.literal("recent"),
-    id: z.string(),
-    prompt: promptSchema,
-    snippet: snippetSchema,
+    ...promptFields,
     createdAt: z.number(),
     projectId: z.string(),
     projectName: z.string().nullable(),
@@ -135,10 +144,8 @@ export type RecentPromptRow = z.infer<typeof recentPromptSchema>;
 const savedPromptRowSchema = z
   .object({
     kind: z.literal("saved"),
-    id: z.string(),
+    ...promptFields,
     title: z.string(),
-    prompt: promptSchema,
-    snippet: snippetSchema,
     projectId: z.string(),
     environmentId: z.string().nullable(),
     starredId: z.string().nullable(),
@@ -199,6 +206,7 @@ export const promptLibraryRpcContract = defineRpcContract({
     output: z
       .object({
         prompts: z.array(promptRowSchema),
+        savedPromptsUnavailable: z.boolean().optional(),
       })
       .strict(),
   },

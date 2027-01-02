@@ -1,4 +1,5 @@
-import type { ComponentType } from "react";
+import { useContext, type ComponentType } from "react";
+import { ReferenceContext } from "./message-reference-menu";
 import type { InlineCode, Nodes, Parent, PhrasingContent, Text } from "mdast";
 import type {} from "mdast-util-to-hast";
 import { visit } from "unist-util-visit";
@@ -19,6 +20,7 @@ import {
   isRawThreadIdBoundary,
   isRawThreadIdEndBoundary,
   useRawThreadMentionResource,
+  useUnavailableRawThreadMentionIds,
   useSidebarThreadMentionResource,
   useThreadMentionResource,
 } from "@/components/thread/ThreadTitleMentions.js";
@@ -483,14 +485,37 @@ export function buildThreadMentionComponent({
 }: BuildThreadMentionComponentArgs): ComponentType<ThreadMentionElementProps> {
   function RawThreadMentionPillWithQuery({
     inlineCode,
+    messageSeq,
     threadId,
   }: {
     inlineCode: boolean;
+    messageSeq?: number | null;
     threadId: string;
   }) {
     const resource = useRawThreadMentionResource(threadId);
+    const unavailable = useUnavailableRawThreadMentionIds();
+    const scope = useContext(ReferenceContext);
 
     if (resource === null) {
+      if (scope) {
+        const label = unavailable.has(threadId) ? "Unavailable chat" : "Chat";
+
+        return (
+          <button
+            type="button"
+            className="rounded-md bg-state-hover px-1 text-xs"
+            {...scope.trigger({
+              kind: "thread",
+              value:
+                threadId + (messageSeq == null ? "" : "#msg=" + messageSeq),
+              detail: label,
+            })}
+          >
+            {label}
+          </button>
+        );
+      }
+
       return inlineCode ? (
         <code className="rounded bg-muted/70 px-1.5 py-0.5 font-mono text-xs">
           {threadId}
@@ -499,6 +524,15 @@ export function buildThreadMentionComponent({
         threadId
       );
     }
+
+    if (messageSeq !== undefined)
+      return (
+        <ResolvedThreadMentionPill
+          messageSeq={messageSeq}
+          resource={resource}
+          threadId={threadId}
+        />
+      );
 
     return (
       <PromptMentionPill
@@ -568,6 +602,7 @@ export function buildThreadMentionComponent({
       rawMessageSeq === undefined ? null : Number(rawMessageSeq);
 
     const sidebarResource = useSidebarThreadMentionResource(threadId);
+    const scope = useContext(ReferenceContext);
 
     if (threadId.length === 0) {
       return null;
@@ -591,6 +626,15 @@ export function buildThreadMentionComponent({
     const resource = sidebarResource ?? persistedResource;
 
     if (resource === undefined) {
+      if (scope && isRawThreadId(threadId))
+        return (
+          <RawThreadMentionPillWithQuery
+            inlineCode={false}
+            messageSeq={messageSeq}
+            threadId={threadId}
+          />
+        );
+
       return (
         <ThreadMentionPillWithQuery
           messageSeq={messageSeq}

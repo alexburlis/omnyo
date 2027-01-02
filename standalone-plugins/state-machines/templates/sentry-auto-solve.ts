@@ -193,6 +193,24 @@ export function createSentryAutoSolveDraft(input: {
   const execution = input.defaultExecution ?? null;
   const checkEveryMs = Math.max(30_000, Math.min(86_400_000, input.checkEveryMs ?? 900_000));
 
+  const pauseOnFailure: GuardExpression = {
+    eq: [{ root: "context", segments: ["onFailure"] }, "pause-for-review"],
+  };
+
+  const retryCheck = {
+    id: "retry-check",
+    label: "Recheck Sentry now",
+    evidenceRequired: false,
+    evidencePrompt: "",
+  };
+
+  const waitNext = {
+    id: "wait-next",
+    label: "Sleep until next check",
+    evidenceRequired: false,
+    evidencePrompt: "",
+  };
+
   const edges: EdgeSpec[] = [
     [
       "found",
@@ -204,6 +222,22 @@ export function createSentryAutoSolveDraft(input: {
       issueFoundPatches(),
     ],
     ["idle", "check-issues", "watch", { kind: "result", outcome: "no-issues" }, "no new issues"],
+    [
+      "check_failed_pause",
+      "check-issues",
+      "needs-check",
+      { kind: "failed" },
+      "review failed check",
+      pauseOnFailure,
+    ],
+    [
+      "check_timeout_pause",
+      "check-issues",
+      "needs-check",
+      { kind: "timed-out" },
+      "review timed-out check",
+      pauseOnFailure,
+    ],
     ["check_err", "check-issues", "handle-error", { kind: "failed" }, "check failed"],
     ["check_timeout", "check-issues", "handle-error", { kind: "timed-out" }, "check timed out"],
     ["wake_timer", "watch", "check-issues", { kind: "timer" }, "poll schedule"],
@@ -462,7 +496,7 @@ export function createSentryAutoSolveDraft(input: {
       "needs-person",
       { kind: "always" },
       "pause for review",
-      { eq: [{ root: "context", segments: ["onFailure"] }, "pause-for-review"] },
+      pauseOnFailure,
     ],
     ["unfixable_skip", "handle-unfixable", "cleanup", { kind: "always" }, "skip & continue"],
     [
@@ -471,9 +505,23 @@ export function createSentryAutoSolveDraft(input: {
       "needs-person",
       { kind: "always" },
       "pause for review",
-      { eq: [{ root: "context", segments: ["onFailure"] }, "pause-for-review"] },
+      pauseOnFailure,
     ],
     ["error_skip", "handle-error", "cleanup", { kind: "always" }, "skip & continue"],
+    [
+      "retry_check",
+      "needs-check",
+      "check-issues",
+      { kind: "decision", decisionId: "retry-check" },
+      "recheck Sentry",
+    ],
+    [
+      "wait_check",
+      "needs-check",
+      "watch",
+      { kind: "decision", decisionId: "wait-next" },
+      "sleep until next",
+    ],
     [
       "person_retry_check",
       "needs-person",
@@ -918,6 +966,15 @@ export function createSentryAutoSolveDraft(input: {
         subtitle: "onFailure",
       },
       {
+        id: "needs-check",
+        kind: "manual",
+        title: "Check failed",
+        subtitle: "no issue selected",
+        prompt:
+          "Sentry did not return an issue to solve. Check the failure details, then retry or wait for the next check.",
+        decisions: [retryCheck, waitNext],
+      },
+      {
         id: "needs-person",
         kind: "manual",
         title: "Needs review",
@@ -925,12 +982,7 @@ export function createSentryAutoSolveDraft(input: {
         prompt:
           "Inspect the linked step chat, worktree (context.worktreePath), and PR (context.prUrl) before choosing how to continue the background watcher.",
         decisions: [
-          {
-            id: "retry-check",
-            label: "Recheck Sentry now",
-            evidenceRequired: false,
-            evidencePrompt: "",
-          },
+          { ...retryCheck },
           {
             id: "retry-solve",
             label: "Retry solve step",
@@ -943,12 +995,7 @@ export function createSentryAutoSolveDraft(input: {
             evidenceRequired: false,
             evidencePrompt: "",
           },
-          {
-            id: "wait-next",
-            label: "Sleep until next check",
-            evidenceRequired: false,
-            evidencePrompt: "",
-          },
+          { ...waitNext },
         ],
       },
     ],
@@ -974,6 +1021,7 @@ export function createSentryAutoSolveDraft(input: {
         cleanup: { x: 80, y: 600 },
         "handle-unfixable": { x: 1280, y: 600 },
         "handle-error": { x: 1580, y: 600 },
+        "needs-check": { x: -520, y: 80 },
         "needs-person": { x: 1280, y: 840 },
       },
       edges: {},

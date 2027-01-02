@@ -191,6 +191,7 @@ export function EditorWorkbench({
         hidden={mode !== "sources"}
       >
         <SourcePanel
+          key={threadId}
           sources={sources}
           busy={busy}
           onSave={actions.saveSource}

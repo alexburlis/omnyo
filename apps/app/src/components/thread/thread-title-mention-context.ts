@@ -8,7 +8,12 @@ export type ThreadTitleMentionThread = Pick<
   "id" | "projectId" | "title" | "titleFallback"
 >;
 
+export const MessageRepositoriesContext = createContext<
+  ReadonlyMap<string, string>
+>(new Map());
+
 export interface ThreadTitleMentionResources {
+  repositoryByProjectId?: ReadonlyMap<string, string>;
   sectionNamesById: ReadonlyMap<string, string>;
   projectNamesById: ReadonlyMap<string, string>;
   threadById: ReadonlyMap<string, ThreadTitleMentionThread>;

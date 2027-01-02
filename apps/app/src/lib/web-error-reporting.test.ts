@@ -452,6 +452,47 @@ describe("applyWebErrorReporting", () => {
     },
   );
 
+  it.each([
+    {
+      cause: new TypeError("Failed to fetch"),
+      code: "body_read_failed",
+      stage: "receive",
+      failureClass: "connection",
+    },
+    {
+      cause: new SyntaxError("Invalid JSON"),
+      code: "invalid_json",
+      stage: "decode",
+      failureClass: "invalid-response",
+    },
+  ])(
+    "reports $code after RPC headers without losing the HTTP status",
+    async ({ cause, code, stage, failureClass }) => {
+      const { envelopes, transport } = recordingTransport();
+      applyWebErrorReporting(TARGET, transport);
+
+      const fetchImpl = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: () => Promise.reject(cause),
+      }));
+
+      await expect(
+        callPluginRpc(fetchImpl, "canvas", "project.actions"),
+      ).rejects.toMatchObject({ cause, code, stage: "response", status: 200 });
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      await getClient()?.flush(1_000);
+      const events = sentEvents(envelopes);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        contexts: {
+          diagnostic: { stage, failureClass, status: 200 },
+          pluginRequest: { plugin: "canvas", method: "rpc", code },
+        },
+      });
+    },
+  );
+
   it("keeps a retrying disconnect local and reports only a failed final read", async () => {
     const { envelopes, transport } = recordingTransport();
     applyWebErrorReporting(TARGET, transport);

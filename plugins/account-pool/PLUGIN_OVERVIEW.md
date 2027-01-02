@@ -1,15 +1,15 @@
 **Experimental. We’re unaware of bans from using this plugin. Provider terms are unclear. Use at your own risk.**
 
-Account Pooler routes new Claude chats to signed-in profiles with quota and routes Codex requests through accounts you own.
+Manage Claude, Codex and Antigravity sign-ins in one place.
 
 ## What you get
 
-- Under **Add account**, choose a Mac or Linux worker for Claude Code, or use a ChatGPT device code for Codex. Both support API keys.
+- Choose **Add account** to sign in. Use the arrow for API keys or an existing Claude sign-in.
 - Codex uses priority order, then date added. Chats stay on their selected account while available.
 - Reorder accounts in settings with drag handles or Space and arrow keys, or `omnyo pool account reorder <claude|codex> <id>...`.
-- Under Antigravity, see all machines, sign in remotely, and check remaining quota and reset times. Google credentials stay in each machine’s CLI.
+- Sign in to Antigravity on one machine or all eligible overflow machines. Check quota and reset times per machine. Google credentials stay in the CLI.
 - Live account and model-family limits in settings and `omnyo pool status`.
-- A routing switch per provider and a per-thread bypass to the thread's own credentials.
+- Routing switches for Claude and Codex and a per-thread bypass to the thread's own credentials.
 - Provider Retry recovery times, Composer Predictions, and selected-account Codex reset credits in the private distribution.
 - Owners can open **Request traces** to check Codex interruptions and approval reviews.
 

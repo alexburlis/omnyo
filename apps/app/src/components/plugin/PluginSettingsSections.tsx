@@ -1,4 +1,5 @@
 import { AntigravitySignIn } from "@/components/pickers/AntigravitySignIn";
+import { AntigravityAccountDialog } from "@/components/settings/AntigravityAccountDialog";
 import {
   usePluginSlots,
   type PluginSettingsSectionSlot,
@@ -118,6 +119,9 @@ function PluginSettingsSectionList({
                 section.id === "accounts" ? (
                   <section.component
                     experimental_AntigravitySignIn={AntigravitySignIn}
+                    experimental_AntigravityAccountDialog={
+                      AntigravityAccountDialog
+                    }
                   />
                 ) : (
                   <section.component />

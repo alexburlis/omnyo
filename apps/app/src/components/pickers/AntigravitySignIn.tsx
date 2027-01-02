@@ -17,6 +17,7 @@ interface AntigravitySignInProps {
   hostId: string;
   hostName?: string;
   autoStart?: boolean;
+  inDialog?: boolean;
   onSuccess?: () => void;
   onStartUnavailable?: () => void;
   onCancel?: () => void;
@@ -49,6 +50,7 @@ export function AntigravitySignIn({
   hostId,
   hostName,
   autoStart = false,
+  inDialog = false,
   onSuccess,
   onStartUnavailable,
   onCancel,
@@ -185,14 +187,19 @@ export function AntigravitySignIn({
   const retry = state.status === "unavailable" || state.status === "busy";
 
   return (
-    <div className="ph-no-capture ph-mask flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+    <div
+      className={`ph-no-capture ph-mask flex min-w-0 flex-wrap items-center ${inDialog ? "gap-2 text-sm" : "gap-1.5 text-xs"}`}
+    >
       {challenge ? (
         <>
-          <span className="w-full break-words font-medium">{title}</span>
+          {!inDialog ? (
+            <span className="w-full break-words font-medium">{title}</span>
+          ) : null}
           <Button
             type="button"
-            size="xs"
-            variant="secondary"
+            size={inDialog ? "sm" : "xs"}
+            variant={inDialog ? "default" : "secondary"}
+            className={inDialog ? "w-full" : ""}
             onClick={() => {
               input.current?.focus();
               openUrlInExternalBrowser(state.url);
@@ -201,7 +208,7 @@ export function AntigravitySignIn({
             Continue with Google
           </Button>
           <span className="w-full text-muted-foreground">
-            Paste the code from Google here.
+            Paste the code from Google to finish signing in.
           </span>
           <Input
             ref={input}
@@ -223,7 +230,7 @@ export function AntigravitySignIn({
               submit();
             }}
           />
-          <Button type="button" size="xs" onClick={submit}>
+          <Button type="button" size={inDialog ? "sm" : "xs"} onClick={submit}>
             Sign in
           </Button>
           {invalid ? (

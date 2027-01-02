@@ -1413,6 +1413,8 @@ export const ModelReasoningPicker = memo(function ModelReasoningPicker({
   };
 
   const handleContentKeyDown: KeyboardEventHandler<HTMLElement> = (event) => {
+    if (!event.currentTarget.contains(event.target as Node)) return;
+
     if (
       browseView === "favorites" &&
       !event.defaultPrevented &&

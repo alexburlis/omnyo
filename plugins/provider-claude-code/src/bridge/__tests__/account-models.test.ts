@@ -159,6 +159,37 @@ describe("pooled Claude account models", () => {
   });
 
   it.each([
+    { status: 200, last_id: null, error: "invalid continuation" },
+    { status: 200, last_id: "cursor", error: "invalid continuation" },
+    { status: 404, last_id: null, error: "HTTP 404" },
+    { status: 503, last_id: null, error: "HTTP 503" },
+  ])(
+    "rejects a partial catalog on $error ($last_id)",
+    async ({ status, last_id, error }) => {
+      const hub = await serveModels((url) =>
+        url.searchParams.has("after_id")
+          ? {
+              status,
+              body: { data: [apiModel("second")], has_more: true, last_id },
+            }
+          : {
+              status: 200,
+              body: {
+                data: [apiModel("first")],
+                has_more: true,
+                last_id: "cursor",
+              },
+            },
+      );
+
+      await expect(listAccountModels(pooledEnv(hub.url))).rejects.toThrow(
+        error,
+      );
+      expect(hub.requests).toHaveLength(2);
+    },
+  );
+
+  it.each([
     { status: 503, body: {}, message: "HTTP 503" },
     {
       status: 200,
