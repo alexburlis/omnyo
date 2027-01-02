@@ -1902,24 +1902,20 @@ const MemoFeedRow = memo(FeedRow);
 
 const MemoFeedMember = memo(FeedMember);
 
-export function RunProgressBar({ progress }: { progress: RunningProgress | null }) {
+export function RunProgressBar({ progress }: { progress: RunningProgress }) {
   return (
     <span
       className="ctf-progress"
       role="progressbar"
-      aria-label={progress ? `${progress.done} of ${progress.total} steps done` : "Working"}
+      aria-label={`${progress.done} of ${progress.total} steps done`}
       aria-valuemin={0}
-      aria-valuemax={progress?.total}
-      aria-valuenow={progress?.done}
+      aria-valuemax={progress.total}
+      aria-valuenow={progress.done}
     >
-      {progress ? (
-        <span
-          className="ctf-progress-fill"
-          style={{ transform: `scaleX(${progress.done / progress.total})` }}
-        />
-      ) : (
-        <span className="ctf-progress-fill animate-indeterminate-progress" />
-      )}
+      <span
+        className="ctf-progress-fill"
+        style={{ transform: `scaleX(${progress.done / progress.total})` }}
+      />
     </span>
   );
 }

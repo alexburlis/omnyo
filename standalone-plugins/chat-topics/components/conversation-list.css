@@ -284,24 +284,6 @@
 .ct-conversation-title:has(.ctf-progress) + .ct-thread-usage {
   margin-block-start: 5px;
 }
-.ctf-progress-fill.animate-indeterminate-progress {
-  width: calc(100% / 3);
-  background: linear-gradient(90deg, transparent, var(--muted-foreground), transparent);
-}
-.op-thread:has([data-ct-offscreen]) .animate-indeterminate-progress,
-:root[data-document-hidden] .ct-conversations .animate-indeterminate-progress {
-  animation-play-state: paused;
-}
-@media (prefers-reduced-motion: reduce) {
-  .ctf-progress-fill.animate-indeterminate-progress {
-    width: 100%;
-    background: repeating-linear-gradient(
-      90deg,
-      var(--muted-foreground) 0 3px,
-      transparent 3px 6px
-    );
-  }
-}
 .ct-conversation-name > [data-thread-title],
 .ct-conversation-summary {
   display: block;
