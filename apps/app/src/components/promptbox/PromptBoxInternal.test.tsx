@@ -751,6 +751,17 @@ function requireElement<T extends Element>(selector: string): T {
   return el;
 }
 
+function withComposerTimers(run: () => void | Promise<void>) {
+  return withFakeTimers(async () => {
+    try {
+      await run();
+    } finally {
+      cleanup();
+      vi.advanceTimersByTime(17);
+    }
+  });
+}
+
 function nextAnimationFrame() {
   return act(
     () =>
@@ -2690,7 +2701,7 @@ describe("PromptBoxInternal submit shortcuts", () => {
     "offers alternate send actions and existing draft/scheduling registrations (Enter steers: $swapSubmitActions, touch: $touch)",
     ({ swapSubmitActions, touch: isTouch }) =>
       withPointerCoarse(isTouch, () =>
-        withFakeTimers(() => {
+        withComposerTimers(() => {
           const onSubmit = vi.fn();
           const onModifierSubmit = vi.fn();
           const schedule = vi.fn();
@@ -2850,7 +2861,7 @@ describe("PromptBoxInternal submit shortcuts", () => {
     "keeps save shortcuts without advertising steering in an editor (touch: %s)",
     (isTouch) =>
       withPointerCoarse(isTouch, () =>
-        withFakeTimers(() => {
+        withComposerTimers(() => {
           const save = vi.fn();
           renderBox({
             value: "Edit the queued message",
@@ -4744,7 +4755,7 @@ describe("PromptBoxInternal compact layout", () => {
   });
 
   it("finishes the voice exit transition before a ready transcript can be inserted", () =>
-    withFakeTimers(async () => {
+    withComposerTimers(async () => {
       const promptBoxRef = createRef<PromptBoxHandle>();
       renderBox({
         promptBoxRef,
@@ -4793,7 +4804,7 @@ describe("PromptBoxInternal compact layout", () => {
     }));
 
   it("cancels immediately while retaining the voice bar for its exit transition", () =>
-    withFakeTimers(async () => {
+    withComposerTimers(async () => {
       const cancel = vi.fn();
       const recordingVoice = voiceConfig({ state: "recording", cancel });
       const view = renderBox({ voice: recordingVoice });
