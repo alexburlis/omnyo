@@ -125,6 +125,7 @@ export function ensureWorkspaceReadyEventInTransaction(
 }
 
 interface FailThreadProvisioningArgs {
+  code?: string;
   detail: string;
   environmentId: string | null;
   thread: Thread;
@@ -145,18 +146,12 @@ export function failThreadProvisioning(
           { ...deps, db },
           args.thread.id,
           args.environmentId,
+          { stage: "provisioning", code: args.code, detail: args.detail },
         ),
       { behavior: "immediate" },
     );
 
   if (returned) {
-    deps.logger.warn(
-      {
-        threadId: args.thread.id,
-        provisioningId: context.state.provisioningId,
-      },
-      "Automatic workspace setup failed, returning to original queue",
-    );
     resumeReturnedOverflow(deps, returned);
 
     return;
@@ -258,12 +253,17 @@ export function resumeReturnedOverflow(
   {
     queued,
     workspace,
+    diagnostic,
   }: Exclude<ReturnType<typeof requeueFailedOverflow>, false>,
 ) {
   const threadId = queued.threadId;
   const current = getReturnedStart(deps.db, threadId);
 
   if (current?.messageId !== queued.id) return;
+  deps.logger.warn(
+    { threadId, ...diagnostic },
+    "Automatic workspace setup failed, returning to original queue",
+  );
   emitPluginMessageQueued(toThreadQueuedMessage(queued));
   requestQueuedMessageDispatch(deps, { kind: "provisioning-ended", threadId });
 
