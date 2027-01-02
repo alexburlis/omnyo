@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -89,11 +90,7 @@ import {
   type NewChatWorkspace,
   type WherePick,
 } from "./new-chat-where";
-import {
-  adjacentProject,
-  visibleProjectIds,
-  LAUNCHER_PROJECT_CELLS,
-} from "./project-ranking";
+import { adjacentProject, LAUNCHER_PROJECT_CELLS } from "./project-ranking";
 import { useWorktreeList, type WorktreeRow } from "./useWorktreeList";
 
 const CORE_WORKSPACE_PROVIDER_IDS: ReadonlySet<string> = new Set([
@@ -213,7 +210,7 @@ export const NewChatDockPanel = memo(function NewChatDockPanel({
   );
 
   const ranked = useMemo(
-    () => dock.rankedProjectIds.filter((id) => names.has(id)),
+    () => orderedProjectIds(dock.rankedProjectIds, names),
     [dock.rankedProjectIds, names],
   );
 
@@ -530,6 +527,17 @@ function DestinationSearch({
   );
 }
 
+function orderedProjectIds(
+  ranked: readonly string[],
+  names: ReadonlyMap<string, string>,
+) {
+  const ids = new Set(ranked.filter((id) => names.has(id)));
+
+  for (const id of names.keys()) ids.add(id);
+
+  return [...ids];
+}
+
 export const NewChatDock = memo(function NewChatDock({
   dock,
   project,
@@ -552,8 +560,7 @@ export const NewChatDock = memo(function NewChatDock({
   );
 
   const ranked = useMemo(
-    () =>
-      dock?.rankedProjectIds.filter((id) => names.has(id)) ?? [...names.keys()],
+    () => orderedProjectIds(dock?.rankedProjectIds ?? [], names),
     [dock?.rankedProjectIds, names],
   );
 
@@ -632,13 +639,30 @@ function ProjectDock({
 }) {
   const inRouter = useInRouterContext();
 
-  const displayed = visibleProjectIds(
-    rankedProjectIds,
-    project.value && names.has(project.value) ? project.value : null,
-  );
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  const selectedIndex = rankedProjectIds.indexOf(project.value ?? "");
+
+  useLayoutEffect(() => {
+    const row = selectedRow.current;
+    const list = row?.parentElement;
+
+    if (!row || !list) return;
+
+    // INVARIANT: Reveal keyboard picks without scrolling the surrounding prompt.
+    const top = row.offsetTop;
+    const bottom = top + row.offsetHeight;
+
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight)
+      list.scrollTop = bottom - list.clientHeight;
+  }, [project.value, selectedIndex]);
 
   return (
-    <div role="group" aria-label="Projects" className="new-chat-lane">
+    <div
+      role="group"
+      aria-label="Projects"
+      className="new-chat-lane new-chat-projects"
+    >
       <div className="new-chat-heading">
         <span>Projects</span>
         <ProjectSelector
@@ -665,87 +689,90 @@ function ProjectDock({
           }}
         />
       </div>
-      {project.value === null && project.allowNoProject && (
-        <button
-          type="button"
-          className={CELL_CLASS_NAME}
-          aria-pressed="true"
-          disabled={project.disabled}
-          onMouseDown={keepEditorFocus}
-          onClick={() => onPick(null)}
-        >
-          <Icon name="Folder" className="size-4 shrink-0" aria-hidden /> No
-          project <Icon name="Check" className="ml-auto size-4" aria-hidden />
-        </button>
-      )}
-      {displayed.length === 0 && (
-        <span
-          role="status"
-          className="px-2.5 py-2 text-sm text-muted-foreground"
-        >
-          {project.isLoading ? "Loading projects…" : "No projects yet."}
-        </span>
-      )}
-      {displayed.map((projectId) => {
-        const projectName = names.get(projectId) ?? "Project";
+      <div className="new-chat-project-list">
+        {project.value === null && project.allowNoProject && (
+          <button
+            type="button"
+            className={CELL_CLASS_NAME}
+            aria-pressed="true"
+            disabled={project.disabled}
+            onMouseDown={keepEditorFocus}
+            onClick={() => onPick(null)}
+          >
+            <Icon name="Folder" className="size-4 shrink-0" aria-hidden /> No
+            project <Icon name="Check" className="ml-auto size-4" aria-hidden />
+          </button>
+        )}
+        {rankedProjectIds.length === 0 && (
+          <span
+            role="status"
+            className="px-2.5 py-2 text-sm text-muted-foreground"
+          >
+            {project.isLoading ? "Loading projects…" : "No projects yet."}
+          </span>
+        )}
+        {rankedProjectIds.map((projectId) => {
+          const projectName = names.get(projectId) ?? "Project";
 
-        return (
-          <ContextMenu key={projectId}>
-            <ContextMenuTrigger asChild>
-              <button
-                type="button"
-                title={projectName}
-                aria-pressed={project.value === projectId}
-                disabled={project.disabled}
-                onMouseDown={keepEditorFocus}
-                onClick={() => onPick(projectId)}
-                className={CELL_CLASS_NAME}
-              >
-                <ProjectIcon
-                  projectId={projectId}
-                  className="size-4.5 shrink-0 rounded-md"
-                />
-                <span className="min-w-0 truncate">{projectName}</span>
-                {project.value === projectId && (
-                  <Icon
-                    aria-hidden
-                    name="Check"
-                    className="ml-auto size-4 shrink-0"
+          return (
+            <ContextMenu key={projectId}>
+              <ContextMenuTrigger asChild>
+                <button
+                  type="button"
+                  ref={project.value === projectId ? selectedRow : undefined}
+                  title={projectName}
+                  aria-pressed={project.value === projectId}
+                  disabled={project.disabled}
+                  onMouseDown={keepEditorFocus}
+                  onClick={() => onPick(projectId)}
+                  className={CELL_CLASS_NAME}
+                >
+                  <ProjectIcon
+                    projectId={projectId}
+                    className="size-4.5 shrink-0 rounded-md"
                   />
-                )}
-              </button>
-            </ContextMenuTrigger>
-            <ContextMenuContent
-              size="compact"
-              aria-label={truncateMenuLabel(`${projectName} options`)}
-            >
-              <ContextMenuItem
-                disabled={project.disabled}
-                onSelect={() => onPick(projectId)}
+                  <span className="min-w-0 truncate">{projectName}</span>
+                  {project.value === projectId && (
+                    <Icon
+                      aria-hidden
+                      name="Check"
+                      className="ml-auto size-4 shrink-0"
+                    />
+                  )}
+                </button>
+              </ContextMenuTrigger>
+              <ContextMenuContent
+                size="compact"
+                aria-label={truncateMenuLabel(`${projectName} options`)}
               >
-                <Icon name="Check" aria-hidden="true" />
-                {truncateMenuLabel(`Select ${projectName}`)}
-              </ContextMenuItem>
-              <ContextMenuItem
-                onSelect={() => {
-                  void copyToClipboardWithToast(projectName, {
-                    successMessage: "Copied project name",
-                  });
-                }}
-              >
-                <Icon name="Copy" aria-hidden="true" />
-                Copy project name
-              </ContextMenuItem>
-              {inRouter && projectId !== PERSONAL_PROJECT_ID ? (
-                <>
-                  <ContextMenuSeparator />
-                  <DockProjectSettingsMenuItem projectId={projectId} />
-                </>
-              ) : null}
-            </ContextMenuContent>
-          </ContextMenu>
-        );
-      })}
+                <ContextMenuItem
+                  disabled={project.disabled}
+                  onSelect={() => onPick(projectId)}
+                >
+                  <Icon name="Check" aria-hidden="true" />
+                  {truncateMenuLabel(`Select ${projectName}`)}
+                </ContextMenuItem>
+                <ContextMenuItem
+                  onSelect={() => {
+                    void copyToClipboardWithToast(projectName, {
+                      successMessage: "Copied project name",
+                    });
+                  }}
+                >
+                  <Icon name="Copy" aria-hidden="true" />
+                  Copy project name
+                </ContextMenuItem>
+                {inRouter && projectId !== PERSONAL_PROJECT_ID ? (
+                  <>
+                    <ContextMenuSeparator />
+                    <DockProjectSettingsMenuItem projectId={projectId} />
+                  </>
+                ) : null}
+              </ContextMenuContent>
+            </ContextMenu>
+          );
+        })}
+      </div>
     </div>
   );
 }

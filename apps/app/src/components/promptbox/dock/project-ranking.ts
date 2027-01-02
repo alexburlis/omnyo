@@ -68,14 +68,3 @@ export function rankLauncherProjects(
     )
     .map((rank) => rank.id);
 }
-
-export function visibleProjectIds(
-  ranked: readonly string[],
-  selected: string | null,
-): readonly string[] {
-  const visible = ranked.slice(0, LAUNCHER_PROJECT_CELLS);
-
-  if (selected === null || visible.includes(selected)) return visible;
-
-  return [selected, ...ranked.slice(0, LAUNCHER_PROJECT_CELLS - 1)];
-}

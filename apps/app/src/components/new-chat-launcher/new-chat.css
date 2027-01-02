@@ -14,6 +14,7 @@
   align-items: start;
 }
 .new-chat-results,
+.new-chat-project-list,
 .new-chat-lane {
   max-height: var(--new-chat-list-limit);
   min-width: 0;
@@ -35,6 +36,14 @@
         var(--new-chat-row)
       )
   );
+}
+.new-chat-projects {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+}
+.new-chat-project-list {
+  position: relative;
 }
 .new-chat-lane:first-child {
   padding-inline-end: 10px;
