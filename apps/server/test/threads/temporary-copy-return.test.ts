@@ -1,7 +1,11 @@
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   getQueuedThreadMessage,
   getThread,
   getThreadPluginMetadata,
+  hostDaemonSessions,
   listEvents,
   listQueuedThreadMessages,
   LOCAL_OWNER_USER_ID,
@@ -10,7 +14,9 @@ import {
   threads,
 } from "@omnyo/db";
 import { turnScope, type JsonValue, type MachineMetrics } from "@omnyo/domain";
+import type { HostDaemonRpcResultForCommand } from "@omnyo/host-daemon-contract";
 import { validatePluginEnvironmentProviderDeclaration } from "@omnyo/plugin-sdk/internal/host-policy";
+import { isPathWithinDirectory } from "@omnyo/process-utils";
 import { eq } from "drizzle-orm";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -29,12 +35,16 @@ import {
 import { clearThreadPluginInstructionSnapshots } from "../../src/services/threads/thread-runtime-config.js";
 import { clearAllThreadProvisionSchedules } from "../../src/services/threads/thread-startup-store.js";
 import {
+  registerTestHostRpcCapture,
+  reportQueuedCommandError,
   reportQueuedCommandSuccess,
+  type QueuedCommand,
   waitForQueuedCommand,
 } from "../helpers/commands.js";
 import { providerOperations } from "../helpers/provider-decisions.js";
 import {
   seedEnvironment,
+  seedEvent,
   seedHostSession,
   seedProjectWithSource,
   seedThread,
@@ -52,7 +62,10 @@ import {
   getExplicitClaim,
   getOpenExplicitWait,
 } from "../../src/services/inbox/explicit-dispatch.js";
-import { seedTimelineTurns } from "../helpers/timeline-scenario.js";
+import {
+  seedTimelineTurns,
+  TIMELINE_PROVIDER_THREAD_ID,
+} from "../helpers/timeline-scenario.js";
 
 const ready = { agentReady: async () => true, modelOffered: async () => true };
 
@@ -87,9 +100,15 @@ function setupTemporaryCopy(
     includeLocalEdits?: boolean;
     machinePinned?: boolean;
     originMetrics?: Partial<MachineMetrics>;
+    originName?: string;
+    assistantMessage?: string;
   } = {},
 ) {
-  const origin = seedHostSession(h.deps, { id: ORIGIN, name: "Origin" });
+  const origin = seedHostSession(h.deps, {
+    id: ORIGIN,
+    name: options.originName ?? "Origin",
+  });
+
   const { session } = seedHostSession(h.deps, { id: WORKER, name: "Worker" });
   h.hub.machineHealth.ping(ORIGIN, metrics(options.originMetrics));
 
@@ -134,8 +153,37 @@ function setupTemporaryCopy(
 
   seedTimelineTurns(h.db, thread, {
     itemsPerTurn: [0],
-    completeLastTurn: true,
+    completeLastTurn: options.assistantMessage === undefined,
   });
+
+  if (options.assistantMessage !== undefined) {
+    const turn = {
+      threadId: thread.id,
+      environmentId: copyEnvironment.id,
+      scope: turnScope("turn-1"),
+      providerThreadId: TIMELINE_PROVIDER_THREAD_ID,
+    };
+
+    seedEvent(h.deps, {
+      ...turn,
+      sequence: 4,
+      type: "item/completed",
+      data: {
+        item: {
+          type: "agentMessage",
+          id: "answer",
+          text: options.assistantMessage,
+        },
+      },
+    });
+    seedEvent(h.deps, {
+      ...turn,
+      sequence: 5,
+      type: "turn/completed",
+      data: { status: "completed" },
+    });
+  }
+
   seedThreadIdentity(h.deps, {
     threadId: thread.id,
     environmentId: copyEnvironment.id,
@@ -219,12 +267,17 @@ function setupTemporaryCopy(
     setPluginEnvironmentProviderBridge(undefined);
   });
 
-  const respondWorkspaceStatus = async (dirty: boolean) => {
-    const status = await waitForQueuedCommand(
-      h,
-      (q) => q.command.type === "workspace.status",
-      4000,
-    );
+  const respondWorkspaceStatus = async (
+    dirty: boolean,
+    queued?: QueuedCommand,
+  ) => {
+    const status =
+      queued ??
+      (await waitForQueuedCommand(
+        h,
+        (q) => q.command.type === "workspace.status",
+        4000,
+      ));
 
     await reportQueuedCommandSuccess(h, status, {
       outcome: "available",
@@ -439,6 +492,189 @@ it("auto-returns an idle, clean, unpinned overflowed temporary copy when origin 
     expect(ops.at(-1)?.data).toContain(
       "Returned to Origin after overflow cleared.",
     );
+  });
+});
+
+async function setupPreviewReturn(
+  h: TestAppHarness,
+  content: Buffer,
+  file = "system-messages.html",
+) {
+  const f = setupTemporaryCopy(h, {
+    includeLocalEdits: false,
+    originName: "Mac Pro",
+    assistantMessage: `::inline-vis{source="thread-storage" file="${file}"}`,
+  });
+
+  const root = await realpath(h.config.dataDir);
+  const daemon = new URL("../../../host-daemon/src/", import.meta.url);
+  const readModule = fileURLToPath(new URL("workspace-read-rpc.ts", daemon));
+
+  const mutationModule = fileURLToPath(
+    new URL("workspace-mutation-rpc.ts", daemon),
+  );
+
+  const [{ executeReadonlyFilesystemCommand }, { executeFilesystemMutation }] =
+    await Promise.all([
+      import(/* @vite-ignore */ readModule),
+      import(/* @vite-ignore */ mutationModule),
+    ]);
+
+  async function connect(session: typeof f.session) {
+    const dataDir = join(root, session.hostId);
+    await mkdir(dataDir);
+    h.db
+      .update(hostDaemonSessions)
+      .set({ dataDir })
+      .where(eq(hostDaemonSessions.id, session.id))
+      .run();
+
+    registerTestHostRpcCapture(h.deps, {
+      hostId: session.hostId,
+      sessionId: session.id,
+      onQueued(q) {
+        const { command } = q;
+
+        if (command.type === "workspace.status") {
+          void f.respondWorkspaceStatus(false, q);
+
+          return;
+        }
+
+        if (
+          command.type !== "host.read_file_relative" &&
+          command.type !== "host.read_file_chunk" &&
+          command.type !== "host.mkdir" &&
+          command.type !== "host.write_file"
+        )
+          throw new Error("Unexpected preview command " + command.type);
+
+        const target =
+          command.type === "host.read_file_relative"
+            ? join(command.rootPath, command.path)
+            : command.path;
+
+        expect(isPathWithinDirectory(dataDir, target)).toBe(true);
+
+        const result: Promise<HostDaemonRpcResultForCommand> =
+          command.type === "host.mkdir" || command.type === "host.write_file"
+            ? executeFilesystemMutation(command, { dataDir })
+            : executeReadonlyFilesystemCommand(command);
+
+        void result.then(
+          (value) => reportQueuedCommandSuccess(h, q, value),
+          (error: NodeJS.ErrnoException) =>
+            reportQueuedCommandError(h, q, {
+              errorCode: error.code ?? "fixture_failure",
+              errorMessage: error.message,
+            }),
+        );
+      },
+    });
+
+    return join(dataDir, "thread-storage", f.thread.id, file);
+  }
+
+  const workerFile = await connect(f.session);
+  const macFile = await connect(f.originSession);
+  await mkdir(dirname(workerFile), { recursive: true });
+  await writeFile(workerFile, content);
+
+  return { ...f, workerFile, macFile };
+}
+
+it("serves the worker's inline preview after automatic return to Mac Pro", async () => {
+  await withTestHarness(async (h) => {
+    const html = Buffer.from("<!doctype html><h1>System messages ✓</h1>\r\n");
+    const f = await setupPreviewReturn(h, html);
+
+    await runAutoReturnOverflowCopiesSweep(h.deps, ready);
+
+    expect(getThread(h.db, f.thread.id)?.environmentId).toBe(
+      f.originEnvironment.id,
+    );
+    expect(f.removeCopy).toHaveBeenCalledTimes(1);
+    expect(await readFile(f.macFile)).toEqual(html);
+
+    const response = await h.app.request(
+      `/api/v1/threads/${f.thread.id}/thread-storage/files/system-messages.html`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(html);
+  });
+});
+
+it("moves Markdown images relative to the document but leaves code examples behind", async () => {
+  await withTestHarness(async (h) => {
+    const content = Buffer.from(
+      "![chart][result]\n\n[result]: chart%201.svg\n\n`![sample](skip.svg)`",
+    );
+
+    const f = await setupPreviewReturn(h, content, "reports/update.md");
+    await writeFile(join(dirname(f.workerFile), "chart 1.svg"), "<svg/>");
+    await writeFile(join(dirname(f.workerFile), "skip.svg"), "example");
+    await runAutoReturnOverflowCopiesSweep(h.deps, ready);
+    expect(getThread(h.db, f.thread.id)?.environmentId).toBe(
+      f.originEnvironment.id,
+    );
+    expect(await readFile(f.macFile)).toEqual(content);
+    expect(
+      await readFile(join(dirname(f.macFile), "chart 1.svg"), "utf8"),
+    ).toEqual("<svg/>");
+    await expect(
+      readFile(join(dirname(f.macFile), "skip.svg")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
+
+it("resumes a partial preview transfer through nested CSS without copying unrelated files", async () => {
+  await withTestHarness(async (h) => {
+    const html = Buffer.from('<link rel="stylesheet" href="art/page.css">');
+    const f = await setupPreviewReturn(h, html);
+    const from = dirname(f.workerFile);
+    const to = dirname(f.macFile);
+    await mkdir(to, { recursive: true });
+    await writeFile(f.macFile, html);
+    await mkdir(join(from, "art"));
+    await writeFile(
+      join(from, "art", "page.css"),
+      "html{background:url('../badge.png')}",
+    );
+    const badge = Buffer.from([137, 80, 78, 71, 0, 255]);
+    await writeFile(join(from, "badge.png"), badge);
+    await writeFile(join(from, "other.html"), "Unrelated");
+    await runAutoReturnOverflowCopiesSweep(h.deps, ready);
+    expect(getThread(h.db, f.thread.id)?.environmentId).toBe(
+      f.originEnvironment.id,
+    );
+    expect(await readFile(f.macFile)).toEqual(html);
+    expect(await readFile(join(to, "badge.png"))).toEqual(badge);
+    expect(await readFile(join(to, "art", "page.css"), "utf8")).toContain(
+      "badge.png",
+    );
+    await expect(readFile(join(to, "other.html"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+});
+
+it("keeps the chat on the worker when Mac Pro has a different inline preview at the same path", async () => {
+  await withTestHarness(async (h) => {
+    const html = Buffer.from("<h1>Worker</h1>");
+    const f = await setupPreviewReturn(h, html);
+    await mkdir(dirname(f.macFile), { recursive: true });
+    await writeFile(f.macFile, "<h1>Mac Pro</h1>");
+
+    await runAutoReturnOverflowCopiesSweep(h.deps, ready);
+
+    expect(getThread(h.db, f.thread.id)?.environmentId).toBe(
+      f.copyEnvironment.id,
+    );
+    expect(f.removeCopy).not.toHaveBeenCalled();
+    expect(await readFile(f.workerFile)).toEqual(html);
+    expect(await readFile(f.macFile, "utf8")).toBe("<h1>Mac Pro</h1>");
   });
 });
 
