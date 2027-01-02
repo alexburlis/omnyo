@@ -1494,14 +1494,12 @@ try {
       (snapshot) => globalThis.__rowInteractions.publish({ snapshot }),
       fixtureInbox(),
     );
-    const sweep = active.locator(".animate-indeterminate-progress");
-    await sweep.waitFor();
-    assert.equal(await bar.getAttribute("aria-valuenow"), null);
+    await bar.waitFor({ state: "detached" });
+    assert.equal(await active.locator(".ctf-progress").count(), 0);
     const animation = (el) => getComputedStyle(el).animationName;
-    assert.equal(await sweep.evaluate(animation), "indeterminate-progress");
     assert.equal(await active.locator(".ctf-orbit").evaluate(animation), "ct-status-spin");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    assert.equal(await sweep.evaluate(animation), "none");
+    assert.equal(await bar.count(), 0);
     assert.equal(await active.locator(".ctf-orbit").evaluate(animation), "none");
     await patchThread("pinned", { isUnread: false });
     await pinned.and(page.locator('[data-unread="false"]')).waitFor();
@@ -1514,7 +1512,8 @@ try {
         ],
       }),
     );
-    await pinned.getByRole("progressbar").waitFor();
+    await pinned.locator(".ctf-orbit").waitFor();
+    assert.equal(await pinned.getByRole("progressbar").count(), 0);
     assert.equal(await rowOpacity(pinned), "0.5");
     await page.evaluate(
       (snapshot) => globalThis.__rowInteractions.publish({ snapshot }),

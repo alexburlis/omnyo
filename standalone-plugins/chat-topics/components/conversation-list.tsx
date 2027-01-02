@@ -200,7 +200,7 @@ function ConversationRow({
             <span className="ct-conversation-title">
               <span className="ct-conversation-name">
                 <span data-thread-title="">{rename.editor ?? title}</span>
-                {run && <RunProgressBar progress={run.progress} />}
+                {run?.progress && <RunProgressBar progress={run.progress} />}
               </span>
               {draft && (
                 <Icon
