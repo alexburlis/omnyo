@@ -129,7 +129,10 @@ describe("ThreadTimelineRows render stability", () => {
       makeThreadListEntry({ id: "thr_sender", title: null }),
     ]);
     const { view } = renderProfiledTimeline(queryClient);
-    expect(view.getByRole("link", { name: "thr_sender" })).toBeTruthy();
+    const sender = view.getByRole("link", { name: "Untitled chat" });
+    const destination = sender.getAttribute("href");
+    expect(destination).toBe("/projects/proj_test/threads/thr_sender");
+    expect(view.getByTitle("Message from Untitled chat")).toBeTruthy();
 
     await act(async () => {
       queryClient.setQueryData(threadsQueryKey(), [
@@ -138,7 +141,10 @@ describe("ThreadTimelineRows render stability", () => {
     });
 
     await waitFor(() => {
-      expect(view.getByText("Sender thread")).toBeTruthy();
+      expect(
+        view.getByRole("link", { name: "Sender thread" }).getAttribute("href"),
+      ).toBe(destination);
+      expect(view.queryByText("Untitled chat")).toBeNull();
     });
   });
 });

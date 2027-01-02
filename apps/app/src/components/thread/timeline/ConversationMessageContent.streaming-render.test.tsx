@@ -15,6 +15,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import type { PluginMessageDirectiveProps } from "@omnyo/plugin-sdk";
 import { MemoryRouter } from "react-router-dom";
+import { MessageReferences } from "@/components/ui/message-reference-menu";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import {
   buildMessageDirectiveRegistry,
@@ -58,21 +59,29 @@ function assistant(
           sectionNamesById={new Map()}
           projectNamesById={new Map()}
           threadById={new Map([[mentionedThread.id, mentionedThread]])}
+          repositoryByProjectId={
+            new Map([
+              ["current", "team/current"],
+              ["other", "team/other"],
+            ])
+          }
         >
           <MessageDirectiveRegistryProvider registry={registry}>
-            <ConversationMessageContent
-              role="assistant"
-              turnGit={null}
-              attachments={null}
-              id="msg_stream"
-              threadId="thr_stream"
-              turnId="turn_stream"
-              streaming={streaming}
-              showActions={showActions}
-              onOpenLocalFileLink={onOpenLocalFileLink}
-              text={text}
-              timestamp={0}
-            />
+            <MessageReferences projectId="current">
+              <ConversationMessageContent
+                role="assistant"
+                turnGit={null}
+                attachments={null}
+                id="msg_stream"
+                threadId="thr_stream"
+                turnId="turn_stream"
+                streaming={streaming}
+                showActions={showActions}
+                onOpenLocalFileLink={onOpenLocalFileLink}
+                text={text}
+                timestamp={0}
+              />
+            </MessageReferences>
           </MessageDirectiveRegistryProvider>
         </ThreadTitleMentionResourcesProvider>
       </RouteNavigationProvider>
@@ -216,6 +225,34 @@ describe("assistant streaming Markdown rendering", () => {
       expect(view.container.textContent).not.toMatch(/[*_]/u);
     },
   );
+
+  it("keeps the settled repo and a live tail separate when a report spans renders", () => {
+    const table = "| Repo | PR |\n| --- | --- |\n| other | #42 |\n\n";
+    const text = table + "Next item.\n\nSee #42 and team/third#17.";
+    const view = render(assistant(text));
+
+    function destinations() {
+      return Array.from(
+        view.container.querySelectorAll('[data-message-reference="pr"]'),
+        (el) => el.getAttribute("href"),
+      );
+    }
+
+    const expected = [
+      "https://github.com/team/other/pull/42",
+      null,
+      "https://github.com/team/third/pull/17",
+    ];
+
+    expect(
+      view.container.querySelectorAll("[data-markdown-preview]"),
+    ).toHaveLength(2);
+    expect(destinations()).toEqual(expected);
+    view.rerender(assistant(text + " More text."));
+    expect(destinations()).toEqual(expected);
+    view.rerender(assistant(text + " More text.", false));
+    expect(destinations()).toEqual(expected);
+  });
 
   it("shows incomplete links as text and mounts links only after their destination completes", () => {
     const view = render(assistant("Read [the docs](https://example"));

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
-import { cleanup, render } from "@testing-library/react";
+import { cleanup } from "@testing-library/react";
+import { INCOMPLETE_IMAGE_PLACEHOLDER } from "remend";
+import { renderWithProviders as render } from "@/test/renderWithProviders";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
@@ -18,7 +20,7 @@ vi.mock("react-markdown", () => ({
 }));
 
 function renderAssistantMessage(text: string, streaming: boolean) {
-  const element = (
+  const message = (text: string, streaming: boolean) => (
     <MemoryRouter>
       <RouteNavigationProvider>
         <ConversationMessageContent
@@ -37,29 +39,12 @@ function renderAssistantMessage(text: string, streaming: boolean) {
     </MemoryRouter>
   );
 
-  const view = render(element);
+  const view = render(message(text, streaming));
 
   return {
     view,
     update: (nextText: string, nextStreaming: boolean) =>
-      view.rerender(
-        <MemoryRouter>
-          <RouteNavigationProvider>
-            <ConversationMessageContent
-              role="assistant"
-              turnGit={null}
-              attachments={null}
-              id="msg_stream"
-              threadId="thr_stream"
-              turnId="turn_stream"
-              showActions={false}
-              streaming={nextStreaming}
-              text={nextText}
-              timestamp={0}
-            />
-          </RouteNavigationProvider>
-        </MemoryRouter>,
-      ),
+      view.rerender(message(nextText, nextStreaming)),
   };
 }
 
@@ -85,7 +70,11 @@ describe("ConversationMessageContent streaming split", () => {
     ["**Streaming bold", "**Streaming bold**"],
     ["`streaming code", "`streaming code`"],
     ["Read [the docs](https://example", "Read the docs"],
-    ["Image ![preview](/workspace/preview", "Image "],
+
+    [
+      "Image ![preview](/workspace/preview",
+      "Image ![preview](" + INCOMPLETE_IMAGE_PLACEHOLDER + ")",
+    ],
   ])(
     "repairs an unsplit live tail and restores raw source on completion: %s",
     (source, repaired) => {
@@ -195,7 +184,8 @@ describe("ConversationMessageContent streaming split", () => {
     ]);
     expect(markdownRenders).toEqual([
       "Para two.\n\n",
-      "Para three.\n\nPara four",
+      "Para three.\n\n",
+      "Para four",
     ]);
 
     markdownRenders.length = 0;

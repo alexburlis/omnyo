@@ -33,10 +33,12 @@ import { useThread } from "@/hooks/queries/thread-queries";
 import { subscribeQueryHashes } from "@/hooks/queries/useCachedQueryData";
 import { threadQueryKey } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
+import { githubRepositoryIdentity } from "@omnyo/host-daemon-contract";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   EMPTY_TITLE_MENTION_RESOURCES,
+  MessageRepositoriesContext,
   ThreadTitleMentionResourcesContext,
   ThreadTitleMentionResourcesRefContext,
   useThreadRoutePath,
@@ -89,6 +91,7 @@ function areThreadTitleMentionThreadsEqual(
 export interface ThreadTitleMentionNavigationSource {
   sections: readonly { id: string; name: string }[];
   projects: readonly {
+    gitRemoteUrl?: string | null;
     id: string;
     name: string;
     threads: readonly ThreadListEntry[];
@@ -119,9 +122,13 @@ export function buildThreadTitleMentionResources(
   }
 
   const projectNamesById = new Map<string, string>();
+  const repositories = new Map<string, string>();
 
   for (const project of navigation.projects) {
     projectNamesById.set(project.id, project.name);
+    const repository = githubRepositoryIdentity(project.gitRemoteUrl ?? null);
+
+    if (repository) repositories.set(project.id, repository);
   }
 
   projectNamesById.set(
@@ -161,6 +168,9 @@ export function buildThreadTitleMentionResources(
   if (threadById.size !== previous.threadById.size) threadsChanged = true;
 
   const next: ThreadTitleMentionResources = {
+    repositoryByProjectId: previous.repositoryByProjectId
+      ? retainStringMap(previous.repositoryByProjectId, repositories)
+      : repositories,
     sectionNamesById: retainStringMap(
       previous.sectionNamesById,
       sectionNamesById,
@@ -173,6 +183,7 @@ export function buildThreadTitleMentionResources(
   };
 
   return next.sectionNamesById === previous.sectionNamesById &&
+    next.repositoryByProjectId === previous.repositoryByProjectId &&
     next.projectNamesById === previous.projectNamesById &&
     next.threadById === previous.threadById
     ? previous
@@ -433,7 +444,10 @@ const TITLE_MENTION_PATTERN = new RegExp(
   "gu",
 );
 
+const EMPTY_REPOSITORIES = new Map<string, string>();
+
 export interface ThreadTitleMentionResourcesProviderProps {
+  repositoryByProjectId?: ReadonlyMap<string, string>;
   children: ReactNode;
   sectionNamesById: ReadonlyMap<string, string>;
   projectNamesById: ReadonlyMap<string, string>;
@@ -441,6 +455,7 @@ export interface ThreadTitleMentionResourcesProviderProps {
 }
 
 export function ThreadTitleMentionResourcesProvider({
+  repositoryByProjectId,
   children,
   sectionNamesById,
   projectNamesById,
@@ -462,7 +477,11 @@ export function ThreadTitleMentionResourcesProvider({
   const content = (
     <ThreadTitleMentionResourcesRefContext.Provider value={valueRef}>
       <ThreadTitleMentionResourcesContext.Provider value={value}>
-        {children}
+        <MessageRepositoriesContext.Provider
+          value={repositoryByProjectId ?? EMPTY_REPOSITORIES}
+        >
+          {children}
+        </MessageRepositoriesContext.Provider>
       </ThreadTitleMentionResourcesContext.Provider>
     </ThreadTitleMentionResourcesRefContext.Provider>
   );
@@ -771,7 +790,7 @@ export function useResolveThreadTitle(): (title: string) => string {
   );
 }
 
-function useUnavailableRawThreadMentionIds(): ReadonlySet<string> {
+export function useUnavailableRawThreadMentionIds(): ReadonlySet<string> {
   const batch = useContext(RawThreadMentionBatchContext);
   const resolver = useContext(RawThreadMentionResolverContext);
 
