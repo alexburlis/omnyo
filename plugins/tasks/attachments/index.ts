@@ -65,7 +65,7 @@ type PluginHttpContext = Parameters<
 
 class AttachmentRequestError extends Error {
   constructor(
-    readonly status: 400 | 413,
+    readonly status: 400 | 409 | 413,
     message: string,
   ) {
     super(message);
@@ -480,6 +480,16 @@ function errorResponse(context: PluginHttpContext, error: unknown): Response {
   throw error;
 }
 
+function attachmentTask(store: TasksStore, attachment: Attachment) {
+  const taskId =
+    attachment.taskId ??
+    (attachment.commentId
+      ? store.getComment(attachment.commentId)?.taskId
+      : undefined);
+
+  return taskId ? store.getTask(taskId) : undefined;
+}
+
 export async function deleteAttachmentById(
   api: PluginApi,
   store: TasksStore,
@@ -494,13 +504,7 @@ export async function deleteAttachmentById(
 
   if (!attachment) return null;
 
-  const taskId =
-    attachment.taskId ??
-    (attachment.commentId
-      ? store.getComment(attachment.commentId)?.taskId
-      : undefined);
-
-  const ownerTask = taskId ? store.getTask(taskId) : undefined;
+  const ownerTask = attachmentTask(store, attachment);
 
   if (options.actor) {
     if (!ownerTask) return null;
@@ -508,22 +512,31 @@ export async function deleteAttachmentById(
   }
 
   if (ownerTask) store.requireAttachmentEdit(ownerTask.id);
-  let nextDescription: string | undefined;
+  const url = attachmentDownloadUrl(attachment.id);
 
-  if (ownerTask?.description.includes(attachmentDownloadUrl(attachment.id))) {
-    if (!options.removeDescriptionReferences) {
-      throw new AttachmentReferencedError(attachment);
-    }
-
-    nextDescription = removeAttachmentDescriptionReferences(
-      ownerTask.description,
-      attachment.id,
+  function conflicts(description: string) {
+    return (
+      description.includes(url) &&
+      (!options.removeDescriptionReferences ||
+        removeAttachmentDescriptionReferences(
+          description,
+          attachmentId,
+        ).includes(url))
     );
-
-    if (nextDescription === ownerTask.description) {
-      throw new AttachmentReferencedError(attachment);
-    }
   }
+
+  if (ownerTask && conflicts(ownerTask.description))
+    throw new AttachmentReferencedError(attachment);
+
+  const finishRemoval = ownerTask
+    ? store.guardAttachmentRemoval(ownerTask.id, url, conflicts)
+    : undefined;
+
+  if (finishRemoval === null)
+    throw new AttachmentRequestError(
+      409,
+      "This attachment is already being removed.",
+    );
 
   try {
     await (options.removeBlobs ?? removeAttachmentBlobs)(api, store, [
@@ -531,10 +544,20 @@ export async function deleteAttachmentById(
     ]);
   } catch (error) {
     throw new AttachmentCleanupError(attachment, error);
+  } finally {
+    finishRemoval?.();
   }
 
-  if (ownerTask && nextDescription !== undefined) {
-    store.updateTask(ownerTask.id, { description: nextDescription });
+  const latest = attachmentTask(store, attachment);
+
+  if (latest?.description.includes(url)) {
+    const description = removeAttachmentDescriptionReferences(
+      latest.description,
+      attachment.id,
+    );
+
+    if (description !== latest.description)
+      store.updateTask(latest.id, { description });
   }
 
   if (!store.deleteAttachment(attachment.id)) return null;
@@ -560,13 +583,7 @@ export function publishAttachmentChanged(
   store: TasksStore,
   attachment: Attachment,
 ): void {
-  const taskId =
-    attachment.taskId ??
-    (attachment.commentId
-      ? store.getComment(attachment.commentId)?.taskId
-      : undefined);
-
-  const task = taskId ? store.getTask(taskId) : undefined;
+  const task = attachmentTask(store, attachment);
 
   if (!task) {
     api.log.warn(`failed to publish attachment change ${attachment.id}`);
@@ -679,13 +696,7 @@ export function registerAttachments(
       ? store.getAttachment(attachmentId)
       : undefined;
 
-    const taskId =
-      existing?.taskId ??
-      (existing?.commentId
-        ? store.getComment(existing.commentId)?.taskId
-        : undefined);
-
-    const task = taskId ? store.getTask(taskId) : undefined;
+    const task = existing && attachmentTask(store, existing);
 
     if (!existing || !task || !canDeleteTask(actor, task)) {
       return context.json({ error: "not_found" }, 404);

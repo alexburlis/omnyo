@@ -1,17 +1,16 @@
 #!/usr/bin/env node
 import { constants as fsConstants, existsSync, realpathSync } from "node:fs";
-import { copyFile, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { copyFile, readdir, readFile, rm, stat } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import {
-  atomicWriteFile,
   mapLimit,
   resolveGitCommonCacheDir,
   sha256Hex,
 } from "./lib/build-cache.mjs";
-import { compressAssetBuffers } from "./lib/precompress-worker.mjs";
+import { compressAndWriteAsset } from "./lib/precompress-worker.mjs";
 
 const DEFAULT_DIST_DIR = "apps/app/dist";
 
@@ -66,14 +65,6 @@ async function walkFiles(dir) {
   return nestedFiles.flat();
 }
 
-function shouldPrecompress(filePath) {
-  if (filePath.endsWith(".br") || filePath.endsWith(".gz")) {
-    return false;
-  }
-
-  return COMPRESSIBLE_EXTENSIONS.has(extname(filePath));
-}
-
 async function tryCopyCachedVariant(cachedPath, skipPath, outputPath) {
   try {
     await copyFile(cachedPath, outputPath, fsConstants.COPYFILE_FICLONE);
@@ -83,11 +74,15 @@ async function tryCopyCachedVariant(cachedPath, skipPath, outputPath) {
     if (error && error.code === "ENOENT") {
       try {
         await stat(skipPath);
+      } catch (skipError) {
+        if (skipError.code !== "ENOENT") throw skipError;
 
-        return { hit: true, wrote: false };
-      } catch {
         return { hit: false, wrote: false };
       }
+
+      await rm(outputPath, { force: true });
+
+      return { hit: true, wrote: false };
     }
 
     throw error;
@@ -160,22 +155,23 @@ export async function precompressDirectory(args) {
 
   const candidateEntries = (
     await mapLimit(
-      allFiles.filter((filePath) => shouldPrecompress(filePath)),
+      allFiles.filter((filePath) =>
+        COMPRESSIBLE_EXTENSIONS.has(extname(filePath)),
+      ),
       64,
       async (filePath) => {
-        const memBody = inMemoryMap.get(filePath);
+        const body = inMemoryMap.get(filePath);
+        const info = body === undefined ? await stat(filePath) : null;
 
-        if (memBody !== undefined) {
-          return memBody.length >= MIN_COMPRESS_BYTES
-            ? { filePath, size: memBody.length, body: memBody }
-            : null;
-        }
+        if (info && !info.isFile()) return null;
+        const size = body === undefined ? info.size : body.length;
 
-        const fileStat = await stat(filePath);
-
-        if (fileStat.isFile() && fileStat.size >= MIN_COMPRESS_BYTES) {
-          return { filePath, size: fileStat.size, body: undefined };
-        }
+        if (size >= MIN_COMPRESS_BYTES) return { filePath, size, body };
+        await Promise.all(
+          [".br", ".gz"].map((suffix) =>
+            rm(filePath + suffix, { force: true }),
+          ),
+        );
 
         return null;
       },
@@ -231,52 +227,14 @@ export async function precompressDirectory(args) {
 
   if (misses.length >= 1 && misses.length <= 4) {
     await mapLimit(misses, 4, async (job) => {
-      const { brotli, gzip: gzipped } = await compressAssetBuffers({
-        body: job.body,
-        filePath: job.filePath,
+      const result = await compressAndWriteAsset(job, {
         brotliQuality,
         gzipLevel,
+        cacheDir,
       });
 
-      const writes = [];
-
-      if (brotli !== null) {
-        brotliFiles += 1;
-        writes.push(writeFile(`${job.filePath}.br`, brotli));
-      }
-
-      if (gzipped !== null) {
-        gzipFiles += 1;
-        writes.push(writeFile(`${job.filePath}.gz`, gzipped));
-      }
-
-      if (cacheDir !== null && job.cacheKey !== null) {
-        const prefixDir = join(cacheDir, job.cacheKey.slice(0, 2));
-        writes.push(
-          atomicWriteFile(
-            join(
-              prefixDir,
-              brotli !== null
-                ? `${job.cacheKey}.br`
-                : `${job.cacheKey}.br.skip`,
-            ),
-            brotli ?? "",
-          ),
-        );
-        writes.push(
-          atomicWriteFile(
-            join(
-              prefixDir,
-              gzipped !== null
-                ? `${job.cacheKey}.gz`
-                : `${job.cacheKey}.gz.skip`,
-            ),
-            gzipped ?? "",
-          ),
-        );
-      }
-
-      await Promise.all(writes);
+      brotliFiles += result.brotliFiles;
+      gzipFiles += result.gzipFiles;
     });
   } else if (misses.length > 4) {
     misses.sort((a, b) => b.size - a.size);

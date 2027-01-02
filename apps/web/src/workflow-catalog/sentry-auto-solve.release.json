@@ -1,6 +1,6 @@
 {
-  "revision": 1,
-  "sha256": "ea137ad763211863b155fa91023e2d03c96743f0c9450d6f404c65a825673693",
+  "revision": 2,
+  "sha256": "5a76d3c66cd315d661d988e97496849e287c41226f11b94ed42c3eb94a41c229",
   "candidateBudget": {
     "target": 1,
     "limit": 10

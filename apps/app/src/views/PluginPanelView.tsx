@@ -7,10 +7,14 @@ import {
 import {
   usePluginFrontendActive,
   usePluginFrontendDiscovering,
+  usePluginFrontendStartupDelayed,
   usePluginFrontendsSettled,
   usePluginFrontendError,
 } from "@/lib/plugin-frontend-boot-state";
-import { retryPluginFrontends } from "@/lib/plugin-frontend-lazy";
+import {
+  bootPluginFrontends,
+  retryPluginFrontends,
+} from "@/lib/plugin-frontend-lazy";
 import { AutomationApprovals } from "@/components/approvals/AutomationApprovals";
 import { useNeedsYou } from "@/components/notifications/NeedsYouHost";
 import { lunaReviewLinks, type LunaReviewProps } from "@/lib/needs-you-model";
@@ -88,6 +92,7 @@ export function PluginPanelView({
 }: PluginPanelViewProps) {
   const navigate = useNavigate();
   const { navPanels } = usePluginSlots();
+  const startupDelayed = usePluginFrontendStartupDelayed();
   const pluginsSettled = usePluginFrontendsSettled();
 
   const graphSubPath = getMergedGraphSubPath(
@@ -244,7 +249,18 @@ export function PluginPanelView({
             }
           />
         ) : (
-          <PluginPanelLoading />
+          <>
+            {startupDelayed ? (
+              <Button
+                className="self-start"
+                variant="outline"
+                onClick={() => void bootPluginFrontends()}
+              >
+                Try again
+              </Button>
+            ) : null}
+            <PluginPanelLoading />
+          </>
         )
       ) : (
         <PluginPageLoad

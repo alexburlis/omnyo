@@ -152,6 +152,54 @@ describe("concurrent / out-of-order edits to one task", () => {
 });
 
 describe("reconcileEntries", () => {
+  it("yields an acknowledged field only to a newer snapshot and retains pending edits", () => {
+    const saved = task({
+      id: "T1",
+      priority: "high",
+      updatedAt: "2026-07-15T00:00:02.000Z",
+    });
+
+    const patch = { priority: "high" } as const;
+
+    const written = settleSuccess(
+      beginEdit(empty, "T1", patch, 1),
+      "T1",
+      patch,
+      1,
+      saved,
+    );
+
+    const pending = beginEdit(written, "T1", { dueDate: "2026-08-01" }, 2);
+
+    const snapshot = (updatedAt: string) => [
+      task({ id: "T1", priority: "low", updatedAt }),
+    ];
+
+    expect(
+      reconcileEntries(pending, snapshot("2026-07-15T00:00:01.000Z")),
+    ).toBe(pending);
+    const latest = snapshot("2026-07-15T00:00:03.000Z");
+    expect(reconcileEntries(pending, latest).get("T1")?.edit).toEqual({
+      dueDate: "2026-08-01",
+    });
+    const beforeAck = beginEdit(empty, "T1", patch, 1);
+    expect(
+      settleSuccess(beforeAck, "T1", patch, 1, saved, latest[0]).size,
+    ).toBe(0);
+    expect(
+      settleSuccess(
+        beforeAck,
+        "T1",
+        patch,
+        1,
+        saved,
+        snapshot("2026-07-15T00:00:01.000Z")[0],
+      ),
+    ).toEqual(written);
+    const rewritten = beginEdit(written, "T1", { priority: "urgent" }, 3);
+    expect(reconcileEntries(rewritten, latest)).toBe(rewritten);
+  });
+
   it("drops confirmed fields, keeps unsettled, and drops orphans", () => {
     let e = beginEdit(empty, "T1", { status: "done", priority: "high" }, 1);
     e = settleSuccess(

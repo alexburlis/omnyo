@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+  mkdir,
   mkdtemp,
   readFile,
   rm,
@@ -17,6 +19,7 @@ import { overlayRegistry } from "../apps/app/tests/overlay-registry.mjs";
 import {
   checkCoverage,
   collectOverlays,
+  listOverlayFiles,
   scanOverlayFiles,
   sourceSites,
   fixtureExports,
@@ -120,6 +123,24 @@ test("recognizes low-level React and Radix portals through imports and local ali
       }
     `),
     "Panel createPortal@root, Panel Host@body, Panel Dialog.Portal@body, Panel Wrapper@root",
+  );
+});
+
+test("scopes portal claims to their lexical owners", () => {
+  const source = `
+    import { createPortal as mount } from "react-dom";
+    function First() {
+      const Local = mount;
+      { const mount = other; mount(child, ignored); }
+      return Local(child, dock);
+    }
+    function Hidden(mount) { mount(child, ignored); }
+    function Last() { Local(child, ignored); return mount(child, body); }
+  `;
+
+  assert.equal(
+    layerClaims(source),
+    "First createPortal@dock, Last createPortal@body",
   );
 });
 
@@ -350,4 +371,22 @@ test("inventory reuses exact analyses and rechecks edits, membership, parser cha
   assert.deepEqual(await scan(files, "new rules"), edited);
   assert.equal(calls.length, 2);
   await assert.rejects(scan(["missing.ts"]), { code: "ENOENT" });
+});
+
+test("the overlay scan keeps new files and excludes unstaged deletions", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "overlay-files-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const app = join(cwd, "apps");
+  await mkdir(app);
+  const git = (...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
+  git("init", "-q");
+  await writeFile(join(app, "removed.tsx"), "export {}");
+  await writeFile(join(app, "kept.tsx"), "export {}");
+  git("add", "apps");
+  await rm(join(app, "removed.tsx"));
+  await writeFile(join(app, "new.tsx"), "export {}");
+  assert.deepEqual(await listOverlayFiles(cwd), [
+    "apps/kept.tsx",
+    "apps/new.tsx",
+  ]);
 });

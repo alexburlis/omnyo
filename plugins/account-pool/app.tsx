@@ -5,6 +5,8 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type ComponentProps,
+  type ReactElement,
 } from "react";
 import {
   closestCenter,
@@ -55,7 +57,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Icon } from "@/components/ui/icon";
@@ -86,6 +87,7 @@ import { RequestTraces } from "./RequestTraces.js";
 import type { CodexDeviceLoginStart } from "./src/codex-device-login.js";
 import {
   AccountListRow,
+  formatQuotaLeft,
   SettingsBadge,
   type QuotaSlot,
 } from "./AccountListRow.js";
@@ -376,10 +378,6 @@ function parentBannerBody(parent: NonNullable<PoolStatus["parent"]>): string {
   return missing.length === 0
     ? `${routed} Accounts on this server are not used while this is on.`
     : `${routed} ${missing.join(" and ")} has no accounts there, so those requests fall back to their own credentials.`;
-}
-
-function percent(value: number | null): string {
-  return value === null ? "—" : `${Math.round(value * 100)}%`;
 }
 
 function relative(timestamp: number, now = Date.now()): string {
@@ -923,6 +921,14 @@ function AccountAccessSection({
   );
 }
 
+function AddAccountButton(props: ComponentProps<typeof Button>) {
+  return (
+    <Button size="sm" variant="outline" {...props}>
+      <Icon name="Plus" className="size-3.5" /> Add account
+    </Button>
+  );
+}
+
 function AddAccountMenu({
   provider,
   proxying,
@@ -936,44 +942,40 @@ function AddAccountMenu({
   adopt: () => void;
   addApiKey: () => void;
 }) {
+  const disabled = proxying && provider === "codex";
+
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={proxying && provider === "codex"}
-        >
-          <Icon name="Plus" className="size-3.5" />
-          Add account
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuItem className="items-start py-2" onSelect={signIn}>
-          <Icon name="UserRound" className="mt-0.5" />
-          <span>
-            <span className="block">
-              {provider === "claude" ? "Sign in to Claude" : "Sign in to Codex"}
-            </span>
-            {provider === "codex" ? (
-              <span className="block text-xs text-muted-foreground">
-                Opens ChatGPT with a device code
-              </span>
-            ) : null}
-          </span>
-        </DropdownMenuItem>
-        {provider === "claude" ? (
-          <DropdownMenuItem onSelect={adopt}>
-            <Icon name="UserRound" />
-            Use existing Claude sign-in
+    <div className="flex items-center">
+      <AddAccountButton
+        disabled={disabled}
+        onClick={signIn}
+        className="rounded-r-none"
+      />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            aria-label="More account options"
+            className="rounded-l-none border-l-0 px-2"
+          >
+            <Icon name="ChevronDown" className="size-3.5" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          {provider === "claude" ? (
+            <DropdownMenuItem onSelect={adopt}>
+              <Icon name="UserRound" />
+              Use existing Claude sign-in
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuItem disabled={proxying} onSelect={addApiKey}>
+            Add API key
           </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={proxying} onSelect={addApiKey}>
-          Add API key
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }
 
@@ -1019,17 +1021,17 @@ function QuotaDetail({
                   : "bg-primary",
             )}
             style={{
-              width: `${Math.min(100, Math.max(0, (utilization ?? 0) * 100))}%`,
+              width: `${Math.min(100, Math.max(0, (1 - (utilization ?? 1)) * 100))}%`,
             }}
           />
         </div>
         <div className="text-xs text-muted-foreground">
-          {percent(utilization)}
+          {utilization === null ? "—" : formatQuotaLeft(utilization * 100)}
           {quota?.resetAt === null || quota === null
             ? ""
             : ` · ${resetLabel(quota.resetAt)}`}{" "}
           · new conversations prefer another account at{" "}
-          {Math.round(threshold * 100)}%
+          {Math.round(threshold * 100)}% used
         </div>
       </div>
     </div>
@@ -1275,16 +1277,15 @@ function signInStatus(usage: NativeQuota | undefined) {
   }
 }
 
-function remaining(used: number) {
-  const left = 100 - used;
-
-  if (left > 0 && left < 0.1) return "<0.1%";
-
-  return Math.round(left * 10) / 10 + "%";
+function signedIn(usage: NativeQuota | undefined) {
+  return (
+    usage?.status === "ok" ||
+    (usage?.status === "error" && usage.signedIn === true)
+  );
 }
 
 function NativeAntigravity({
-  experimental_AntigravitySignIn: SignIn,
+  experimental_AntigravityAccountDialog: SignIn,
 }: PluginSettingsSectionProps) {
   const sdk = useSdk();
   const [hosts, setHosts] = useState<Machine[] | null>(null);
@@ -1296,7 +1297,7 @@ function NativeAntigravity({
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [signingIn, setSigningIn] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState<readonly string[]>([]);
 
   const activeLogin = useEffectEvent(() => signingIn);
 
@@ -1323,20 +1324,14 @@ function NativeAntigravity({
         setFailed(false);
         setHosts(machines);
         const eligible = machines.filter((host) => !unavailableReason(host));
+        const ids = new Set(eligible.map((host) => host.id));
         setResults(
-          (previous) =>
-            new Map(
-              [...previous].filter(([id]) =>
-                eligible.some((host) => host.id === id),
-              ),
-            ),
+          (previous) => new Map([...previous].filter(([id]) => ids.has(id))),
         );
-        setSigningIn((id) =>
-          eligible.some((host) => host.id === id) ? id : null,
-        );
+        setSigningIn((previous) => previous.filter((id) => ids.has(id)));
         await Promise.all(
           eligible.map(async ({ id }) => {
-            if (id === activeLogin()) return;
+            if (activeLogin().includes(id)) return;
             const providerId = "acp-antigravity";
             let usage: NativeQuota | undefined;
 
@@ -1358,7 +1353,7 @@ function NativeAntigravity({
               };
             }
 
-            if (!signal.aborted && id !== activeLogin())
+            if (!signal.aborted && !activeLogin().includes(id))
               setResults((previous) => new Map(previous).set(id, usage));
           }),
         );
@@ -1367,7 +1362,7 @@ function NativeAntigravity({
         setFailed(true);
         setHosts(null);
         setResults(new Map());
-        setSigningIn(null);
+        setSigningIn([]);
       } finally {
         checking = false;
 
@@ -1388,20 +1383,76 @@ function NativeAntigravity({
     };
   }, [sdk, revision]);
 
+  const ready = hosts?.filter((host) => signedIn(results.get(host.id))) ?? [];
+
+  const eligible =
+    hosts?.filter((host) => {
+      const status = results.get(host.id)?.status;
+
+      return (
+        !unavailableReason(host) &&
+        (status === "unauthenticated" || status === "expired")
+      );
+    }) ?? [];
+
+  function setup(targets: Machine[], trigger: ReactElement) {
+    if (!SignIn) return null;
+
+    return (
+      <SignIn
+        machines={targets.map(({ id, name }) => ({ id, name }))}
+        trigger={trigger}
+        onOpenChange={(open) => {
+          setSigningIn(open ? targets.map((host) => host.id) : []);
+
+          if (!open) refresh();
+        }}
+        onSignedIn={(id) => {
+          setResults((previous) =>
+            new Map(previous).set(id, {
+              status: "ok",
+              accountEmail: null,
+              planLabel: null,
+              windows: [],
+            }),
+          );
+        }}
+      />
+    );
+  }
+
   return (
     <SettingsSection
       title="Antigravity"
-      description="Each machine uses its own Google sign-in. Quotas refresh every minute while this page is visible."
+      description={
+        hosts?.length
+          ? ready.length +
+            " of " +
+            hosts.length +
+            " machines signed in. Quota refreshes every minute."
+          : "Sign in with Google on each machine you use."
+      }
       action={
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label="Refresh Antigravity"
-          disabled={loading}
-          onClick={refresh}
-        >
-          {loading ? "Checking…" : "Refresh"}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label="Refresh Antigravity"
+            disabled={loading || signingIn.length > 0}
+            onClick={refresh}
+          >
+            <Icon
+              name="RefreshCw"
+              className={cn("size-3.5", loading && "animate-spin")}
+            />
+          </Button>
+          {setup(
+            eligible,
+            <AddAccountButton
+              disabled={!eligible.length || loading || signingIn.length > 0}
+            />,
+          )}
+        </div>
       }
     >
       {failed ? (
@@ -1415,69 +1466,60 @@ function NativeAntigravity({
       ) : !hosts.length ? (
         <p className="pt-3 text-xs">No persistent machines.</p>
       ) : (
-        <ul className="divide-y divide-border text-xs text-subtle-foreground">
+        <div className="divide-y divide-border">
           {hosts.map((host) => {
             const reason = unavailableReason(host);
             const usage = results.get(host.id);
-            const active = signingIn === host.id;
+            const ready = signedIn(usage);
 
-            const needsLogin =
-              usage?.status === "unauthenticated" ||
-              usage?.status === "expired";
+            const canSignIn = eligible.includes(host);
 
             return (
-              <li key={host.id} className="space-y-2 py-3">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="min-w-0 break-words font-medium text-foreground">
-                    {host.name}
-                  </span>
-                  <span>
-                    {reason ??
-                      (active
-                        ? "Signing in…"
-                        : results.has(host.id)
-                          ? signInStatus(usage)
-                          : "Checking…")}
-                  </span>
-                  {!reason && needsLogin && !active ? (
-                    SignIn ? (
-                      <Button
-                        size="xs"
-                        variant="secondary"
-                        className="ml-auto"
-                        disabled={signingIn !== null}
-                        aria-label={"Sign in to Antigravity on " + host.name}
-                        onClick={() => setSigningIn(host.id)}
-                      >
-                        Sign in
-                      </Button>
-                    ) : (
-                      <span>Sign in from the model picker.</span>
-                    )
-                  ) : null}
-                </div>
-                {!reason && active && SignIn ? (
-                  <SignIn
-                    hostId={host.id}
-                    hostName={host.name}
-                    autoStart
-                    onCancel={() => setSigningIn(null)}
-                    onSuccess={() => {
-                      setResults((previous) => {
-                        const next = new Map(previous);
-                        next.delete(host.id);
-
-                        return next;
-                      });
-                      setSigningIn(null);
-                      refresh();
-                    }}
-                  />
-                ) : null}
+              <div key={host.id}>
+                <AccountListRow
+                  name={host.name}
+                  status={{
+                    label:
+                      reason ??
+                      (results.has(host.id)
+                        ? signInStatus(usage)
+                        : "Checking…"),
+                    dot: ready
+                      ? "bg-success"
+                      : canSignIn
+                        ? "bg-warning"
+                        : "bg-muted-foreground",
+                  }}
+                  slots={[]}
+                  threshold={1}
+                  missingUsage={
+                    canSignIn ? (
+                      SignIn ? (
+                        setup(
+                          [host],
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            disabled={signingIn.length > 0}
+                            aria-label={
+                              "Sign in to Antigravity on " + host.name
+                            }
+                          >
+                            Sign in
+                          </Button>,
+                        )
+                      ) : (
+                        <span className="text-xs">
+                          Sign in from the model picker.
+                        </span>
+                      )
+                    ) : null
+                  }
+                />
                 {!reason &&
                 usage?.status === "ok" &&
                 usage.windows.length > 0 ? (
-                  <ul className="space-y-1">
+                  <ul className="space-y-1 pb-3 text-xs text-subtle-foreground">
                     {usage.windows.map((window) => (
                       <li
                         key={window.label}
@@ -1486,7 +1528,7 @@ function NativeAntigravity({
                         <span>{window.label}</span>
                         <span className="tabular-nums">
                           <span className="font-medium text-foreground">
-                            {remaining(window.usedPercent)} left
+                            {formatQuotaLeft(window.usedPercent)}
                           </span>
                           {window.resetsAt
                             ? " · Resets " +
@@ -1497,10 +1539,10 @@ function NativeAntigravity({
                     ))}
                   </ul>
                 ) : null}
-              </li>
+              </div>
             );
           })}
-        </ul>
+        </div>
       )}
     </SettingsSection>
   );

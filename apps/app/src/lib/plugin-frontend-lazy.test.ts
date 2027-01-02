@@ -49,7 +49,8 @@ describe("schedulePluginFrontendReconcile", () => {
 it.each([
   { delay: 6_200, superseded: false },
   { delay: 16_200, superseded: false },
-  { delay: 16_200, superseded: true },
+  { delay: 31_200, superseded: false },
+  { delay: 31_200, superseded: true },
 ])(
   "resumes a slow runtime import only while current ($delay ms, superseded=$superseded)",
   async ({ delay, superseded }) => {
@@ -79,7 +80,7 @@ it.each([
     try {
       const loading = bootPluginFrontends();
       await vi.advanceTimersByTimeAsync(delay);
-      expect(warn).toHaveBeenCalledTimes(delay > 15_000 ? 1 : 0);
+      expect(warn).not.toHaveBeenCalled();
 
       if (superseded) setPluginFrontendErrors(new Map());
       release();

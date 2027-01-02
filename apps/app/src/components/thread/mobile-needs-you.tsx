@@ -134,15 +134,6 @@ function isMobileNeedsYouHeaderButtonVisible(
   );
 }
 
-export function useMobileNeedsYouHeaderButtonVisible(
-  threadId: string | null,
-): boolean {
-  return isMobileNeedsYouHeaderButtonVisible(
-    useContext(MobileNeedsYouContext),
-    threadId,
-  );
-}
-
 export function useMobileNeedsYouReopen(
   threadId: string | null,
 ): (() => void) | null {

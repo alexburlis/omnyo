@@ -7,7 +7,6 @@ import type {
   AcpContentBlock,
   AcpJsonObject,
   AcpPlanEntry,
-  AcpToolCallContentItem,
   AcpToolCallLocation,
   AcpUsageCost,
   AcpWorkError,
@@ -79,41 +78,10 @@ export function decodeContentBlocks(value: unknown): AcpContentBlock[] | null {
   return blocks;
 }
 
-export function decodeToolCallContentItem(
-  value: unknown,
-): AcpToolCallContentItem | null {
-  if (!isJsonObject(value)) {
-    return null;
-  }
-
-  const type = readString(value, "type");
-
-  if (type === undefined) {
-    return null;
-  }
-
-  return { ...value, type };
-}
-
-export function decodeToolCallContent(
-  value: unknown,
-): AcpToolCallContentItem[] | null {
-  if (!Array.isArray(value)) {
-    return null;
-  }
-
-  const items: AcpToolCallContentItem[] = [];
-
-  for (const entry of value) {
-    const item = decodeToolCallContentItem(entry);
-
-    if (item) {
-      items.push(item);
-    }
-  }
-
-  return items;
-}
+export {
+  decodeContentBlock as decodeToolCallContentItem,
+  decodeContentBlocks as decodeToolCallContent,
+};
 
 export function decodeToolCallLocations(
   value: unknown,
@@ -172,12 +140,15 @@ export function decodePlanEntries(value: unknown): AcpPlanEntry[] | null {
   return entries;
 }
 
-function decodeConfigOptionValue(value: unknown): AcpConfigOptionValue | null {
+function decodeConfigOptionValue(
+  value: unknown,
+  key: "value" | "id" | "modelId" = "value",
+): AcpConfigOptionValue | null {
   if (!isJsonObject(value)) {
     return null;
   }
 
-  const optionValue = readString(value, "value");
+  const optionValue = readString(value, key);
 
   if (optionValue === undefined) {
     return null;
@@ -319,6 +290,18 @@ function legacySelectOption(args: {
   };
 }
 
+function legacyValues(entries: readonly unknown[], key: "id" | "modelId") {
+  const values: AcpConfigOptionValue[] = [];
+
+  for (const entry of entries) {
+    const value = decodeConfigOptionValue(entry, key);
+
+    if (value) values.push(value);
+  }
+
+  return values;
+}
+
 export function decodeLegacyModes(value: unknown): AcpConfigOption | null {
   if (!isJsonObject(value)) {
     return null;
@@ -331,34 +314,13 @@ export function decodeLegacyModes(value: unknown): AcpConfigOption | null {
     return null;
   }
 
-  const values: AcpConfigOptionValue[] = [];
-
-  for (const entry of availableModes) {
-    if (!isJsonObject(entry)) {
-      continue;
-    }
-
-    const id = readString(entry, "id");
-
-    if (id === undefined) {
-      continue;
-    }
-
-    const description = readString(entry, "description");
-    values.push({
-      value: id,
-      name: readString(entry, "name") ?? id,
-      ...(description !== undefined ? { description } : {}),
-    });
-  }
-
   return legacySelectOption({
     id: ACP_LEGACY_MODE_CONFIG_ID,
     name: "Mode",
     category: "mode",
     setMethod: "session/set_mode",
     currentValue: currentModeId,
-    values,
+    values: legacyValues(availableModes, "id"),
   });
 }
 
@@ -374,34 +336,13 @@ export function decodeLegacyModels(value: unknown): AcpConfigOption | null {
     return null;
   }
 
-  const values: AcpConfigOptionValue[] = [];
-
-  for (const entry of availableModels) {
-    if (!isJsonObject(entry)) {
-      continue;
-    }
-
-    const id = readString(entry, "modelId");
-
-    if (id === undefined) {
-      continue;
-    }
-
-    const description = readString(entry, "description");
-    values.push({
-      value: id,
-      name: readString(entry, "name") ?? id,
-      ...(description !== undefined ? { description } : {}),
-    });
-  }
-
   return legacySelectOption({
     id: ACP_LEGACY_MODEL_CONFIG_ID,
     name: "Model",
     category: "model",
     setMethod: "session/set_model",
     currentValue: currentModelId,
-    values,
+    values: legacyValues(availableModels, "modelId"),
   });
 }
 

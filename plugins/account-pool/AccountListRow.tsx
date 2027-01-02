@@ -45,6 +45,20 @@ function quotaToneClass(slot: QuotaSlot, threshold: number): string {
     : "text-foreground";
 }
 
+export function formatQuotaLeft(usedPercent: number): string {
+  if (!Number.isFinite(usedPercent)) return "—";
+
+  if (usedPercent <= 0) return "100% left";
+
+  if (usedPercent >= 100) return "0% left";
+
+  if (usedPercent > 99.9) return "<0.1% left";
+
+  if (usedPercent < 0.1) return ">99.9% left";
+
+  return `${Math.round(1000 - usedPercent * 10) / 10}% left`;
+}
+
 function QuotaValue({
   slot,
   threshold,
@@ -57,7 +71,7 @@ function QuotaValue({
   return (
     <div
       className={cn(
-        "w-16 text-left tabular-nums transition-opacity @min-[32rem]/account-row:text-right",
+        "min-w-16 max-w-20 text-left tabular-nums transition-opacity @min-[32rem]/account-row:text-right",
         refreshing && "opacity-50",
       )}
     >
@@ -65,11 +79,14 @@ function QuotaValue({
         {slot.label}
       </div>
       <div
-        className={cn("text-xs font-semibold", quotaToneClass(slot, threshold))}
+        className={cn(
+          "whitespace-nowrap text-xs font-semibold",
+          quotaToneClass(slot, threshold),
+        )}
       >
         {slot.utilization === null
           ? "—"
-          : `${Math.round(slot.utilization * 100)}%`}
+          : formatQuotaLeft(slot.utilization * 100)}
       </div>
     </div>
   );
@@ -119,8 +136,7 @@ export function AccountListRow({
   errorAction?: ReactNode;
 }) {
   const resolvedContextItems: readonly ResourceOverflowMenuItem[] =
-    contextMenuItems ??
-    [
+    contextMenuItems ?? [
       ...(onOpen
         ? [
             {
@@ -246,8 +262,9 @@ export function AccountListRow({
             Boolean(
               onOpen &&
               event.target instanceof Element &&
-              event.target.closest("button[aria-label]")?.getAttribute("aria-label") ===
-                `Open ${name} details`,
+              event.target
+                .closest("button[aria-label]")
+                ?.getAttribute("aria-label") === `Open ${name} details`,
             )
           }
         >

@@ -79,7 +79,7 @@ describe("agent annotations page script", () => {
         ]),
         bridge,
       ),
-    ).toEqual({ active: true, count: 1 });
+    ).toEqual({ active: true, count: 1, preserved: [created.annotation.id] });
     expect(root.querySelector(".pin")?.getAttribute("title")).toBe(
       "Edited while sending",
     );
@@ -96,6 +96,46 @@ describe("agent annotations page script", () => {
       messages.map((message) => pageMessageSchema.parse(message).type),
     ).not.toContain("annotation-delete");
   });
+  it("keeps the active editor while clearing 47 other pins", () => {
+    const entries: Array<{ id: string; revision: number }> = [];
+
+    const bridge: Bridge = {
+      postMessage(data) {
+        const event = pageMessageSchema.parse(data);
+
+        if (event.type === "annotation")
+          entries.push({ id: event.annotation.id, revision: 0 });
+      },
+    };
+
+    evaluate(buildActivateExpression({}), bridge);
+    const root = shadowRoot();
+
+    for (let i = 0; i < 48; i++) {
+      button.click();
+      const input = requireElement(root.querySelector("textarea"));
+      input.value = "Note " + i;
+      input.dispatchEvent(new Event("input"));
+      requireElement(root.querySelector<HTMLButtonElement>(".save")).click();
+    }
+
+    requireElement(
+      root.querySelector<HTMLButtonElement>(".pin:last-of-type"),
+    ).click();
+    const editor = requireElement(root.querySelector("textarea"));
+    editor.value = "Still typing";
+    editor.dispatchEvent(new Event("input"));
+    expect(
+      evaluate(buildClearAcceptedExpression(entries.slice(0, 47)), bridge),
+    ).toEqual({ active: true, count: 1 });
+    expect(root.querySelector("textarea")).toBe(editor);
+    expect(editor.value).toBe("Still typing");
+    expect(
+      evaluate(buildClearAcceptedExpression(entries.slice(47)), bridge),
+    ).toEqual({ active: true, count: 1, preserved: [entries[47]!.id] });
+    expect(root.querySelector("textarea")).toBe(editor);
+  });
+
   it("round-trips quoted Unicode theme values as data", () => {
     const value = '"Grün ☀"';
     const expression = buildActivateExpression({ "--annotation-label": value });

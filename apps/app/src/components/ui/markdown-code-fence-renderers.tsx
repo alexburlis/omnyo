@@ -24,7 +24,7 @@ import { PluginSlotMount } from "@/components/plugin/PluginSlotMount.js";
 import { PluginThreadPanelNavigationProvider } from "@/components/plugin/plugin-thread-panel-navigation.js";
 import { createLastKnownCache } from "@/lib/last-known-cache.js";
 import {
-  usePluginFrontendLoadFailed,
+  usePluginFrontendLoadStatus,
   usePluginFrontendLoadingDeadlineReached,
   usePluginFrontendsSettledOnce,
 } from "@/lib/plugin-frontend-boot-state.js";
@@ -491,11 +491,10 @@ function CodeFenceReservedBox({
 }
 
 function CodeFenceWaiting({ pluginId }: { pluginId: string }) {
-  const settledOnce = usePluginFrontendsSettledOnce();
-  const loadFailed = usePluginFrontendLoadFailed();
+  const loadStatus = usePluginFrontendLoadStatus();
   const pluginName = usePluginDisplayName(pluginId);
 
-  if (settledOnce && !loadFailed) {
+  if (loadStatus === "ready") {
     return <CodeFenceOriginal />;
   }
 
@@ -503,7 +502,7 @@ function CodeFenceWaiting({ pluginId }: { pluginId: string }) {
     <div data-code-fence-waiting="">
       <CodeFenceOriginal />
       <p role="status" className="-mt-1 mb-3 text-xs text-muted-foreground">
-        {settledOnce
+        {loadStatus === "failed"
           ? `${pluginName} didn't load.`
           : `Waiting for ${pluginName} to load.`}
       </p>
@@ -663,15 +662,14 @@ export function CodeFenceRendererRegistryProvider({
   remembered?: Readonly<Record<string, RememberedCodeFenceRenderer>>;
   children: ReactNode;
 }) {
-  const settledOnce = usePluginFrontendsSettledOnce();
-  const loadFailed = usePluginFrontendLoadFailed();
+  const loadStatus = usePluginFrontendLoadStatus();
   const [storedRemembered] = useState(() => readRememberedCodeFenceRenderers());
 
   useEffect(() => {
-    if (remembered === undefined && settledOnce && !loadFailed) {
+    if (remembered === undefined && loadStatus === "ready") {
       writeRememberedCodeFenceRenderers(codeFenceRendererWinners(registry));
     }
-  }, [loadFailed, registry, remembered, settledOnce]);
+  }, [loadStatus, registry, remembered]);
 
   return (
     <CodeFenceRendererRegistryContext.Provider value={registry}>

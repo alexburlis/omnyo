@@ -544,6 +544,9 @@ function convertMessage(
           messageSeq: message.messageSeq,
           text: message.text,
           mentions: message.mentions,
+          ...(message.browserAnnotations && {
+            browserAnnotations: message.browserAnnotations,
+          }),
           attachments: toConversationAttachments(message.attachments),
           initiator: message.initiator,
           senderThreadId: message.senderThreadId,
@@ -918,6 +921,9 @@ function convertSteerMessage(
     messageSeq: message.messageSeq,
     text: message.text,
     mentions: message.mentions,
+    ...(message.browserAnnotations && {
+      browserAnnotations: message.browserAnnotations,
+    }),
     attachments: toConversationAttachments(message.attachments),
     initiator: message.initiator,
     senderThreadId: message.senderThreadId,

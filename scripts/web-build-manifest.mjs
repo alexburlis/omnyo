@@ -1,16 +1,9 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  lstat,
-  readFile,
-  readdir,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { lstat, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { promisify } from "node:util";
-import { mapLimit } from "./lib/build-cache.mjs";
+import { atomicWriteFile, mapLimit } from "./lib/build-cache.mjs";
 import { compressAssetBuffers } from "./lib/precompress-worker.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -237,6 +230,19 @@ function dependencyClosure(workspace, rootDirectories, excludedDirectory) {
   return closure;
 }
 
+function webWorkspace(workspace) {
+  const webApp = workspace.byDirectory.get(WEB_APP_DIRECTORY);
+
+  if (webApp === undefined)
+    throw new Error(`Workspace package ${WEB_APP_DIRECTORY} is missing`);
+
+  const webRoots = [...webApp.dependencies]
+    .map((name) => workspace.byName.get(name)?.directory)
+    .filter((directory) => directory !== undefined);
+
+  return { webApp, webRoots };
+}
+
 async function readRootInputs(repoRoot, commit) {
   return parseTreeLines(await git(repoRoot, ["ls-tree", commit])).filter(
     (entry) =>
@@ -257,14 +263,7 @@ export async function runtimeInputPaths({
   ]);
 
   const closure = dependencyClosure(workspace, RUNTIME_ROOT_DIRECTORIES);
-  const webApp = workspace.byDirectory.get(WEB_APP_DIRECTORY);
-
-  if (webApp === undefined)
-    throw new Error(`Workspace package ${WEB_APP_DIRECTORY} is missing`);
-
-  const webRoots = [...webApp.dependencies]
-    .map((name) => workspace.byName.get(name)?.directory)
-    .filter((directory) => directory !== undefined);
+  const { webRoots } = webWorkspace(workspace);
 
   const inputs = {
     packages: [...closure.values()],
@@ -301,14 +300,7 @@ async function computeWebBuildInputSignature({ repoRoot, commit }) {
     ]),
   ]);
 
-  const webApp = workspace.byDirectory.get(WEB_APP_DIRECTORY);
-
-  if (webApp === undefined)
-    throw new Error(`Workspace package ${WEB_APP_DIRECTORY} is missing`);
-
-  const webRoots = [...webApp.dependencies]
-    .map((name) => workspace.byName.get(name)?.directory)
-    .filter((directory) => directory !== undefined);
+  const { webApp, webRoots } = webWorkspace(workspace);
 
   const webClosure = [
     webApp,
@@ -332,9 +324,13 @@ async function computeWebBuildInputSignature({ repoRoot, commit }) {
 
 async function fileExistsRegular(filePath) {
   try {
-    return (await stat(filePath)).isFile();
-  } catch {
-    return false;
+    if (!(await lstat(filePath)).isFile())
+      throw new Error("Expected regular compressed asset at " + filePath);
+
+    return true;
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
   }
 }
 
@@ -376,7 +372,6 @@ export async function restampPackagedWebSourceCommit({
   );
 
   const nextHtmlBytes = Buffer.from(nextHtml, "utf8");
-  await writeFile(htmlPath, nextHtmlBytes);
 
   const [hasBrotli, hasGzip] = await Promise.all([
     fileExistsRegular(`${htmlPath}.br`),
@@ -394,16 +389,18 @@ export async function restampPackagedWebSourceCommit({
     await Promise.all([
       hasBrotli
         ? brotli !== null
-          ? writeFile(`${htmlPath}.br`, brotli)
+          ? atomicWriteFile(`${htmlPath}.br`, brotli)
           : rm(`${htmlPath}.br`, { force: true })
         : Promise.resolve(),
       hasGzip
         ? gzip !== null
-          ? writeFile(`${htmlPath}.gz`, gzip)
+          ? atomicWriteFile(`${htmlPath}.gz`, gzip)
           : rm(`${htmlPath}.gz`, { force: true })
         : Promise.resolve(),
     ]);
   }
+
+  await atomicWriteFile(htmlPath, nextHtmlBytes);
 
   return {
     restamped: true,
@@ -457,6 +454,7 @@ export async function uncommittedBuildInputs({
 
   const pathspecs = [
     WEB_APP_DIRECTORY,
+    ...WEB_APP_BUILD_ROOT_INPUTS,
     ...packages.map((workspacePackage) => workspacePackage.directory),
     ...webPackages.map((workspacePackage) => workspacePackage.directory),
     ...rootInputs.map((entry) => entry.path),

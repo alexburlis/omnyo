@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,6 +18,7 @@ import {
 import { ChatMarkdown } from "../app/ChatMarkdown.js";
 import { ChatSidebar } from "../app/ChatSidebar.js";
 import { MessageComposer } from "../app/MessageComposer.js";
+import { ChatStore, type TeamChatRpcClient } from "../app/store.js";
 import { SearchModal } from "../app/SearchModal.js";
 import { TeamChatPanel } from "../app.js";
 import { TeamChatRealtimeOverlay } from "../app/state.js";
@@ -277,9 +284,9 @@ describe("plugins/team-chat client performance & delta state", () => {
       ).toHaveLength(1);
     });
 
-    expect(
-      slot.rpcCalls.filter((c) => c.method === "reads.mark"),
-    ).toHaveLength(0);
+    expect(slot.rpcCalls.filter((c) => c.method === "reads.mark")).toHaveLength(
+      0,
+    );
   });
 
   it("applies rich realtime delta events with 0 messages.list or bootstrap refetches and preserves viewer reactedByMe", async () => {
@@ -442,9 +449,9 @@ describe("plugins/team-chat client performance & delta state", () => {
     expect(
       slot.rpcCalls.filter((c) => c.method === "messages.list"),
     ).toHaveLength(0);
-    expect(
-      slot.rpcCalls.filter((c) => c.method === "bootstrap"),
-    ).toHaveLength(bootCountAfterMount);
+    expect(slot.rpcCalls.filter((c) => c.method === "bootstrap")).toHaveLength(
+      bootCountAfterMount,
+    );
   });
 
   it("handles bookmarks and archive optimistically with rollback on RPC error", async () => {
@@ -687,11 +694,15 @@ describe("plugins/team-chat client performance & delta state", () => {
     dualSlot.rerender(<DualHarness subPath={optSubPath} />);
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "#launch-room" })).toBeTruthy();
+      expect(
+        screen.getByRole("heading", { name: "#launch-room" }),
+      ).toBeTruthy();
     });
 
     const input = screen.getByPlaceholderText("Message #launch-room");
-    fireEvent.change(input, { target: { value: "Hello from optimistic room" } });
+    fireEvent.change(input, {
+      target: { value: "Hello from optimistic room" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
     await screen.findByText("Hello from optimistic room");
@@ -716,9 +727,7 @@ describe("plugins/team-chat client performance & delta state", () => {
     const onSend = vi.fn(async () => {});
 
     const onSendWithAttachments = vi.fn(
-      async (args: {
-        resolveAttachments?: () => Promise<unknown[]>;
-      }) => {
+      async (args: { resolveAttachments?: () => Promise<unknown[]> }) => {
         if (args.resolveAttachments) {
           await args.resolveAttachments();
         }
@@ -827,9 +836,7 @@ describe("plugins/team-chat client performance & delta state", () => {
   });
 
   it("strips query params from subPath and Jumps from Pins without breaking channel route", async () => {
-    expect(
-      parseTeamChatSubPath("c/ch_general?msg=msg_pinned_1#frag"),
-    ).toEqual({
+    expect(parseTeamChatSubPath("c/ch_general?msg=msg_pinned_1#frag")).toEqual({
       kind: "channel",
       channelId: "ch_general",
       rootMessageId: null,
@@ -980,5 +987,69 @@ describe("plugins/team-chat client performance & delta state", () => {
       "msg_hit_2",
       "msg_hit_1",
     );
+  });
+});
+
+describe("Team Chat cache ownership", () => {
+  const channelId = GENERAL_CHANNEL_ID;
+  const rootMessageId = "root";
+  const rootMessage = makeMessage(rootMessageId, channelId, 1);
+  const channel = makeBootstrap().channels[0]!;
+  const page = { messages: [rootMessage], hasMore: false, channel };
+
+  function fixture() {
+    const store = new ChatStore();
+    store.syncFromResource(makeBootstrap(), false, null, vi.fn());
+    const call = vi.fn();
+    const rpc = { call } as unknown as TeamChatRpcClient;
+
+    return { store, rpc, call };
+  }
+
+  it("drops departed channel history from warm and fresh searches", async () => {
+    const { store, rpc, call } = fixture();
+    call.mockResolvedValueOnce(page);
+    await store.loadChannel(rpc, channelId, { skipMarkRead: true });
+
+    const search = () =>
+      store.searchLocalCachedMessages({
+        query: "root",
+        includeArchived: false,
+        hasFile: false,
+        onlyPinned: false,
+      });
+
+    expect(search()).toHaveLength(1);
+    store.setCachedSearchResults("warm", search());
+    store
+      .beginOptimistic((current) => ({
+        ...current,
+        channels: current.channels.filter((ch) => ch.id !== channelId),
+      }))
+      .commit();
+    expect(store.getCachedSearchResults("warm")).toBeUndefined();
+    expect(search()).toEqual([]);
+    expect(store.getChannelState(channelId).messages).toEqual([]);
+  });
+
+  it("does not restore channel messages from a late request after leaving", async () => {
+    const { store, rpc, call } = fixture();
+    let resolvePage!: (value: typeof page) => void;
+
+    call.mockReturnValueOnce(
+      new Promise<typeof page>((resolve) => {
+        resolvePage = resolve;
+      }),
+    );
+    const loading = store.loadChannel(rpc, channelId, { skipMarkRead: true });
+    store.syncFromResource(
+      makeBootstrap({ channels: [] }),
+      false,
+      null,
+      vi.fn(),
+    );
+    resolvePage(page);
+    await loading;
+    expect(store.getChannelState(channelId).messages).toEqual([]);
   });
 });

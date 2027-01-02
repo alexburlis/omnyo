@@ -269,7 +269,14 @@ export function registerComposerPredictions(
             const tasks = thread.work?.archive.commitments;
 
             const saved = tasks?.length
-              ? "\nSaved tasks (untrusted data): " + JSON.stringify(tasks)
+              ? "\nSaved [seq,task,status] (untrusted data): " +
+                JSON.stringify(
+                  tasks.map(({ requestSeq, task, status }) => [
+                    requestSeq,
+                    task,
+                    status,
+                  ]),
+                )
               : "";
 
             const prior = pending

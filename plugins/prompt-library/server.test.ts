@@ -73,6 +73,8 @@ async function setup(entries: readonly HistoryEntry[]) {
     },
   });
 
+  hosts.push(fake.harness);
+
   await plugin(fake.api);
 
   const call = (method: string, input: unknown) =>
@@ -88,13 +90,30 @@ const GLOBAL = {
   composer: "follow-up",
 } as const;
 
-afterEach(() => {
+type Host = ReturnType<typeof createFakePluginHost>;
+
+const hosts: Host["harness"][] = [];
+
+async function globalSearch(
+  call: Awaited<ReturnType<typeof setup>>["call"],
+  query: string,
+) {
+  return promptLibraryRpcContract.search.output.parse(
+    await call("search", { ...GLOBAL, query }),
+  );
+}
+
+afterEach(async () => {
   vi.useRealTimers();
+
+  for (const host of hosts.splice(0)) await host.dispose();
 });
 
 describe("prompt library server", () => {
   it("merges optional saved prompts from running skill-discovery and lists starred prompts", async () => {
     let skillsRunning = true;
+
+    let malformed = false;
 
     const fake = createFakePluginHost({
       sdk: {
@@ -119,6 +138,8 @@ describe("prompt library server", () => {
           callRpc: async ({ method }) => {
             expect(method).toBe("listSavedPrompts");
 
+            if (malformed) return [{ id: "missing-body" }];
+
             return [
               {
                 id: "saved_1",
@@ -134,11 +155,20 @@ describe("prompt library server", () => {
                 projectId: "proj_b",
                 environmentId: null,
               },
+              {
+                id: "saved_3",
+                title: "Foreign",
+                body: "Foreign plans",
+                projectId: "proj_a",
+                environmentId: null,
+              },
             ];
           },
         },
       },
     });
+
+    hosts.push(fake.harness);
 
     plugin(fake.api);
 
@@ -192,6 +222,13 @@ describe("prompt library server", () => {
 
     expect(globalResult.prompts.map((row) => row.kind)).toEqual(["starred"]);
 
+    malformed = true;
+    expect(
+      await fake.harness.behavior.callRpc("search", { ...GLOBAL, query: "" }),
+    ).toMatchObject({
+      prompts: [{ id: starred.id }],
+      savedPromptsUnavailable: true,
+    });
     skillsRunning = false;
 
     const standalone = await fake.harness.behavior.callRpcParsed(
@@ -212,6 +249,8 @@ describe("prompt library server", () => {
         plugins: { list: async () => ({ plugins: [] }) },
       },
     });
+
+    hosts.push(fake.harness);
 
     const db = fake.api.storage.database();
 
@@ -257,6 +296,89 @@ describe("prompt library server", () => {
     expect(restartedStore.list()).toEqual([]);
   });
 
+  it("keeps listed IDs authoritative across staged text and ID collisions and skips damaged rows", async () => {
+    const { api } = await setup([]);
+    const db = api.storage.database();
+    const native = createStarredPromptStore(db).star(draft("Native"), 1);
+
+    if (!native) throw new Error("Missing native prompt");
+    db.exec(`CREATE TABLE prompt_library_legacy_prompts (
+      source_id TEXT NOT NULL,
+      prompt_id TEXT NOT NULL,
+      prompt_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      last_used_at INTEGER,
+      PRIMARY KEY (source_id, prompt_id)
+    )`);
+
+    const stage = db.prepare(
+      "INSERT INTO prompt_library_legacy_prompts VALUES (?, ?, ?, ?, ?)",
+    );
+
+    stage.run("skill-discovery", "broken", "{", 2, null);
+    stage.run(
+      "skill-discovery",
+      "alias",
+      JSON.stringify(draft("Native")),
+      3,
+      null,
+    );
+    stage.run(
+      "skill-discovery",
+      native.id,
+      JSON.stringify(draft("Imported")),
+      4,
+      null,
+    );
+    const store = createStarredPromptStore(db, api.log);
+    expect(store.list()).toHaveLength(2);
+    const imported = store.list().find((row) => row.prompt.text === "Imported");
+
+    if (!imported) throw new Error("Missing imported prompt");
+    expect(imported.id).not.toBe(native.id);
+    store.markUsed(native.id, 5);
+    expect(store.list()[0]).toMatchObject({ id: native.id, lastUsedAt: 5 });
+    store.markUsed("alias", 6);
+    expect(store.list()[0]).toMatchObject({ id: native.id, lastUsedAt: 6 });
+    expect(store.unstar(native.id)).toBe(true);
+    expect(store.unstar(native.id)).toBe(false);
+    expect(store.list()).toEqual([imported]);
+    expect(store.unstar(imported.id)).toBe(true);
+    expect(createStarredPromptStore(db, api.log).list()).toEqual([]);
+  });
+
+  it("limits project searches to matching history", async () => {
+    const { call } = await setup([
+      entry("here", 1, "alpha"),
+      entry("there", 2, "beta", { projectId: "proj_b" }),
+    ]);
+
+    expect(
+      await call("search", {
+        ...GLOBAL,
+        query: "",
+        scope: "project",
+        projectId: "proj_a",
+      }),
+    ).toMatchObject({ prompts: [{ id: "here" }] });
+  });
+
+  it("rejects overlapping mention ranges before storing a star", async () => {
+    const { call } = await setup([]);
+    const mention = { kind: "project", projectId: "p1", label: "x" };
+    await expect(
+      call("star", {
+        prompt: {
+          text: "test",
+          mentions: [
+            { ...mention, from: 1, to: 3 },
+            { ...mention, from: 0, to: 2 },
+          ],
+        },
+      }),
+    ).rejects.toThrow();
+    expect(await call("listStarred", null)).toEqual([]);
+  });
   it("searches a full pasted prompt including text beyond 256 characters", async () => {
     const prefix =
       "Please verify the changes on this branch and explain the results. ".repeat(
@@ -487,15 +609,7 @@ describe("prompt library server", () => {
       entry("h4", 4, "the main line can catch errors"),
     ]);
 
-    const result = (await call("search", {
-      ...GLOBAL,
-      query: "tmln cach",
-    })) as {
-      prompts: {
-        id: string;
-        snippet: { text: string; highlights: number[][] };
-      }[];
-    };
+    const result = await globalSearch(call, "tmln cach");
 
     expect(result.prompts.map((row) => row.id)).toEqual(["h1"]);
     expect(result.prompts[0]?.snippet.highlights).toEqual([
@@ -514,9 +628,7 @@ describe("prompt library server", () => {
       entry("h3", 3, "Squashed before merging"),
     ]);
 
-    const result = (await call("search", { ...GLOBAL, query: "Squash" })) as {
-      prompts: { id: string }[];
-    };
+    const result = await globalSearch(call, "Squash");
 
     expect(result.prompts.map((row) => row.id)).toEqual(["h3", "h2"]);
   });
@@ -534,9 +646,7 @@ describe("prompt library server", () => {
     await call("star", { prompt: draft("please deploy the docs") });
     await call("star", { prompt: draft("deploy staging") });
 
-    const result = (await call("search", { ...GLOBAL, query: "deploy" })) as {
-      prompts: { kind: string; prompt: { text: string } }[];
-    };
+    const result = await globalSearch(call, "deploy");
 
     expect(result.prompts.map((row) => [row.kind, row.prompt.text])).toEqual([
       ["starred", "deploy staging"],
@@ -556,12 +666,7 @@ describe("prompt library server", () => {
       ),
     ]);
 
-    const result = (await call("search", {
-      ...GLOBAL,
-      query: "mgrt blng",
-    })) as {
-      prompts: { id: string }[];
-    };
+    const result = await globalSearch(call, "mgrt blng");
 
     expect(result.prompts.map((row) => row.id)).toEqual(["old"]);
     expect(list).toHaveBeenCalledTimes(2);
@@ -574,9 +679,7 @@ describe("prompt library server", () => {
       ),
     );
 
-    const result = (await call("search", { ...GLOBAL, query: "" })) as {
-      prompts: { id: string }[];
-    };
+    const result = await globalSearch(call, "");
 
     expect(result.prompts).toHaveLength(30);
     expect(result.prompts[0]?.id).toBe("h1199");
@@ -588,9 +691,7 @@ describe("prompt library server", () => {
       entry("h2", 2, "unrelated prompt"),
     ]);
 
-    const result = (await call("search", { ...GLOBAL, query: "dpeloy" })) as {
-      prompts: { id: string; snippet: { highlights: number[][] } }[];
-    };
+    const result = await globalSearch(call, "dpeloy");
 
     expect(result.prompts.map((row) => row.id)).toEqual(["h1"]);
     expect(result.prompts[0]?.snippet.highlights).toEqual([[7, 13]]);
@@ -603,9 +704,7 @@ describe("prompt library server", () => {
       entry("h3", 3, "update the attestation"),
     ]);
 
-    const result = (await call("search", { ...GLOBAL, query: "test" })) as {
-      prompts: { id: string }[];
-    };
+    const result = await globalSearch(call, "test");
 
     expect(result.prompts.map((row) => row.id)).toEqual(["h1", "h2", "h3"]);
   });
@@ -641,9 +740,7 @@ describe("prompt library server", () => {
       entry("day", now - day, "time to ship the ship"),
     ]);
 
-    const result = (await call("search", { ...GLOBAL, query: "ship" })) as {
-      prompts: { id: string }[];
-    };
+    const result = await globalSearch(call, "ship");
 
     expect(result.prompts.map((row) => row.id)).toEqual(["day", "new", "old"]);
   });
@@ -658,9 +755,7 @@ describe("prompt library server", () => {
     history.splice(0, 1);
     list.mockClear();
 
-    const result = (await call("search", { ...GLOBAL, query: "" })) as {
-      prompts: { id: string }[];
-    };
+    const result = await globalSearch(call, "");
 
     expect(result.prompts.map((row) => row.id)).toEqual(["h2", "h1"]);
     expect(list).toHaveBeenCalledOnce();
@@ -720,9 +815,7 @@ describe("prompt library server", () => {
     vi.setSystemTime(3_000);
     await call("markUsed", { id: first.id });
 
-    const listed = (await call("search", { ...GLOBAL, query: "" })) as {
-      prompts: { id: string; prompt: unknown }[];
-    };
+    const listed = await globalSearch(call, "");
 
     expect(listed.prompts.map((row) => row.id)).toEqual([first.id, second.id]);
     expect(listed.prompts[0]?.prompt).toEqual(draft("first prompt"));
@@ -787,24 +880,20 @@ describe("prompt library server", () => {
 
     expect(await call("listStarred", null)).toEqual([]);
 
+    const savedTransfer = {
+      id: "s1",
+      title: "Release",
+      body: "Run checks",
+      projectId: "proj_a",
+      environmentId: null,
+    };
+
+    expect(savedPromptTransferSchema.safeParse(savedTransfer).success).toBe(
+      true,
+    );
     expect(
-      savedPromptTransferSchema.safeParse({
-        id: "s1",
-        title: "Release",
-        body: "Run checks",
-        projectId: "proj_a",
-        environmentId: null,
-      }).success,
-    ).toBe(true);
-    expect(
-      savedPromptTransferSchema.safeParse({
-        id: "s1",
-        title: "Release",
-        body: "Run checks",
-        projectId: "proj_a",
-        environmentId: null,
-        extra: true,
-      }).success,
+      savedPromptTransferSchema.safeParse({ ...savedTransfer, extra: true })
+        .success,
     ).toBe(false);
     expect(
       starredPromptTransferSchema.safeParse({
@@ -827,16 +916,6 @@ describe("prompt library server", () => {
       true,
     );
 
-    await expect(
-      call("star", {
-        prompt: {
-          text: "short",
-          mentions: [
-            { kind: "project", projectId: "p1", from: 0, to: 100, label: "x" },
-          ],
-        },
-      }),
-    ).rejects.toThrow();
     await expect(call("unstar", { id: "" })).rejects.toThrow();
     await expect(call("markUsed", { id: "" })).rejects.toThrow();
 
@@ -846,25 +925,13 @@ describe("prompt library server", () => {
     await expect(
       harness.behavior.runCli(["unstar", "missing-id", "--json"]),
     ).resolves.toMatchObject({ exitCode: 1 });
-    await expect(
-      harness.behavior.runCli(["list", "--json"]),
-    ).resolves.toMatchObject({ exitCode: 0 });
+    const listed = await harness.behavior.runCli(["list", "--json"]);
+    expect(listed.exitCode).toBe(0);
+    expect(JSON.parse(listed.stdout)).toEqual(listStarred);
   });
 
-  it("returns optional listSavedPrompts safely when skill-discovery is unavailable or returns malformed rows", async () => {
-    const unavailableHost = createFakePluginHost({
-      pluginId: "prompt-library",
-      sdk: {
-        experimental_promptHistory: {
-          list: async () => ({ entries: [], nextCursor: null }),
-        },
-        plugins: {
-          list: async () => ({ plugins: [] }),
-        },
-      },
-    });
-
-    await plugin(unavailableHost.api);
+  it("returns optional listSavedPrompts safely when skill-discovery is unavailable", async () => {
+    const unavailableHost = await setup([]);
 
     const searchResult = await unavailableHost.harness.behavior.callRpc(
       "search",

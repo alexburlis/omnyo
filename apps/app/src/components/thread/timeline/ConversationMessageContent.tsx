@@ -114,6 +114,7 @@ interface ConversationMessageContentBaseProps extends ConversationMessageRowIden
 interface ConversationMessageContentUserProps extends ConversationMessageContentBaseProps {
   role: "user";
   initiator: TimelineUserConversationRow["initiator"];
+  browserAnnotations?: TimelineUserConversationRow["browserAnnotations"];
   mentions: readonly PromptTextMention[];
   onAddToChat?: ThreadTimelineAddToChatHandler;
   onEdit?: () => void;
@@ -172,6 +173,7 @@ interface UserConversationMessageProps {
   attachmentItems: ConversationAttachmentItems;
   pluginActions?: readonly ThreadTimelinePluginMessageAction[];
   initiator: TimelineUserConversationRow["initiator"];
+  browserAnnotations?: TimelineUserConversationRow["browserAnnotations"];
   mentions: readonly PromptTextMention[];
   messageDirectives?: MarkdownMessageDirectives;
   onAddToChat?: ThreadTimelineAddToChatHandler;
@@ -446,11 +448,118 @@ function buildAddToChatAttachments(
   ];
 }
 
+function AnnotatedMessageText({
+  browserAnnotations,
+  ...props
+}: CollapsibleMessageTextProps & {
+  browserAnnotations: NonNullable<
+    TimelineUserConversationRow["browserAnnotations"]
+  >;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const { text, mentions } = props;
+
+  const comments = new Map(
+    browserAnnotations.map((note) => [note.itemId, note.comment]),
+  );
+
+  const notes = [];
+  let start = 0;
+  let end = text.length;
+
+  for (const mention of mentions) {
+    const { resource } = mention;
+
+    if (resource.kind !== "plugin" || resource.pluginId !== "agent-annotations")
+      continue;
+    const comment = comments.get(resource.itemId);
+
+    if (comment === undefined) continue;
+    notes.push({
+      label: resource.label,
+      comment,
+      start: mention.start,
+      end: mention.end,
+      itemId: resource.itemId,
+    });
+    comments.delete(resource.itemId);
+
+    if (
+      text.slice(start, mention.start).trim() === "" &&
+      text.slice(mention.start, mention.end) === "@" + resource.label
+    )
+      start = mention.end;
+  }
+
+  for (let index = notes.length - 1; index >= 0; index--) {
+    const note = notes[index]!;
+
+    if (
+      note.start < start ||
+      text.slice(note.end, end).trim() !== "" ||
+      text.slice(note.start, note.end) !== "@" + note.label
+    )
+      break;
+    end = note.start;
+  }
+
+  if (!notes.length) return <CollapsibleMessageText {...props} />;
+
+  if (notes.length === 1 && text.slice(start, end).trim()) {
+    start = 0;
+    end = text.length;
+  }
+
+  const body = text.slice(start, end);
+
+  return (
+    <>
+      {body.trim() && (
+        <CollapsibleMessageText
+          {...props}
+          text={body}
+          mentions={shiftMentionsToTextRange({
+            mentions,
+            rangeStart: start,
+            rangeEnd: end,
+          })}
+        />
+      )}
+      <ConversationMessageOverflowToggle
+        expanded={expanded}
+        collapsedLabel={
+          notes.length === 1
+            ? "1 browser annotation"
+            : notes.length + " browser annotations"
+        }
+        onToggle={() => setExpanded((value) => !value)}
+      />
+      {expanded && (
+        <ol
+          aria-label="Browser annotations"
+          tabIndex={0}
+          className="mt-1 max-h-[min(24rem,50dvh)] overflow-y-auto overscroll-contain divide-y divide-border-seam text-left [overflow-wrap:anywhere]"
+        >
+          {notes.map((note) => (
+            <li key={note.itemId} className="py-2">
+              <div className="text-xs font-medium text-muted-foreground">
+                {note.label}
+              </div>
+              <div className="whitespace-pre-wrap">{note.comment}</div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
 function UserConversationMessage({
   id,
   addToChatAttachments,
   attachmentItems,
   initiator,
+  browserAnnotations,
   mentions,
   messageDirectives,
   onAddToChat,
@@ -578,6 +687,15 @@ function UserConversationMessage({
 
   const requestLabel = turnRequestLabel(turnRequest);
 
+  const messageProps = {
+    mentions,
+    messageDirectives,
+    resolveMentionLink,
+    linkRouting,
+    text,
+    mutePrefixLength: mutePrefixLength || undefined,
+  };
+
   const actions = pendingVoice
     ? NO_MESSAGE_ACTIONS
     : buildMessageActions({
@@ -627,14 +745,14 @@ function UserConversationMessage({
       }
     >
       {messageText ? (
-        <CollapsibleMessageText
-          mentions={mentions}
-          messageDirectives={messageDirectives}
-          resolveMentionLink={resolveMentionLink}
-          linkRouting={linkRouting}
-          text={text}
-          mutePrefixLength={mutePrefixLength || undefined}
-        />
+        browserAnnotations?.length ? (
+          <AnnotatedMessageText
+            {...messageProps}
+            browserAnnotations={browserAnnotations}
+          />
+        ) : (
+          <CollapsibleMessageText {...messageProps} />
+        )
       ) : pendingVoice ? null : (
         <p className="text-muted-foreground">Sent attachments</p>
       )}
@@ -898,6 +1016,7 @@ export function ConversationMessageContent(
         messageDirectives={messageDirectives}
         pluginActions={props.pluginActions}
         initiator={props.initiator}
+        browserAnnotations={props.browserAnnotations}
         mentions={props.mentions}
         onAddToChat={props.onAddToChat}
         onCopyLink={props.onCopyLink}

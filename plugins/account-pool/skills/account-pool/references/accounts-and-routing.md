@@ -50,8 +50,9 @@ OpenAI endpoints and may fail if that provider contract changes. No checkout,
 purchase, arbitrary authenticated fetch, credential export or account failover
 is available through this interface.
 
-To set up a Claude subscription, select **Claude → Add account** and choose
-**Sign in to Claude** or **Use existing Claude sign-in**. Choose the machine that runs
+To set up a Claude subscription, select **Claude → Add account**. To reuse a
+sign-in, open **More account options → Use existing Claude sign-in**.
+Choose the machine that runs
 your chats. On Linux, run the displayed command in a private shell as the worker
 user, finish Claude Code sign-in, then select **Check sign-in**. Account Usage
 shows limits by machine. The Claude menu has **Add API key** for
@@ -63,9 +64,9 @@ Code sign-in if its pooled subscription was retired.
 Codex `--login` prints a device verification URL, one-time code, session ID,
 and an `account login-poll` command that waits for authorization. The browser
 may be on another machine. In Account Pooler settings, select
-**Codex → Add account → Sign in to Codex**.
+**Codex → Add account**.
 
-Select **Codex → Add account → Add API key** to add an OpenAI API key. The
+Select **Codex → More account options → Add API key** to add an OpenAI API key. The
 pool sends requests for that key to the OpenAI API. OpenAI bills those requests
 to the key's project. Available subscription quota takes priority over paid
 API keys. The model picker lists available general-purpose GPT-5 and GPT-6

@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 
-import { useEffect, useState, type ComponentType } from "react";
+import {
+  useEffect,
+  useState,
+  type ComponentType,
+  type ReactElement,
+} from "react";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderElement,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -39,7 +44,15 @@ import {
   resetPluginFrontendBootStateForTest,
   setPluginFrontendLoadFailed,
 } from "@/lib/plugin-frontend-boot-state";
+import { createDeferredPromise } from "@omnyo/test-helpers";
+import { appQueryClient } from "@/lib/app-query-client";
+import { bootPluginFrontends } from "@/lib/plugin-frontend-lazy";
 import { MarkdownPreview } from "./markdown-preview";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+
+function render(element: ReactElement) {
+  return renderElement(element, { wrapper: TooltipProvider });
+}
 
 const MESSAGE = {
   id: "msg_1",
@@ -705,20 +718,17 @@ describe("a fence whose plugin renderer is still loading", () => {
     ["the column is a different width", true, 420, false],
     ["the renderer only drew it while the reply streamed", false, 600, false],
     ["plugins settled without the renderer", true, 600, true],
-  ])(
-    "shows Omnyo's code block when %s",
-    (_label, finished, width, settled) => {
-      drawOnce(!finished);
-      markPluginFrontendBootStarted();
+  ])("shows Omnyo's code block when %s", (_label, finished, width, settled) => {
+    drawOnce(!finished);
+    markPluginFrontendBootStarted();
 
-      if (settled) markPluginFrontendsSettled();
+    if (settled) markPluginFrontendsSettled();
 
-      const { container } = reopen(width);
+    const { container } = reopen(width);
 
-      expect(container.querySelector("[data-code-fence-reserved]")).toBeNull();
-      expect(container.textContent).toContain("{ pending }");
-    },
-  );
+    expect(container.querySelector("[data-code-fence-reserved]")).toBeNull();
+    expect(container.textContent).toContain("{ pending }");
+  });
 
   it.each([
     ["is still loading", false, false, "Waiting for demo to load."],
@@ -795,6 +805,61 @@ describe("the loading deadline for code fence renderers", () => {
 
   afterEach(() => {
     localStorage.clear();
+  });
+
+  it("preserves a remembered renderer through lazy boot settlement and a late failure", async () => {
+    registerDemoFence();
+    markPluginFrontendsSettled();
+    render(timeline("```ui\n{ first }\n```"));
+    const remembered = rememberedWinners();
+    expect(remembered).toContain("demo-ui");
+    cleanup();
+    resetPluginSlotStoreForTest();
+    resetPluginFrontendBootStateForTest();
+
+    const inventory = createDeferredPromise<Response>();
+    const fetch = vi.fn().mockReturnValueOnce(inventory.promise);
+    vi.stubGlobal("fetch", fetch);
+    vi.useFakeTimers();
+
+    try {
+      render(timeline("```ui\n{ reopened }\n```"));
+      const settled = vi.fn();
+      await act(async () => {
+        void bootPluginFrontends().then(settled);
+        await vi.dynamicImportSettled();
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(settled).toHaveBeenCalledOnce();
+      expect(rememberedWinners()).toBe(remembered);
+      expect(screen.getByRole("status").textContent).toBe(
+        "Waiting for demo to load.",
+      );
+
+      await act(async () => {
+        inventory.resolve(Response.json({}, { status: 503 }));
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(rememberedWinners()).toBe(remembered);
+      expect(screen.getByRole("status").textContent).toBe("demo didn't load.");
+
+      const retry = createDeferredPromise<Response>();
+      fetch.mockReturnValueOnce(retry.promise);
+      await act(async () => {
+        void bootPluginFrontends();
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(rememberedWinners()).toBe(remembered);
+      await act(async () => {
+        retry.resolve(Response.json({ plugins: [] }));
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(rememberedWinners()).toBe("{}");
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      appQueryClient.clear();
+      vi.useRealTimers();
+    }
   });
 
   it("shows the code once the deadline passes, keeps the remembered renderer, and swaps the card in when it arrives", () => {

@@ -146,6 +146,11 @@ export const timelineUserConversationRowSchema =
     maintenance: threadMaintenanceKindSchema.optional(),
     turnRequest: timelineConversationTurnRequestSchema,
     mentions: z.array(promptTextMentionSchema),
+    browserAnnotations: z
+      .array(
+        z.object({ itemId: z.string(), comment: z.string().min(1).max(4000) }),
+      )
+      .optional(),
   });
 
 export type TimelineUserConversationRow = z.infer<

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { useLayoutEffect } from "react";
+import { useRpc } from "@omnyo/plugin-sdk/app";
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 
 const app = await loadPluginApp(() => import("./app"));
@@ -103,6 +105,42 @@ function renderOverflow(overflow: unknown, availableHosts = hosts) {
 }
 
 describe("Concurrency limit settings", () => {
+  it("shows configuration disconnects locally without reporting a terminal RPC failure", async () => {
+    const Settings = app.settingsSections[0]!.component;
+    let call: ReturnType<typeof vi.spyOn> | undefined;
+
+    function Probe() {
+      const rpc = useRpc();
+      useLayoutEffect(() => {
+        const spy = vi.spyOn(rpc, "call");
+        call = spy;
+
+        return () => spy.mockRestore();
+      }, [rpc]);
+
+      return <Settings />;
+    }
+
+    const slot = renderSlot(
+      { component: Probe },
+      {},
+      {
+        rpc: {
+          getConfiguration: () => {
+            throw new TypeError("Failed to fetch");
+          },
+        },
+      },
+    );
+
+    expect((await slot.findByRole("alert")).textContent).toContain(
+      "Failed to fetch",
+    );
+    expect(call).toHaveBeenCalledWith("getConfiguration", null, {
+      handlesConnectionFailure: true,
+    });
+  });
+
   it("keeps legacy routing until the owner switches to an empty trust list", async () => {
     const overflow = { ...overflowOff, enabled: true };
     const slot = renderOverflow(overflow);

@@ -12,8 +12,8 @@ Use `omnyo pool --help` for available commands.
 The pool account list excludes native Claude profiles and Antigravity.
 Check Claude profiles with `omnyo provider claude-profile list --machine <machine>`.
 Account Pooler → Antigravity lists every persistent machine. Check sign-in,
-remaining quota and reset times there. Use Sign in for a connected personal
-machine and let its owner complete Google approval.
+remaining quota and reset times there. Use Add account to select a machine or all
+eligible overflow destinations. Let the owner complete each Google approval.
 The official CLI handles sign-in and requests on that machine.
 
 Codex reset credits are available through `omnyo pool account reset-credits <id> --json`

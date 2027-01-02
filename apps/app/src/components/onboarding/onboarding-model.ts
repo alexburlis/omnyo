@@ -7,13 +7,6 @@ import type {
 
 export type OnboardingMode = "standalone" | "controller-only" | "linked-worker";
 
-export type OnboardingStepStatus =
-  | "idle"
-  | "acting"
-  | "succeeded"
-  | "error"
-  | "auto_skipped";
-
 export type OnboardingStepId =
   | "account"
   | "agent"
@@ -131,7 +124,7 @@ export function onboardingSteps({
 
 export const STORAGE_RETENTION_PLUGIN_ID = "omnyo--storage-retention";
 
-export const ONBOARDING_PLUGIN_GROUPS: readonly {
+const ONBOARDING_PLUGIN_GROUPS: readonly {
   id: string;
   label: string;
   pluginIds: readonly string[];
@@ -200,7 +193,7 @@ export interface OnboardingInstalledPlugin {
   enabled: boolean;
 }
 
-export interface OnboardingPluginGroup<T extends OnboardingInstalledPlugin> {
+interface OnboardingPluginGroup<T extends OnboardingInstalledPlugin> {
   id: string;
   label: string;
   plugins: readonly T[];
@@ -230,7 +223,7 @@ export const SENTRY_PLUGIN_ID = "sentry";
 
 export type OnboardingStarterId = "briefing" | "dependencies";
 
-export interface OnboardingStarter {
+interface OnboardingStarter {
   id: OnboardingStarterId;
   name: string;
   description: string;

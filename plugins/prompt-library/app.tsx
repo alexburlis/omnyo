@@ -7,9 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
-import {
-  Button,
-} from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@/components/ui/hover-reveal";
 import {
   ResourceContextMenu,
@@ -40,6 +38,8 @@ import {
   type StarredPromptRow,
   type promptLibraryRpcContract,
 } from "./contract.js";
+
+import { queryTerms } from "./ranking.js";
 
 const POPUP_ID = "prompt-library";
 
@@ -120,13 +120,17 @@ function scopeStorageKey(pluginId: string, kind: ComposerKind): string {
 }
 
 function readStickyScope(pluginId: string, kind: ComposerKind): PromptScope {
-  const stored = promptScopeSchema.safeParse(
-    window.localStorage.getItem(scopeStorageKey(pluginId, kind)),
-  );
+  try {
+    const stored = promptScopeSchema.safeParse(
+      window.localStorage.getItem(scopeStorageKey(pluginId, kind)),
+    );
 
-  return stored.success && scopesFor(kind).includes(stored.data)
-    ? stored.data
-    : "global";
+    return stored.success && scopesFor(kind).includes(stored.data)
+      ? stored.data
+      : "global";
+  } catch {
+    return "global";
+  }
 }
 
 function scopeTargets(
@@ -223,9 +227,7 @@ function PromptLibraryPopup() {
   const targets = scopeTargets(composer.scope, context.projectId);
 
   const availableScopes = scopesFor(kind).filter(
-    (scope) =>
-      (scope !== "thread" || targets.threadId !== null) &&
-      (scope !== "project" || targets.projectId !== null),
+    (scope) => scope !== "project" || targets.projectId !== null,
   );
 
   const [query, setQuery] = useState("");
@@ -238,20 +240,28 @@ function PromptLibraryPopup() {
     ? preferredScope
     : "global";
 
+  const cacheKey = promptSearchCacheKey({
+    kind,
+    scope,
+    projectId: targets.projectId,
+    threadId: targets.threadId,
+    query,
+  });
+
   const [result, setResult] = useState<SearchResult | null>(() =>
-    readCachedPromptSearch(
-      rpc,
-      promptSearchCacheKey({
-        kind,
-        scope,
-        projectId: targets.projectId,
-        threadId: targets.threadId,
-        query,
-      }),
-    ),
+    readCachedPromptSearch(rpc, cacheKey),
   );
 
-  const [error, setError] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const error =
+    searchError ??
+    actionError ??
+    (result?.savedPromptsUnavailable
+      ? "Saved prompts are unavailable. These results are incomplete."
+      : null);
+
   const [reloadCount, setReloadCount] = useState(0);
   const [isSlowSearch, setIsSlowSearch] = useState(false);
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
@@ -262,9 +272,8 @@ function PromptLibraryPopup() {
   const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
   const handledReloadRef = useRef(0);
   const mutationGenRef = useRef(0);
-  const inFlightMutationsRef = useRef(0);
+  const pendingChanges = useRef(new Map<string, Promise<string | null>>());
   const pendingStarIdsRef = useRef(new Map<string, Promise<string | null>>());
-  const cancelledOptimisticStarsRef = useRef(new Set<string>());
 
   useEffect(() => {
     const root = rootRef.current;
@@ -282,14 +291,6 @@ function PromptLibraryPopup() {
   }, []);
 
   useEffect(() => {
-    const cacheKey = promptSearchCacheKey({
-      kind,
-      scope,
-      projectId: targets.projectId,
-      threadId: targets.threadId,
-      query,
-    });
-
     const isForcedReload = reloadCount !== handledReloadRef.current;
     handledReloadRef.current = reloadCount;
 
@@ -298,7 +299,7 @@ function PromptLibraryPopup() {
 
       if (cached !== null) {
         setResult(cached);
-        setError(null);
+        setSearchError(null);
         setIsSlowSearch(false);
 
         return;
@@ -320,10 +321,13 @@ function PromptLibraryPopup() {
 
     const handle = window.setTimeout(
       async () => {
-        setError(null);
+        setSearchError(null);
         slow = window.setTimeout(() => setIsSlowSearch(true), SLOW_SEARCH_MS);
         timeout = window.setTimeout(
-          () => finish(() => setError("Loading prompts timed out. Try again.")),
+          () =>
+            finish(() =>
+              setSearchError("Loading prompts timed out. Try again."),
+            ),
           SEARCH_TIMEOUT_MS,
         );
 
@@ -338,6 +342,8 @@ function PromptLibraryPopup() {
             composer: kind,
           });
 
+          if (!pending) return;
+
           if (mutationGenRef.current !== startedGen) {
             finish(() => {});
 
@@ -345,14 +351,31 @@ function PromptLibraryPopup() {
           }
 
           const settled = { ...next, query };
-          const map = promptSearchCache.get(rpc) ?? new Map();
-          map.set(cacheKey, { result: settled, fetchedAt: Date.now() });
-          promptSearchCache.set(rpc, map);
 
-          finish(() => setResult(settled));
+          if (!next.savedPromptsUnavailable) {
+            const map =
+              promptSearchCache.get(rpc) ??
+              new Map<string, { result: SearchResult; fetchedAt: number }>();
+
+            const fetchedAt = Date.now();
+
+            for (const [key, entry] of map)
+              if (fetchedAt - entry.fetchedAt >= PROMPT_SEARCH_CACHE_TTL_MS)
+                map.delete(key);
+            map.set(cacheKey, { result: settled, fetchedAt });
+            promptSearchCache.set(rpc, map);
+          }
+
+          finish(() => {
+            if (pendingChanges.current.size === 0)
+              pendingStarIdsRef.current.clear();
+            setResult(settled);
+          });
         } catch (cause: unknown) {
           finish(() =>
-            setError(cause instanceof Error ? cause.message : String(cause)),
+            setSearchError(
+              cause instanceof Error ? cause.message : String(cause),
+            ),
           );
         }
       },
@@ -366,6 +389,7 @@ function PromptLibraryPopup() {
       window.clearTimeout(slow);
     };
   }, [
+    cacheKey,
     kind,
     query,
     reloadCount,
@@ -375,17 +399,17 @@ function PromptLibraryPopup() {
     targets.threadId,
   ]);
 
-  const draftText = composer.draft.text.trim();
+  const draftText = composer.draft.text;
 
   const draftIsStarred =
     result?.prompts.some(
-      (row) => row.kind === "starred" && row.prompt.text.trim() === draftText,
+      (row) => row.kind === "starred" && row.prompt.text === draftText,
     ) ?? false;
 
-  const ranked = result !== null && result.query.trim().length > 0;
+  const ranked = result !== null && queryTerms(result.query).length > 0;
 
   const rows: Row[] = [
-    ...(draftText.length > 0 && !draftIsStarred && query.length === 0
+    ...(draftText.trim().length > 0 && !draftIsStarred && query.length === 0
       ? [{ kind: "star-draft", key: "star-draft" } as const]
       : []),
     ...(result?.prompts ?? []).map((row): Row => {
@@ -425,32 +449,60 @@ function PromptLibraryPopup() {
   };
 
   const changeScope = (next: PromptScope) => {
+    if (next === scope) return;
+    setPreviewKey(null);
+    setResult(null);
     setPreferredScope(next);
     setHighlightedKey(null);
-    window.localStorage.setItem(scopeStorageKey(pluginId, kind), next);
+
+    try {
+      window.localStorage.setItem(scopeStorageKey(pluginId, kind), next);
+    } catch {
+      setActionError(
+        "Scope changed for this session. Could not save your preference.",
+      );
+    }
   };
+
+  function changeStar(text: string, write: () => Promise<string | null>) {
+    setActionError(null);
+    promptSearchCache.delete(rpc);
+    const pending = pendingChanges.current;
+    const previous = pending.get(text);
+
+    const request = (previous ? previous.then(write) : write())
+      .catch((cause: unknown) => {
+        setActionError(cause instanceof Error ? cause.message : String(cause));
+
+        return null;
+      })
+      .finally(() => {
+        if (pending.get(text) !== request) return;
+        pending.delete(text);
+
+        if (pending.size === 0) reload();
+      });
+
+    pending.set(text, request);
+
+    return request;
+  }
 
   const starPrompt = ({ text, mentions }: ComposerDraft) => {
     const gen = (mutationGenRef.current += 1);
-    inFlightMutationsRef.current += 1;
     const optimisticId = `optimistic_star_${gen}`;
-    const trimmed = text.trim();
     const snapshot = result;
-    setError(null);
 
     if (snapshot !== null) {
-      promptSearchCache.delete(rpc);
-
       const updated = snapshot.prompts.map((entry) =>
         (entry.kind === "recent" || entry.kind === "saved") &&
-        entry.prompt.text.trim() === trimmed
+        entry.prompt.text === text
           ? { ...entry, starredId: optimisticId }
           : entry,
       );
 
       const hasStarred = updated.some(
-        (entry) =>
-          entry.kind === "starred" && entry.prompt.text.trim() === trimmed,
+        (entry) => entry.kind === "starred" && entry.prompt.text === text,
       );
 
       const prompts =
@@ -471,52 +523,19 @@ function PromptLibraryPopup() {
       setResult({ ...snapshot, prompts });
     }
 
-    const starRequest = rpc
-      .call("star", { prompt: { text, mentions } })
-      .then(
-        ({ id }) => {
-          if (cancelledOptimisticStarsRef.current.delete(optimisticId)) {
-            return rpc.call("unstar", { id }).then(() => id);
-          }
-
-          if (inFlightMutationsRef.current === 1) {
-            reload();
-          }
-
-          return id;
-        },
-        (cause: unknown) => {
-          cancelledOptimisticStarsRef.current.delete(optimisticId);
-
-          if (mutationGenRef.current === gen) {
-            setResult(snapshot);
-          }
-
-          setError(cause instanceof Error ? cause.message : String(cause));
-
-          return null;
-        },
-      )
-      .finally(() => {
-        pendingStarIdsRef.current.delete(optimisticId);
-        inFlightMutationsRef.current = Math.max(
-          0,
-          inFlightMutationsRef.current - 1,
-        );
-      });
+    const starRequest = changeStar(
+      text,
+      async () => (await rpc.call("star", { prompt: { text, mentions } })).id,
+    );
 
     pendingStarIdsRef.current.set(optimisticId, starRequest);
   };
 
-  const unstar = (id: string) => {
-    const gen = (mutationGenRef.current += 1);
-    inFlightMutationsRef.current += 1;
+  const unstar = (id: string, text: string) => {
+    mutationGenRef.current += 1;
     const snapshot = result;
-    setError(null);
 
     if (snapshot !== null) {
-      promptSearchCache.delete(rpc);
-
       const hasDuplicatePrompt = (targetText: string) =>
         snapshot.prompts.some(
           (entry) =>
@@ -557,47 +576,23 @@ function PromptLibraryPopup() {
       setResult({ ...snapshot, prompts });
     }
 
-    if (pendingStarIdsRef.current.has(id)) {
-      cancelledOptimisticStarsRef.current.add(id);
-      inFlightMutationsRef.current = Math.max(
-        0,
-        inFlightMutationsRef.current - 1,
-      );
+    const pending = pendingStarIdsRef.current.get(id);
+    void changeStar(text, async () => {
+      const realId = pending ? await pending : id;
 
-      return;
-    }
+      if (realId !== null) await rpc.call("unstar", { id: realId });
 
-    void rpc
-      .call("unstar", { id })
-      .then(
-        () => {
-          if (inFlightMutationsRef.current === 1) {
-            reload();
-          }
-        },
-        (cause: unknown) => {
-          if (mutationGenRef.current === gen) {
-            setResult(snapshot);
-          }
-
-          setError(cause instanceof Error ? cause.message : String(cause));
-        },
-      )
-      .finally(() => {
-        inFlightMutationsRef.current = Math.max(
-          0,
-          inFlightMutationsRef.current - 1,
-        );
-      });
+      return null;
+    });
   };
 
   const toggleStar = (row: Row) => {
     if (row.kind === "star-draft") {
       starPrompt(composer.draft);
     } else if (row.kind === "starred") {
-      unstar(row.row.id);
+      unstar(row.row.id, row.row.prompt.text);
     } else if (row.row.starredId !== null) {
-      unstar(row.row.starredId);
+      unstar(row.row.starredId, row.row.prompt.text);
     } else {
       starPrompt(row.row.prompt);
     }
@@ -625,7 +620,14 @@ function PromptLibraryPopup() {
     }
 
     if (row.kind === "starred") {
-      void rpc.call("markUsed", { id: row.row.id }).catch(() => {});
+      const id = row.row.id;
+      void (pendingStarIdsRef.current.get(id) ?? Promise.resolve(id))
+        .then((realId) =>
+          realId === null ? null : rpc.call("markUsed", { id: realId }),
+        )
+        .catch(() =>
+          setActionError("Could not save when this prompt was last used."),
+        );
     }
 
     insertPrompt(row.row.prompt);
@@ -642,12 +644,13 @@ function PromptLibraryPopup() {
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    const row = rows[activeIndex];
+    if (event.nativeEvent.isComposing) return;
+    const row = previewRow ?? activeRow;
 
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
 
-      if (rows.length === 0) return;
+      if (rows.length === 0 || (!twoPane && previewRow !== undefined)) return;
       const step = event.key === "ArrowDown" ? 1 : -1;
       const next = rows[(activeIndex + step + rows.length) % rows.length];
 
@@ -665,6 +668,7 @@ function PromptLibraryPopup() {
         composer.experimental_closePopup();
       }
     } else if (event.key === "Tab") {
+      if (error !== null || availableScopes.length === 1) return;
       event.preventDefault();
       const index = availableScopes.indexOf(scope);
       const step = event.shiftKey ? -1 : 1;
@@ -713,6 +717,19 @@ function PromptLibraryPopup() {
     const promptText =
       row.kind === "star-draft" ? composer.draft.text : row.row.prompt.text;
 
+    const copyItem: ResourceOverflowMenuItem = {
+      label: row.kind === "star-draft" ? "Copy draft" : "Copy prompt",
+      icon: "Copy",
+      onSelect: () => {
+        void experimental_copyToClipboard({ text: promptText }).then(
+          (copied) => {
+            if (!copied) setActionError("Could not copy to the clipboard.");
+          },
+          () => setActionError("Could not copy to the clipboard."),
+        );
+      },
+    };
+
     const menuItems: ResourceOverflowMenuItem[] =
       row.kind === "star-draft"
         ? [
@@ -721,12 +738,7 @@ function PromptLibraryPopup() {
               icon: "Star",
               onSelect: () => activate(row),
             },
-            {
-              label: "Copy draft",
-              icon: "Copy",
-              onSelect: () =>
-                void experimental_copyToClipboard({ text: promptText }),
-            },
+            copyItem,
           ]
         : [
             {
@@ -743,12 +755,7 @@ function PromptLibraryPopup() {
                     onSelect: () => choose(row),
                   },
                 ]),
-            {
-              label: "Copy prompt",
-              icon: "Copy",
-              onSelect: () =>
-                void experimental_copyToClipboard({ text: promptText }),
-            },
+            copyItem,
             { kind: "separator" as const },
             {
               label: starred ? "Unstar" : "Star",
@@ -832,17 +839,7 @@ function PromptLibraryPopup() {
     );
   };
 
-  const starredStart = ranked
-    ? -1
-    : rows.findIndex((row) => row.kind === "starred");
-
-  const savedStart = ranked
-    ? -1
-    : rows.findIndex((row) => row.kind === "saved");
-
-  const recentStart = ranked
-    ? -1
-    : rows.findIndex((row) => row.kind === "recent");
+  const sectionNames = { starred: "Starred", saved: "Saved", recent: "Recent" };
 
   const renderPreview = (row: Row) => {
     const starred = isStarred(row);
@@ -938,10 +935,11 @@ function PromptLibraryPopup() {
         <input
           autoFocus
           aria-label="Search prompts"
-          aria-controls="prompt-library-results"
+          aria-controls={showList ? "prompt-library-results" : undefined}
           placeholder="Search prompts"
           value={query}
           onChange={(event) => {
+            setPreviewKey(null);
             setQuery(event.target.value);
             setHighlightedKey(null);
           }}
@@ -988,9 +986,12 @@ function PromptLibraryPopup() {
             variant="soft"
             size="xs"
             onMouseDown={(event) => event.preventDefault()}
-            onClick={reload}
+            onClick={() => {
+              setActionError(null);
+              reload();
+            }}
           >
-            Retry
+            {searchError === null ? "Refresh" : "Retry"}
           </Button>
         </div>
       ) : null}
@@ -1040,14 +1041,10 @@ function PromptLibraryPopup() {
             ) : (
               rows.map((row, index) => (
                 <Fragment key={row.key}>
-                  {index === starredStart ? (
-                    <SectionHeader>Starred</SectionHeader>
-                  ) : null}
-                  {index === savedStart ? (
-                    <SectionHeader>Saved</SectionHeader>
-                  ) : null}
-                  {index === recentStart ? (
-                    <SectionHeader>Recent</SectionHeader>
+                  {!ranked &&
+                  row.kind !== "star-draft" &&
+                  rows[index - 1]?.kind !== row.kind ? (
+                    <SectionHeader>{sectionNames[row.kind]}</SectionHeader>
                   ) : null}
                   {renderRow(row, index)}
                 </Fragment>
@@ -1062,6 +1059,14 @@ function PromptLibraryPopup() {
 }
 
 export default definePluginApp((app) => {
+  const openPrompt = ({
+    composer,
+  }: {
+    composer: ReturnType<typeof useComposer>;
+  }) => {
+    composer.experimental_openPopup(POPUP_ID);
+  };
+
   app.composer.customize({
     id: POPUP_ID,
     experimental_popups: [
@@ -1072,9 +1077,7 @@ export default definePluginApp((app) => {
         id: "open",
         label: "Prompts…",
         icon: "Clock",
-        run: ({ composer }) => {
-          composer.experimental_openPopup(POPUP_ID);
-        },
+        run: openPrompt,
       },
     ],
   });
@@ -1082,8 +1085,6 @@ export default definePluginApp((app) => {
     id: "search-prompts",
     title: "Search prompts",
     defaultShortcut: { key: "r", control: true },
-    run: ({ composer }) => {
-      composer.experimental_openPopup(POPUP_ID);
-    },
+    run: openPrompt,
   });
 });

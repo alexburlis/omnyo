@@ -1,4 +1,4 @@
-import { readCachedCanvasViewer } from "./shared-rpc";
+import { readCachedCanvasViewer, readProjectActions } from "./shared-rpc";
 import { LOCAL_OWNER } from "../access-contract";
 import { useCanvasViewer } from "./access-data";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -205,7 +205,7 @@ function useProjectActions({
     const batches: Array<Promise<ActionRow[]>> = [];
 
     for (let index = 0; index < ids.length; index += 200)
-      batches.push(rpc.call("project.actions", { threadIds: ids.slice(index, index + 200) }));
+      batches.push(readProjectActions(rpc, ids.slice(index, index + 200)));
 
     return (await Promise.all(batches)).flat();
   }, [rpc, ids, owner]);

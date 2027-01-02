@@ -636,7 +636,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     Array<{ dispose(): void }>
   >();
 
-  const withLifecycleLock = createKeyedLock<string>();
+  const serializeLifecycle = createKeyedLock<string>();
   const withArtifactLock = createKeyedLock<string>();
   const withPluginOperationLock = createKeyedLock<string>();
   const loadAttempts = new Map<string, AbortController>();
@@ -1051,6 +1051,31 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
         .filter((part): part is string => part !== null && part !== undefined)
         .join("; ") || null,
     );
+  }
+
+  function withLifecycleLock<T>(
+    id: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    return serializeLifecycle(id, async () => {
+      const before = statuses.get(id);
+
+      try {
+        return await operation();
+      } catch (error) {
+        const current = statuses.get(id);
+
+        if (
+          current !== before &&
+          current?.status === "starting" &&
+          !loaded.has(id)
+        ) {
+          setStatus(id, "error");
+        }
+
+        throw error;
+      }
+    });
   }
 
   function getStatus(row: Pick<InstalledPluginRow, "id" | "enabled">): {
@@ -3085,7 +3110,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     const held = await heldDetail(row);
 
     if (held !== null) {
-      await disposeOne(row.id);
+      await disposeOne(row.id, "stop");
       await populateIdentity(row, attempt);
       setStatus(row.id, "disabled", held);
       logger.warn(`plugin ${row.id} not loaded (held): ${held}`);
@@ -3094,7 +3119,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     }
 
     if (isSuppressedBySafeMode(row)) {
-      await disposeOne(row.id);
+      await disposeOne(row.id, "stop");
       await populateIdentity(row, attempt);
 
       if ((hungServices.get(row.id)?.size ?? 0) === 0) {
@@ -3108,7 +3133,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     await populateIdentity(row, attempt);
 
     if (!row.enabled) {
-      await disposeOne(row.id);
+      await disposeOne(row.id, "stop");
       setStatus(row.id, "disabled");
 
       return null;
@@ -3824,18 +3849,14 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     return id === "tasks" || id === "workspace-github";
   }
 
-  async function disposeOne(id: string, strict = false): Promise<void> {
-    await disposeLoaded(id, "stop", strict);
-  }
-
   async function disposeForReplacement(id: string): Promise<void> {
-    await disposeLoaded(id, "replace", false);
+    await disposeOne(id, "replace");
   }
 
-  async function disposeLoaded(
+  async function disposeOne(
     id: string,
-    hostWorker: "stop" | "replace",
-    strict: boolean,
+    intent: "stop" | "restart" | "replace" = "restart",
+    strict = false,
   ): Promise<void> {
     pendingReloads.delete(id);
     disposeUnavailableProviderRegistrations(id);
@@ -3849,7 +3870,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     loaded.delete(id);
 
-    if (hostWorker === "replace") setStatus(id, "starting");
+    if (intent !== "stop") setStatus(id, "starting");
 
     if (!shuttingDown && isEvidenceSource(id)) notifyBotSuggestions(deps.hub);
     clearPluginThreadEventsSlots(plugin);
@@ -3862,7 +3883,11 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       );
     }
 
-    await disposePluginInstance(plugin, hostWorker, strict);
+    await disposePluginInstance(
+      plugin,
+      intent === "replace" ? "replace" : "stop",
+      strict,
+    );
     releaseMutableRoots(plugin.moduleRootUrls);
     hostArtifacts.delete(id);
     deps.sharedPorts?.clearDeclarationsForOwner(id);
@@ -3879,7 +3904,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     ]);
 
     for (const id of pluginIds) {
-      await withLifecycleLock(id, () => disposeOne(id));
+      await withLifecycleLock(id, () => disposeOne(id, "stop"));
     }
 
     threadEventsSlots.clear();

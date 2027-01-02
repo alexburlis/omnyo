@@ -379,6 +379,53 @@ describe("createUserShellPathResolver", () => {
     ]);
   });
 
+  it("pins fallback login mode after startup interactive probe fails and refreshes only fallback", async () => {
+    const fallbackPath = "/home/me/.local/bin:/usr/bin";
+    const updatedFallbackPath = "/opt/homebrew/bin:/usr/bin";
+
+    const fakeSpawn = createFakeShellEnvSpawn({
+      results: [
+        createShellEnvSpawnResult({
+          status: 1,
+          stderr: "interactive shell timed out",
+        }),
+        createShellEnvSpawnResult({
+          stdout: createMarkedShellEnvOutput(fallbackPath),
+        }),
+        createShellEnvSpawnResult({
+          stdout: createMarkedShellEnvOutput(fallbackPath),
+        }),
+        createShellEnvSpawnResult({
+          status: 1,
+          stderr: "transient fallback failure",
+        }),
+        createShellEnvSpawnResult({
+          stdout: createMarkedShellEnvOutput(updatedFallbackPath),
+        }),
+      ],
+    });
+
+    const resolvePath = createUserShellPathResolver({
+      accountShell: "/bin/zsh",
+      env: { PATH: "/usr/bin" },
+      platform: "darwin",
+      spawnUserShellEnv: fakeSpawn.spawn,
+    });
+
+    await expect(resolvePath()).resolves.toBe(fallbackPath);
+    await expect(resolvePath()).resolves.toBe(fallbackPath);
+    await expect(resolvePath()).resolves.toBe(fallbackPath);
+    await expect(resolvePath()).resolves.toBe(updatedFallbackPath);
+
+    expect(fakeSpawn.calls.map((call) => call.args[0])).toEqual([
+      "-ilc",
+      "-lc",
+      "-lc",
+      "-lc",
+      "-lc",
+    ]);
+  });
+
   it("uses plain login mode for sh-compatible fallback shells", async () => {
     const fakeSpawn = createFakeShellEnvSpawn({
       results: [

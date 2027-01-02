@@ -162,22 +162,23 @@ async function deliverEntry(
     throw new Error("A waiting message has no chat to go to");
   }
 
+  const message = {
+    ...entry.action.message,
+    input: withUploadedPaths(entry.action.message.input, pathByToken),
+  };
+
   const receipt = await deps.transport.submit({
     version: SUBMISSION_CONTRACT_VERSION,
     submissionId: entry.submissionId,
     storeId: args.storeId,
-    action: {
-      kind: "thread-message",
-      threadId: args.threadId,
-      message: {
-        ...entry.action.message,
-        input: withUploadedPaths(entry.action.message.input, pathByToken),
-      },
-    },
+    action: { kind: "thread-message", threadId: args.threadId, message },
     attachments,
   });
 
-  return { entry: deliveredEntry, receipt };
+  return {
+    entry: { ...deliveredEntry, action: { ...entry.action, message } },
+    receipt,
+  };
 }
 
 export async function drainSendOutbox(

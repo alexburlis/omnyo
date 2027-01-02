@@ -71,8 +71,9 @@ Slot props contracts (versioned, additive-only):
 - `homepageSection` → `{ projectId: string | null }` (project in view on
   the compose surface). Registration: `{ id, title, component }`.
 - `settingsSection` has no required props. Only Account Pooler’s accounts section
-  receives the optional `experimental_AntigravitySignIn` component for embedding
-  the app’s Google sign-in flow. Each section appears on the
+  receives the optional `experimental_AntigravityAccountDialog` to choose machines
+  and approve sign-in. Existing versions can still embed the app’s Google sign-in
+  flow with `experimental_AntigravitySignIn`. Each section appears on the
   plugin detail page below the host-rendered declarative settings
   form for running, needs-configuration, and degraded plugins. Registration:
   `{ id, title?, description?, component }`; `title` is an optional host-rendered
@@ -157,7 +158,7 @@ Slot props contracts (versioned, additive-only):
   safety before calling the owner validator. From any component of the same
   plugin on that page, call
   `experimental_useAppPanel().openFixedTab({ surface: { kind: "current" }, tab,
-target? })`. Inside the fixed-tab component,
+  target? })`. Inside the fixed-tab component,
   `experimental_useFixedTabTarget(tab)` returns `{ sequence, target, clear }`
   after validation. The per-tab target survives inactive-tab, closed-panel,
   and route remounts for the current app session; call `clear()` when the tab
@@ -260,14 +261,14 @@ target? })`. Inside the fixed-tab component,
   disabled. Experimental: see `docs/api_to_audit.md`.
 - `experimental_sidebarEntry` → no component; the host draws the row.
   `ExperimentalSidebarEntryRegistration` takes `{ id, title, icon, panel,
-tooltip, useStatus? }`. The host draws one labeled row directly under "New
+  tooltip, useStatus? }`. The host draws one labeled row directly under "New
   chat" and above the chat list, in every sidebar scope and in the phone
   drawer, outside the scrolling list and outside replacement chat lists.
   `panel` is the `id` of one of the plugin's own `navPanel` registrations; the
   row opens it and that page gets no rail icon. `useStatus()` runs inside the
   plugin's contexts and crash boundary and returns `null` while loading or
   `ExperimentalSidebarEntryStatus` `{ dot: "attention" | "failed" | null,
-tooltip: string | null, state: "paused" | "error" | null }`. The row shows a
+  tooltip: string | null, state: "paused" | "error" | null }`. The row shows a
   dot, never a number; a throw shows a muted "!" and keeps the label. Only the
   first enabled plugin's entry shows. Experimental: see `docs/api_to_audit.md`.
 - `experimental_threadCompanion` → `{ threadId, projectId, placement, experimental_panel? }`.
@@ -317,7 +318,7 @@ tooltip: string | null, state: "paused" | "error" | null }`. The row shows a
   this includes links clicked in rendered markdown, the file picker, and
   `omnyo thread open`. `source` is
   `{ kind: "workspace" | "host" | "thread-storage", threadId, environmentId,
-projectId, experimental_hostId? }` (nullable fields). The optional host ID
+  projectId, experimental_hostId? }` (nullable fields). The optional host ID
   selects a project-backed workspace host and persists in opener-tab parameters.
   The `path` follows the source (workspace:
   worktree-relative; host: absolute; thread-storage: storage-relative).
@@ -479,7 +480,8 @@ The component receives:
 
 ```ts
 type PluginSidebarScope =
-  { kind: "inbox" } | { kind: "project"; projectId: string };
+  | { kind: "inbox" }
+  | { kind: "project"; projectId: string };
 
 interface PluginThreadListProps {
   activeThreadId: string | null;

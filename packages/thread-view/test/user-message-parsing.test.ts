@@ -1,8 +1,10 @@
+import { timelineUserConversationRowSchema } from "@omnyo/server-contract";
 import { describe, expect, it } from "vitest";
 import { turnScope, type PromptTextMention } from "@omnyo/domain";
 import {
   createTimelineEventFactory,
   decodeThreadEventRow,
+  renderTimelineFixture,
   type TimelineEventFactory,
 } from "./timeline-test-harness.js";
 import type { BuildEventProjectionMessagesOptions } from "../src/event-projection-types.js";
@@ -121,6 +123,105 @@ describe("user message parsing", () => {
       ],
     });
   });
+  it("projects only matched browser comments from saved grouped requests, in mention order", () => {
+    const factory = createTimelineEventFactory({ threadId: "thread-1" });
+
+    const notes = Array.from({ length: 47 }, (_, i) => {
+      const label = String(i + 1) + ". button";
+      const text = "@" + label;
+      const itemId = "annotation:rev-" + i;
+      const comment = "Change " + i + "\nNext line <b>literal</b>";
+
+      const visible = {
+        type: "text" as const,
+        text,
+        mentions: [
+          {
+            start: 0,
+            end: text.length,
+            resource: {
+              kind: "plugin" as const,
+              pluginId: "agent-annotations",
+              itemId,
+              label,
+            },
+          },
+        ],
+      };
+
+      const context = {
+        type: "text" as const,
+        visibility: "agent-only" as const,
+        mentions: [],
+        text:
+          "Context for @" +
+          label +
+          ' (resolved by plugin "agent-annotations"):\n\n# Browser annotation ' +
+          (i + 1) +
+          '\n\nThe user selected an element on "Private" (https://private.test) and commented on it.\n\n## Comment\n\n' +
+          comment +
+          "\n\n## Element\n\n- Element: " +
+          "\x60button\x60\n- Selector: \x60#private\x60\n- Box: private",
+      };
+
+      return { visible, context, expected: { itemId, comment } };
+    });
+
+    const first = notes.map((note) => note.visible);
+
+    const last = [
+      { type: "text" as const, text: "Second", mentions: [] },
+      ...notes.map((note) => note.context),
+    ];
+
+    const { rows } = renderTimelineFixture({
+      projectionOptions: { threadStatus: "active", turnMessageDetail: "full" },
+      events: [
+        factory.clientTurnRequested({
+          text: "",
+          input: [...first, ...last],
+          inputGroups: [first, last],
+        }),
+      ],
+    });
+
+    const users = rows
+      .filter((row) => row.kind === "conversation" && row.role === "user")
+      .map((row) => timelineUserConversationRowSchema.parse(row));
+
+    expect(users).toHaveLength(2);
+    expect(users[0]).toMatchObject({
+      browserAnnotations: notes.map((note) => note.expected),
+    });
+    expect(users[1]).not.toHaveProperty("browserAnnotations");
+    expect(JSON.stringify(users)).not.toContain("private");
+    expect(users[0]!.text).not.toContain("Change");
+
+    const { visible, context } = notes[0]!;
+
+    for (const text of [
+      context.text.replace("agent-annotations", "other-plugin"),
+      context.text.replace("1. button", "2. button"),
+      context.text.split("## Element")[0]!,
+      context.text.replace("## Comment", "## Metadata"),
+    ]) {
+      const { event, meta } = decodeThreadEventRow(
+        factory.clientTurnRequested({
+          text: visible.text,
+          input: [visible, { ...context, text }],
+        }),
+      );
+
+      expect(
+        parseUsersFromClientRequest({
+          decoded: event,
+          meta,
+          options: standardProjectionOptions,
+        })[0],
+      ).not.toHaveProperty("browserAnnotations");
+    }
+  });
+
   it("omits agent-only prompt input parts from timeline text and attachments", () => {
     const parsed = parsePromptInput([
       {

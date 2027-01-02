@@ -20,6 +20,7 @@ import {
 } from "./preferences.js";
 import type { PushSubscriptionStore } from "./subscriptions.js";
 import {
+  isThreadNotFoundError,
   isThreadNotificationStale,
   loadThreadNotificationSnapshot,
   staleKindsForSnapshot,
@@ -656,6 +657,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
   const scanningQuestions = new Set<string>();
   const rescanQuestions = new Set<string>();
   const held = new Map<string, ThreadPush>();
+  const heldRetry = new WeakMap<ThreadPush, { after: number; delay: number }>();
   const deliveredMobile = new Map<string, DeliveredMobileRecord>();
   let deliveredMobileReady: Promise<void> = Promise.resolve();
 
@@ -1079,8 +1081,9 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
     try {
       thread = await api.sdk.threads.get({ threadId });
-    } catch {
-      return null;
+    } catch (error) {
+      if (isThreadNotFoundError(error)) return null;
+      throw error;
     }
 
     if (
@@ -1165,6 +1168,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       const until = Math.max(
         activeUntilForUser(resolveThreadOwner(threadId)),
         restoredUntil,
+        heldRetry.get(entry)?.after ?? 0,
       );
 
       if (until <= currentTime) {
@@ -1236,9 +1240,28 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     threadId: string,
     entry: ThreadPush,
   ): Promise<void> {
-    const prepared = (await args.getDeliverySettings()).mobileEnabled
-      ? await preparePush(threadId, entry, { allowActiveSignature: true })
-      : null;
+    let prepared: PreparedPush | null;
+
+    try {
+      prepared = (await args.getDeliverySettings()).mobileEnabled
+        ? await preparePush(threadId, entry, { allowActiveSignature: true })
+        : null;
+    } catch (error) {
+      if (!running) return;
+      const newer = held.get(threadId);
+      const combined = newer === undefined ? entry : mergePush(entry, newer);
+      const delay = Math.min(60_000, (heldRetry.get(entry)?.delay ?? 500) * 2);
+      heldRetry.set(combined, { after: now() + delay, delay });
+      held.set(threadId, combined);
+
+      try {
+        await saveHeld(threadId, combined);
+      } finally {
+        if (running) scheduleHeldCheck();
+      }
+
+      throw error;
+    }
 
     if (!running) return;
 

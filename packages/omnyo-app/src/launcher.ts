@@ -60,7 +60,7 @@ import {
   type AppSurface,
 } from "@omnyo/config/app-surface";
 import {
-  APP_MANAGED_CONFIG_KEYS,
+  APP_MANAGED_CONFIG_KEYS as MANAGED_CONFIG_KEYS,
   appManagedEnvFileSchema,
   formatAppConfigPath,
   formatAppEnvPath,
@@ -72,12 +72,12 @@ import {
   pruneAppManagedEnvFile,
   REMOVED_AI_SERVICE_CONFIG_KEYS,
   REMOVED_AI_SERVICE_CONFIG_MESSAGE,
-  type AppManagedConfig,
-  type AppManagedConfigForWrite,
-  type AppManagedConfigKey,
-  type AppManagedConfigValues,
-  type AppManagedEnvConfig,
-  type AppManagedEnvFile,
+  type AppManagedConfig as ManagedConfig,
+  type AppManagedConfigForWrite as ManagedConfigForWrite,
+  type AppManagedConfigKey as ManagedConfigValueKey,
+  type AppManagedConfigValues as ManagedConfigValues,
+  type AppManagedEnvConfig as ManagedEnvConfig,
+  type AppManagedEnvFile as ManagedEnvFile,
 } from "@omnyo/config/managed-app-config";
 import {
   formatClientConfigPath,
@@ -222,14 +222,10 @@ const CONFIG_LIST_COMMAND = "list";
 
 const CONFIG_REFRESH_COMMAND = "refresh";
 
-type ManagedConfigValueKey = AppManagedConfigKey;
-
 type ManagedConfigKey =
   | "OMNYO_SERVER_URL"
   | "serverUrl"
   | ManagedConfigValueKey;
-
-const MANAGED_CONFIG_KEYS = APP_MANAGED_CONFIG_KEYS;
 
 const MANAGED_CONFIG_KEY_VALUES = new Set<string>(MANAGED_CONFIG_KEYS);
 
@@ -316,16 +312,6 @@ const apiErrorResponseSchema = z.object({
 type HostEnrollKeyResponse = z.infer<typeof hostEnrollKeyResponseSchema>;
 
 type ClientHost = z.infer<typeof clientHostSchema>;
-
-type ManagedConfigValues = AppManagedConfigValues;
-
-type ManagedEnvConfig = AppManagedEnvConfig;
-
-type ManagedEnvFile = AppManagedEnvFile;
-
-type ManagedConfig = AppManagedConfig;
-
-type ManagedConfigForWrite = AppManagedConfigForWrite;
 
 interface HostEnrollKeyRequestBody {
   hostId?: string;
@@ -459,6 +445,7 @@ export interface NamedProcessExitResult {
 }
 
 export interface ManagedProcessRun {
+  readonly serverUrl?: string;
   exit: Promise<NamedProcessExitResult>;
   terminate(signal: NodeJS.Signals): Promise<void>;
 }
@@ -1202,23 +1189,23 @@ export async function resolveOmnyoAppRuntimeState(args: {
 
   const managedEnv = applyRuntimePolicy(persistedEnv);
 
+  const serverEnv = stripThreadContextEnv(
+    applyRuntimePolicy(
+      createServerBaseEnv({
+        config,
+        envFile,
+        env: initialEnv,
+        serverBindHostOverride: args.options.serverBindHost,
+        performanceDiagnostics: args.options.performanceDiagnostics,
+      }),
+    ),
+  );
+
   if (args.serverUrlMode === "local") {
     const localEnv = { ...managedEnv };
 
-    const localServerEnv = stripThreadContextEnv(
-      applyRuntimePolicy(
-        createServerBaseEnv({
-          config,
-          envFile,
-          env: initialEnv,
-          serverBindHostOverride: args.options.serverBindHost,
-          performanceDiagnostics: args.options.performanceDiagnostics,
-        }),
-      ),
-    );
-
     delete localEnv.OMNYO_SERVER_URL;
-    delete localServerEnv.OMNYO_SERVER_URL;
+    delete serverEnv.OMNYO_SERVER_URL;
 
     return {
       config,
@@ -1228,7 +1215,7 @@ export async function resolveOmnyoAppRuntimeState(args: {
         homeDir: args.homeDir,
       }),
       env: localEnv,
-      serverEnv: localServerEnv,
+      serverEnv,
     };
   }
 
@@ -1264,17 +1251,7 @@ export async function resolveOmnyoAppRuntimeState(args: {
       homeDir: args.homeDir,
     }),
     env: finalEnv,
-    serverEnv: stripThreadContextEnv(
-      applyRuntimePolicy(
-        createServerBaseEnv({
-          config,
-          envFile,
-          env: initialEnv,
-          serverBindHostOverride: args.options.serverBindHost,
-          performanceDiagnostics: args.options.performanceDiagnostics,
-        }),
-      ),
-    ),
+    serverEnv,
   };
 }
 
@@ -1313,32 +1290,15 @@ export function resolveOmnyoAppCommand(args: string[]): OmnyoAppCommand {
     return { kind: "stop" };
   }
 
-  if (args[0] === HOST_DAEMON_COMMAND) {
-    return {
-      args: args.slice(1),
-      kind: "host-daemon",
-    };
-  }
+  const kind = args[0];
 
-  if (args[0] === CLIENT_COMMAND) {
-    return {
-      args: args.slice(1),
-      kind: "client",
-    };
-  }
-
-  if (args[0] === CONFIG_COMMAND) {
-    return {
-      args: args.slice(1),
-      kind: "config",
-    };
-  }
-
-  if (args[0] === ENV_COMMAND) {
-    return {
-      args: args.slice(1),
-      kind: "env",
-    };
+  if (
+    kind === HOST_DAEMON_COMMAND ||
+    kind === CLIENT_COMMAND ||
+    kind === CONFIG_COMMAND ||
+    kind === ENV_COMMAND
+  ) {
+    return { kind, args: args.slice(1) };
   }
 
   if (isHelpArgument(args[0])) {
@@ -1553,13 +1513,7 @@ function formatManagedConfig(config: ManagedConfig): string {
 }
 
 function formatManagedEnv(config: ManagedEnvFile): string {
-  const env = config.env;
-
-  if (env === undefined) {
-    return "No omnyo-app env set.\n";
-  }
-
-  const keys = Object.keys(env).sort();
+  const keys = Object.keys(config.env ?? {}).sort();
 
   if (keys.length === 0) {
     return "No omnyo-app env set.\n";
@@ -1582,6 +1536,7 @@ function readLauncherLocalAuthHeaders(args: {
 }
 
 async function resolveClientSshTargetHostId(args: {
+  dataDir: string;
   requestedHostId?: string;
   serverOrigin: string;
 }): Promise<string> {
@@ -1593,7 +1548,10 @@ async function resolveClientSshTargetHostId(args: {
   const hostsUrl = new URL("/api/v1/hosts", serverOrigin);
 
   const response = await fetch(hostsUrl, {
-    headers: readLauncherLocalAuthHeaders({ serverUrl: serverOrigin }),
+    headers: readLauncherLocalAuthHeaders({
+      dataDir: args.dataDir,
+      serverUrl: serverOrigin,
+    }),
   });
 
   if (!response.ok) {
@@ -1705,6 +1663,7 @@ function formatClientSshTargets(config: ClientConfig, json: boolean): string {
 }
 
 async function refreshRunningServerConfig(args: {
+  dataDir: string;
   required: boolean;
   serverUrl: string;
 }): Promise<boolean> {
@@ -1714,7 +1673,10 @@ async function refreshRunningServerConfig(args: {
   try {
     response = await fetch(reloadUrl, {
       method: "POST",
-      headers: readLauncherLocalAuthHeaders({ serverUrl: args.serverUrl }),
+      headers: readLauncherLocalAuthHeaders({
+        dataDir: args.dataDir,
+        serverUrl: args.serverUrl,
+      }),
     });
   } catch {
     if (args.required) {
@@ -1790,13 +1752,17 @@ async function readConfiguredStartupOnlyManagedKeys(
 }
 
 async function refreshRunningServerConfigAfterWrite(
-  serverUrl: string,
-  source: "config" | "env",
+  {
+    serverUrl,
+    dataDir,
+    source,
+  }: { serverUrl: string; dataDir: string; source: "config" | "env" },
   key: string,
 ): Promise<void> {
   const refreshed = await refreshRunningServerConfig({
     required: false,
     serverUrl,
+    dataDir,
   });
 
   if (refreshed) {
@@ -1852,11 +1818,7 @@ async function runManagedKeyValueCommand<TKey extends string>(args: {
     const key = args.resolveKey(commandArgs[1]);
     await args.unsetKey(key);
     process.stdout.write(`Unset ${key} in ${args.filePath}\n`);
-    await refreshRunningServerConfigAfterWrite(
-      args.serverUrl,
-      args.source,
-      key,
-    );
+    await refreshRunningServerConfigAfterWrite(args, key);
 
     return;
   }
@@ -1874,7 +1836,7 @@ async function runManagedKeyValueCommand<TKey extends string>(args: {
 
   await args.setKey(key, value);
   process.stdout.write(`Set ${key} in ${args.filePath}\n`);
-  await refreshRunningServerConfigAfterWrite(args.serverUrl, args.source, key);
+  await refreshRunningServerConfigAfterWrite(args, key);
 }
 
 async function runConfigCommand(args: {
@@ -1884,6 +1846,7 @@ async function runConfigCommand(args: {
 }): Promise<void> {
   if (args.args.length === 1 && args.args[0] === CONFIG_REFRESH_COMMAND) {
     await refreshRunningServerConfig({
+      dataDir: args.dataDir,
       required: true,
       serverUrl: args.serverUrl,
     });
@@ -2018,6 +1981,7 @@ async function runClientCommand(args: {
     }
 
     const hostId = await resolveClientSshTargetHostId({
+      dataDir: args.dataDir,
       ...(args.hostId !== undefined ? { requestedHostId: args.hostId } : {}),
       serverOrigin,
     });
@@ -2466,14 +2430,11 @@ function spawnNamedManagedProcess(
 
   return {
     childProcess,
-    exit: waitForNamedProcessExit({
-      childProcess,
-      processName: args.processName,
-    })
+    exit: waitForProcessExit(childProcess)
       .finally(() => monitor?.stop())
-      .then((exit) => ({
-        ...exit,
-        result: recoveryRequested ? { code: 1, signal: null } : exit.result,
+      .then((result) => ({
+        processName: args.processName,
+        result: recoveryRequested ? { code: 1, signal: null } : result,
       })),
     async terminate(signal): Promise<void> {
       monitor?.stop();
@@ -2484,20 +2445,6 @@ function spawnNamedManagedProcess(
       });
     },
   };
-}
-
-async function waitForNamedProcessExit(args: {
-  childProcess: ChildProcess;
-  processName: ManagedProcessName;
-}): Promise<NamedProcessExitResult> {
-  return {
-    processName: args.processName,
-    result: await waitForProcessExit(args.childProcess),
-  };
-}
-
-function formatProcessExitResult(result: ProcessExitResult): string {
-  return formatProcessExit(result);
 }
 
 function formatManagedProcessName(processName: ManagedProcessName): string {
@@ -2670,10 +2617,7 @@ export async function resolveMovedDaemonLaunch(args: {
     context: runtime.context,
     env: createDaemonEnv({
       context: runtime.context,
-      env: createSharedEnv({
-        context: runtime.context,
-        env: stripThreadContextEnv(runtime.env),
-      }),
+      env: createSharedEnv(runtime),
       serverUrl,
     }),
     serverUrl,
@@ -3132,7 +3076,7 @@ async function superviseSingleProcess(args: {
 
       log(
         yellow("!"),
-        `host daemon exited with ${formatProcessExitResult(result)} - restarting host daemon${plan.suffix ?? ""}`,
+        `host daemon exited with ${formatProcessExit(result)} - restarting host daemon${plan.suffix ?? ""}`,
       );
       await args.delayMilliseconds({ ms: plan.delayMs });
 
@@ -3312,12 +3256,15 @@ async function abortFailedManagedProcessStart(args: {
 
 export async function startFullStackServerProcess(args: {
   beforeStart?: () => Promise<void> | void;
+  isShutdownRequested?: () => boolean;
   context: OmnyoAppStartContext;
   env: NodeJS.ProcessEnv;
   onSpawned?: (childProcess: ChildProcess) => void;
   processes: ManagedFullStackProcesses;
 }): Promise<ManagedProcessRun> {
   await args.beforeStart?.();
+
+  if (args.isShutdownRequested?.()) throw new Error("Server startup cancelled");
 
   const launchId = randomUUID();
 
@@ -3390,17 +3337,20 @@ async function startDaemonProcess(args: {
   serverUrl: string;
   spotlight?: "offer" | "resume" | undefined;
 }): Promise<ManagedProcessRun> {
-  const daemonRun = spawnNamedManagedProcess({
-    args: [
-      args.context.daemonEntry,
-      ...(args.spotlight ? ["--spotlight-" + args.spotlight] : []),
-    ],
-    command: process.execPath,
-    env: args.env,
-    logDir: args.context.logDir,
-    processName: "daemon",
-    hostDaemonPort: args.context.daemonPort,
-  });
+  const daemonRun = {
+    serverUrl: args.serverUrl,
+    ...spawnNamedManagedProcess({
+      args: [
+        args.context.daemonEntry,
+        ...(args.spotlight ? ["--spotlight-" + args.spotlight] : []),
+      ],
+      command: process.execPath,
+      env: args.env,
+      logDir: args.context.logDir,
+      processName: "daemon",
+      hostDaemonPort: args.context.daemonPort,
+    }),
+  };
 
   args.processes.daemonRun = daemonRun;
 
@@ -3564,23 +3514,29 @@ export async function superviseFullStackProcesses(args: {
 
     const daemonRun = args.processes.daemonRun;
 
-    if (daemonRun === null) {
+    let exitedProcess = await Promise.race([
+      serverRun.exit,
+      daemonRun?.exit ?? null,
+    ]);
+
+    if (exitedProcess === null) {
+      const stopped = new AbortController();
+      void serverRun.exit.then(() => stopped.abort());
+
       const restartedDaemon = await restartManagedProcess({
         context: args.context,
         delayMilliseconds: args.delayMilliseconds,
-        isShutdownRequested: args.isShutdownRequested,
+        isShutdownRequested: () =>
+          args.isShutdownRequested() || stopped.signal.aborted,
         processName: "daemon",
         start: args.startDaemon,
       });
 
-      if (restartedDaemon === null) {
-        return "shutdown";
-      }
+      if (restartedDaemon !== null) continue;
 
-      continue;
+      if (args.isShutdownRequested()) return "shutdown";
+      exitedProcess = await serverRun.exit;
     }
-
-    const exitedProcess = await Promise.race([serverRun.exit, daemonRun.exit]);
 
     if (args.isShutdownRequested()) {
       return "shutdown";
@@ -3596,7 +3552,7 @@ export async function superviseFullStackProcesses(args: {
       if ((await args.readServerMovedFile()) === null) {
         log(
           yellow("!"),
-          `host daemon exited with ${formatProcessExitResult(
+          `host daemon exited with ${formatProcessExit(
             exitedProcess.result,
           )} - restarting host daemon`,
         );
@@ -3608,7 +3564,7 @@ export async function superviseFullStackProcesses(args: {
 
       log(
         yellow("!"),
-        `host daemon exited with ${formatProcessExitResult(
+        `host daemon exited with ${formatProcessExit(
           exitedProcess.result,
         )} - the server is moving; waiting for it to stop`,
       );
@@ -3644,7 +3600,7 @@ export async function superviseFullStackProcesses(args: {
     ) {
       log(
         yellow("!"),
-        `server exited with ${formatProcessExitResult(
+        `server exited with ${formatProcessExit(
           serverExitResult,
         )} - another server is healthy; stopping host daemon`,
       );
@@ -3658,7 +3614,7 @@ export async function superviseFullStackProcesses(args: {
 
     log(
       yellow("!"),
-      `server exited with ${formatProcessExitResult(
+      `server exited with ${formatProcessExit(
         serverExitResult,
       )} - restarting server`,
     );
@@ -3742,12 +3698,12 @@ async function superviseMovedDaemonProcess(args: {
 
 function printMovedModeReadyOutput(args: {
   context: OmnyoAppStartContext;
-  movedFile: ServerMovedFile;
+  serverUrl: string;
 }): void {
   process.stdout.write("\n");
   log(green("●"), bold("Omnyo is running as a regular machine"));
   process.stdout.write("\n");
-  log(" ", formatReadyOutputRow("server", cyan(args.movedFile.serverUrl)));
+  log(" ", formatReadyOutputRow("server", cyan(args.serverUrl)));
   log(" ", formatReadyOutputRow("daemon", String(args.context.daemonPort)));
   log(" ", formatReadyOutputRow("data", args.context.dataDir));
   log(" ", formatReadyOutputRow("logs", `${args.context.logDir}/`));
@@ -3791,15 +3747,7 @@ export async function runMovedMode(args: {
   let responder: MovedResponder | null = null;
   let lastProblem: string | null = null;
   let leaving = false;
-  let watching = true;
-  let stopWatching = (): void => undefined;
-
-  const watchingStopped = new Promise<void>((resolvePromise) => {
-    stopWatching = () => {
-      watching = false;
-      resolvePromise();
-    };
-  });
+  const watcherStop = new AbortController();
 
   const isMovedModeOver = (): boolean => args.isShutdownRequested() || leaving;
 
@@ -3894,10 +3842,20 @@ export async function runMovedMode(args: {
   };
 
   const watchMarkers = async (): Promise<void> => {
-    while (watching && !args.isShutdownRequested()) {
-      await Promise.race([args.waitForMarkerPoll(), watchingStopped]);
+    const { signal } = watcherStop;
 
-      if (!watching || args.isShutdownRequested()) {
+    while (!signal.aborted && !args.isShutdownRequested()) {
+      const stopped = new Promise<void>((resolve) => {
+        signal.onabort = () => resolve();
+      });
+
+      try {
+        await Promise.race([args.waitForMarkerPoll(), stopped]);
+      } finally {
+        signal.onabort = null;
+      }
+
+      if (signal.aborted || args.isShutdownRequested()) {
         return;
       }
 
@@ -3938,12 +3896,15 @@ export async function runMovedMode(args: {
       beginStep("Starting host daemon");
 
       try {
-        await args.startDaemon();
-        endStep(green("✓"), "Host daemon running");
-        printMovedModeReadyOutput({
-          context: args.context,
-          movedFile: args.movedFile,
-        });
+        const daemon = await args.startDaemon();
+
+        if (!isMovedModeOver()) {
+          endStep(green("✓"), "Host daemon running");
+          printMovedModeReadyOutput({
+            context: args.context,
+            serverUrl: daemon.serverUrl ?? args.movedFile.serverUrl,
+          });
+        }
       } catch {
         if (!isMovedModeOver()) {
           endStep(red("✗"), "Host daemon failed to start");
@@ -3964,7 +3925,7 @@ export async function runMovedMode(args: {
       });
     }
   } finally {
-    stopWatching();
+    watcherStop.abort();
     await watcher;
     await closeResponder();
 
@@ -4010,12 +3971,15 @@ export async function superviseOmnyoAppStart(args: {
     entry: FullStackEntry,
   ): Promise<FullStackSupervisionResult> => {
     const starters = await args.prepareFullStack(entry);
+
+    if (args.isShutdownRequested()) return "shutdown";
     beginStep("Starting server");
     let serverRun: ManagedProcessRun;
 
     try {
       serverRun = await starters.startServer();
     } catch (error) {
+      if (args.isShutdownRequested()) return "shutdown";
       endStep(red("✗"), "Server failed to start");
       log(" ", dim(error instanceof Error ? error.message : String(error)));
       logManagedProcessStartupFailureContext({
@@ -4028,12 +3992,15 @@ export async function superviseOmnyoAppStart(args: {
       return "stopped";
     }
 
+    if (args.isShutdownRequested()) return "shutdown";
     endStep(green("✓"), `Server listening on ${cyan(args.serverListenerUrl)}`);
     const serverStopped = new AbortController();
     void serverRun.exit.then(() => serverStopped.abort());
 
     beginStep("Starting host daemon");
     const startDaemon = await starters.prepareDaemon();
+
+    if (args.isShutdownRequested()) return "shutdown";
 
     try {
       await startDaemon();
@@ -4062,6 +4029,7 @@ export async function superviseOmnyoAppStart(args: {
       }
     }
 
+    if (args.isShutdownRequested()) return "shutdown";
     endStep(green("✓"), "Host daemon running");
 
     process.stdout.write("\n");
@@ -4140,6 +4108,8 @@ export async function superviseOmnyoAppStart(args: {
   };
 
   const initialMovedFile = await args.readServerMovedFile();
+
+  if (args.isShutdownRequested()) return "shutdown";
 
   return initialMovedFile === null
     ? runFullStack("startup")
@@ -4784,6 +4754,7 @@ export async function runApp(
           },
           startServer: () =>
             startFullStackServerProcess({
+              isShutdownRequested,
               ...(options.beforeServerStart === undefined
                 ? {}
                 : { beforeStart: options.beforeServerStart }),
@@ -4815,6 +4786,9 @@ export async function runApp(
           options: parsedArgs.options,
           worktreePolicy: options.worktreePolicy,
         });
+
+        if (isShutdownRequested())
+          throw new Error("Host daemon startup cancelled");
 
         return startDaemonProcess({
           context: launch.context,

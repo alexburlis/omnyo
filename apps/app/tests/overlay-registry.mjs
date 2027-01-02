@@ -189,6 +189,18 @@ export const overlayRegistry = [
     trigger: '[aria-label="Test options"]',
   },
   {
+    id: "AntigravitySetup",
+    kind: "surface",
+    sites: [
+      components +
+        "/settings/AntigravityAccountDialog.tsx#AntigravityAccountDialog DialogContent",
+    ],
+    selector: "[data-antigravity-setup]",
+    text: "All overflow machines",
+    minActions: 3,
+    trigger: "button",
+  },
+  {
     id: "Hover",
     kind: "surface",
     sites: [

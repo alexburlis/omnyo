@@ -1,5 +1,6 @@
 import semverGte from "semver/functions/gte.js";
 import semverValid from "semver/functions/valid.js";
+import { wasMentionSubmitted } from "@/lib/composer-submissions";
 import { sdk } from "@/lib/sdk";
 import { useEffect, useMemo } from "react";
 import type { ExperimentalPluginBrowserPage } from "@omnyo/plugin-sdk";
@@ -55,6 +56,9 @@ export function createPluginBrowserPage({
       }
 
       return result.value;
+    },
+    experimental_wasMentionSubmitted(provider, id) {
+      return wasMentionSubmitted(threadId, pluginId, provider, id);
     },
     async experimental_capture() {
       const target = await desktopBrowser?.getTarget?.();

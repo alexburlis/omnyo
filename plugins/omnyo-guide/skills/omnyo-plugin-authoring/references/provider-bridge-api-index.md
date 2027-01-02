@@ -77,6 +77,8 @@ Context breakdowns are optional snapshots on `contextWindow` deltas:
 - `experimental_createDeltaVisibilityHelpers`
 - `experimental_createInstallationAction`
 - `experimental_buildBridgeChildEnv`
+- `experimental_SESSION_CONTEXT_KEYS` lists the session fields a bridge can forward.
+- `experimental_sessionContextEnv` copies nonempty values for those fields and uses the supplied thread ID when present.
 - `experimental_classifyCommonSdkRawEvent`
 - `experimental_isNewerVersionAvailable`
 - `experimental_resolveInstallationRun`
