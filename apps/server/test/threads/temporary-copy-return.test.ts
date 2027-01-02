@@ -32,6 +32,7 @@ import {
   requestTemporaryCopyReturn,
   runAutoReturnOverflowCopiesSweep,
 } from "../../src/services/threads/temporary-copy-return.js";
+import { acquireThreadContinuationAdmission } from "../../src/services/threads/thread-continuation-admission.js";
 import { clearThreadPluginInstructionSnapshots } from "../../src/services/threads/thread-runtime-config.js";
 import { clearAllThreadProvisionSchedules } from "../../src/services/threads/thread-startup-store.js";
 import {
@@ -317,26 +318,31 @@ async function scheduleReturn(h: TestAppHarness) {
 
 it("leaves execution on the worker between turns of an active goal", async () => {
   await withTestHarness(async (h) => {
-    const { world, threadId, copyEnvironment } = await scheduleReturn(h);
-    await postDaemonEvents(world, [
-      {
-        threadId,
-        event: {
-          type: "thread/extensionState/updated",
+    const f = await scheduleReturn(h);
+    const { world, threadId, copyEnvironment } = f;
+
+    const goal = (status: "active" | "complete") =>
+      postDaemonEvents(world, [
+        {
           threadId,
-          providerThreadId: "worker-session",
-          scope: threadScope(),
-          kind: LEGACY_CODEX_GOAL_EXTENSION_KIND,
-          payload: {
-            objective: "Finish the work",
-            status: "active",
-            tokensUsed: 0,
-            tokenBudget: null,
-            timeUsedSeconds: 0,
+          event: {
+            type: "thread/extensionState/updated",
+            threadId,
+            providerThreadId: "worker-session",
+            scope: threadScope(),
+            kind: LEGACY_CODEX_GOAL_EXTENSION_KIND,
+            payload: {
+              objective: "Finish the work",
+              status,
+              tokensUsed: 0,
+              tokenBudget: null,
+              timeUsedSeconds: 0,
+            },
           },
         },
-      },
-    ]);
+      ]);
+
+    await goal("active");
 
     const probe = { ...ready, agentReady: vi.fn(async () => false) };
     expect(
@@ -351,6 +357,21 @@ it("leaves execution on the worker between turns of an active goal", async () =>
     await expect(
       listIdleMachines(h.deps, { threadId, ownerUserId: LOCAL_OWNER_USER_ID }),
     ).rejects.toMatchObject({ status: 409 });
+
+    await goal("complete");
+
+    const returned = executePendingTemporaryCopyReturnIfPresent(
+      h.deps,
+      threadId,
+      ready,
+    );
+
+    await f.respondWorkspaceStatus(false);
+    await f.respondWorkspaceStatus(false);
+    expect(await returned).toBe(true);
+    expect(getThread(h.db, threadId)?.environmentId).toBe(
+      f.originEnvironment.id,
+    );
   });
 });
 
@@ -449,6 +470,8 @@ it("commits one pinned follow-up before acknowledging the move or cleaning the c
       executePendingTemporaryCopyReturnIfPresent(h.deps, threadId, ready);
 
     const request = move();
+    expect(acquireThreadContinuationAdmission(threadId)).toBeNull();
+    expect(await move()).toBe(false);
     await f.respondWorkspaceStatus(false);
     await f.respondWorkspaceStatus(false);
     expect(await request).toBe(true);
@@ -463,6 +486,37 @@ it("commits one pinned follow-up before acknowledging the move or cleaning the c
     expect(await move()).toBe(false);
     expect(await move()).toBe(false);
     expect(snapshot()).toEqual(f.removeCopy.mock.results[0]?.value);
+
+    const dispatch = () =>
+      runQueuedMessageDispatch(h.deps, { kind: "thread-ready", threadId });
+
+    await dispatch();
+
+    const start = await waitForQueuedCommand(
+      h,
+      (q) => q.command.type === "thread.start",
+      4000,
+    );
+
+    expect(start.row.hostId).toBe(ORIGIN);
+    expect(start.command).toMatchObject({
+      threadId,
+      input: expect.arrayContaining([
+        expect.objectContaining({ text: "Check on origin" }),
+      ]),
+    });
+    await dispatch();
+    await dispatch();
+    expect(
+      listEvents(h.db, { threadId }).filter(
+        (event) =>
+          event.type === "client/turn/requested" &&
+          event.environmentId === f.originEnvironment.id,
+      ),
+    ).toHaveLength(1);
+    await reportQueuedCommandSuccess(h, start, {
+      providerThreadId: "origin-session",
+    });
   });
 });
 

@@ -1184,6 +1184,11 @@ describe("moveWaitingThreadStart", () => {
           { timeout: 4000 },
         );
         expect(provider.contexts).toHaveLength(failure === "copy" ? 1 : 0);
+
+        if (failure === "copy")
+          expect(overflowFailures(h, thread.id)).toMatchObject([
+            { stage: "provisioning", errorCode: "copy_source_changed" },
+          ]);
         expect(getThread(h.db, thread.id)?.status).toBe("pending");
         expect(
           await moveWaitingThreadStart(h.deps, args, readyProbe),
@@ -1865,37 +1870,51 @@ describe("moveWaitingThreadStart", () => {
       });
     },
   );
-  it("returns a failed follow-up copy without re-sending the transferred history", async () => {
-    await withTestHarness(async (h) => {
-      const { thread, args } = followUp(h);
-      installFakePersonalWorkspaceProvider(() => ({
-        action: "reject",
-        message: "Host is not connected",
-      }));
-      expect(
-        await moveWaitingThreadStart(h.deps, args, readyProbe),
-      ).toMatchObject({ kind: "moved" });
-      await vi.waitFor(
-        () =>
-          expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
-            {
-              waitingOn: expect.stringContaining("Origin is full"),
-              content: expect.stringContaining("Next question"),
-            },
-          ]),
-        { timeout: 4000 },
-      );
-      expect(getThread(h.db, thread.id)).toMatchObject({
-        status: "idle",
-        environmentId: thread.environmentId,
+  it.each([
+    ["Host is not connected", "host_offline"],
+    [
+      "The overflow machine is unavailable.",
+      "overflow_destination_unavailable",
+    ],
+    ["Could not copy the project: cancelled", "cancelled"],
+    ["private diagnostic", "environment_provider_rejected"],
+  ])(
+    "returns a failed follow-up copy without re-sending the transferred history on %s",
+    async (message, errorCode) => {
+      await withTestHarness(async (h) => {
+        const { thread, args } = followUp(h);
+        installFakePersonalWorkspaceProvider(() => ({
+          action: "reject",
+          message,
+        }));
+        expect(
+          await moveWaitingThreadStart(h.deps, args, readyProbe),
+        ).toMatchObject({ kind: "moved" });
+        await vi.waitFor(
+          () =>
+            expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+              {
+                waitingOn: expect.stringContaining("Origin is full"),
+                content: expect.stringContaining("Next question"),
+              },
+            ]),
+          { timeout: 4000 },
+        );
+        expect(getThread(h.db, thread.id)).toMatchObject({
+          status: "idle",
+          environmentId: thread.environmentId,
+        });
+        expect(
+          listQueuedThreadMessages(h.db, thread.id)[0]?.content,
+        ).not.toContain("User message 1");
+        expect(existingCandidate(h.deps, thread, TARGET)).toBeNull();
+        expect(readThreadProvisionContext(h.db, thread.id)).toBeNull();
+        expect(overflowFailures(h, thread.id)).toMatchObject([
+          { stage: "provisioning", errorCode, targetHostId: TARGET },
+        ]);
       });
-      expect(
-        listQueuedThreadMessages(h.db, thread.id)[0]?.content,
-      ).not.toContain("User message 1");
-      expect(existingCandidate(h.deps, thread, TARGET)).toBeNull();
-      expect(readThreadProvisionContext(h.db, thread.id)).toBeNull();
-    });
-  });
+    },
+  );
   it("retains a failed attachment until cleanup succeeds, including exhaustion and explicit recovery", async () => {
     await withTestHarness(async (h) => {
       let repaired = false;

@@ -810,6 +810,7 @@ async function advanceThreadProvisioningOnce(
     failThreadProvisioning(deps, {
       thread: failureThread,
       environmentId: context.state.environmentId ?? failureThread.environmentId,
+      ...(error instanceof ApiError ? { code: error.body.code } : {}),
       detail,
     });
   }
