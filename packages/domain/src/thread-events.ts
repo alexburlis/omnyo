@@ -92,6 +92,8 @@ export const turnRequestEventDataSchema = z.object({
   source: z.enum(["spawn", "tell"]),
   initiator: threadTurnInitiatorSchema,
   senderThreadId: z.string().nullable(),
+  /** Original delegating chat for interactions on a system recovery. */
+  interactionSenderThreadId: z.string().min(1).optional(),
   systemMessageKind: systemMessageKindSchema.optional(),
   systemMessageSubject: systemMessageSubjectSchema.nullable().optional(),
   maintenance: threadMaintenanceKindSchema.optional(),

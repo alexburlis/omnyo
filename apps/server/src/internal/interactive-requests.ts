@@ -102,7 +102,12 @@ export function resolveTurnInteractionSenderThreadId(
     return null;
   }
 
-  return parseStoredTurnRequestEvent(requestRow).senderThreadId;
+  const request = parseStoredTurnRequestEvent(requestRow);
+
+  if (request.initiator === "system" && request.senderThreadId === null)
+    return request.interactionSenderThreadId ?? null;
+
+  return request.senderThreadId;
 }
 
 function resolveInteractionNoticeRecipientThreadId(

@@ -1,5 +1,6 @@
 import {
   createQueuedThreadMessage,
+  getPendingInteraction,
   getThread,
   getLatestThreadSequence,
   isThreadQueueAutoSendPaused,
@@ -25,10 +26,27 @@ import {
 } from "../../src/services/threads/thread-startup-store.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import {
+  agentRequest,
+  answerRetryHealthChecks,
+  endTurn,
+  ownerRequest,
+  ownerSend,
+  seedChat,
+  seedInboxWorld,
+  startSubmittedTurn,
+} from "../inbox/inbox-driver.js";
+import { reconcileDaemonReportedThreads } from "../../src/services/threads/thread-lifecycle.js";
+import {
+  internalAuthHeaders,
+  listQueuedCommands,
   reportQueuedCommandSuccess,
   reportQueuedCommandError,
   waitForQueuedCommand,
 } from "../helpers/commands.js";
+import {
+  createUserAnswerResolution,
+  createUserQuestionPayload,
+} from "../helpers/pending-interactions.js";
 import {
   seedQueuedMessage,
   seedStoredEvent,
@@ -484,6 +502,189 @@ describe("stopping running chats for an Omnyo update", () => {
       expect(listQueuedThreadMessages(harness.db, thread.id)).toHaveLength(0);
     });
   });
+
+  it.each([
+    { update: false, restarts: 0, beforeAcceptance: false },
+    { update: true, restarts: 0, beforeAcceptance: false },
+    { update: false, restarts: 1, beforeAcceptance: false },
+    { update: true, restarts: 1, beforeAcceptance: true },
+    { update: true, restarts: 2, beforeAcceptance: false },
+  ])(
+    "keeps questions with the delegating chat (update=$update, restarts=$restarts)",
+    async ({ update, restarts, beforeAcceptance }) => {
+      await withTestHarness(async (harness) => {
+        const hostId = "host-delegated-recovery";
+        const world = seedInboxWorld(harness, hostId);
+        answerRetryHealthChecks(world);
+        const { id: threadId } = seedChat(world);
+        const sender = seedChat(world);
+        const other = seedChat(world);
+        const path = `/threads/${threadId}`;
+
+        const sent = await agentRequest(world, sender.id, `${path}/send`, {
+          mode: "queue-if-active",
+          input: [{ type: "text", text: "Check the parser" }],
+          senderThreadId: sender.id,
+        });
+
+        expect(sent.status).toBe(200);
+        let turn = await startSubmittedTurn(world, threadId);
+        expect(turnRequests(harness, threadId).at(-1)).toMatchObject({
+          initiator: "agent",
+          senderThreadId: sender.id,
+        });
+
+        const question = () => ({
+          ...turn,
+          providerId: "codex" as const,
+          providerThreadId: world.providerThreadIds.get(threadId)!,
+          providerRequestId: `question-${turn.turnId}`,
+          payload: createUserQuestionPayload(),
+        });
+
+        const resolve = (id: string, caller: string) =>
+          agentRequest(
+            world,
+            caller,
+            `${path}/interactions/${id}/resolve`,
+            createUserAnswerResolution(),
+          );
+
+        const resume = async (beforeStart = false) => {
+          await runQueuedMessageDispatch(harness.deps, {
+            kind: "idle-recovery",
+            now: Date.now(),
+          });
+
+          if (beforeStart) {
+            const submit = await waitForQueuedCommand(
+              harness,
+              ({ command }) =>
+                command.type === "turn.submit" && command.threadId === threadId,
+            );
+
+            await reportQueuedCommandSuccess(harness, submit, {
+              trace: { spans: [] },
+            });
+          } else turn = await startSubmittedTurn(world, threadId);
+          expect(turnRequests(harness, threadId).at(-1)).toMatchObject({
+            initiator: "system",
+            senderThreadId: null,
+            input: [{ visibility: "agent-only" }],
+          });
+        };
+
+        if (update) {
+          const old =
+            harness.deps.pendingInteractions.registerPendingInteraction({
+              interaction: question(),
+            });
+
+          if (old.outcome !== "created")
+            throw new Error("Expected pending question");
+          setServerUpdateDraining(harness.db, true);
+          await stopAllForUpdate(harness, threadId);
+          setServerUpdateDraining(harness.db, false);
+          expect(
+            getPendingInteraction(harness.db, old.interaction.id)?.status,
+          ).toBe("interrupted");
+          expect((await resolve(old.interaction.id, sender.id)).status).toBe(
+            409,
+          );
+          await resume(beforeAcceptance);
+        }
+
+        for (let i = 0; i < restarts; i++) {
+          await reconcileDaemonReportedThreads(harness.deps, {
+            activeThreadIds: [],
+            hostId,
+            sameDaemonInstance: false,
+            undeliveredEventThreadIds: [],
+          });
+          await resume();
+        }
+
+        const registered = await harness.app.request(
+          "/internal/session/interactive-request",
+          {
+            method: "POST",
+            headers: internalAuthHeaders(harness),
+            body: JSON.stringify({
+              sessionId: world.sessionId,
+              interaction: question(),
+            }),
+          },
+        );
+
+        expect(registered.status).toBe(200);
+
+        const { interactionId } = (await registered.json()) as {
+          interactionId: string;
+        };
+
+        expect(getPendingInteraction(harness.db, interactionId)?.status).toBe(
+          "pending",
+        );
+
+        const notice = await waitForQueuedCommand(
+          harness,
+          ({ command }) =>
+            command.type === "turn.submit" && command.threadId === sender.id,
+        );
+
+        if (notice.command.type !== "turn.submit")
+          throw new Error("Missing notification");
+        expect(JSON.stringify(notice.command.input)).toContain(
+          `@thread:${threadId}`,
+        );
+        expect((await resolve(interactionId, other.id)).status).toBe(403);
+        expect((await resolve(interactionId, threadId)).status).toBe(403);
+        expect((await resolve(interactionId, sender.id)).status).toBe(200);
+        const answerPath = `${path}/interactions/${interactionId}/resolve`;
+
+        const duplicate = await ownerRequest(
+          world,
+          answerPath,
+          createUserAnswerResolution(),
+        );
+
+        expect(duplicate.status).toBe(200);
+
+        const delivery = await waitForQueuedCommand(
+          harness,
+          ({ command }) =>
+            command.type === "interactive.resolve" &&
+            command.interactionId === interactionId,
+        );
+
+        expect(listQueuedCommands(harness, "interactive.resolve")).toHaveLength(
+          1,
+        );
+        await reportQueuedCommandSuccess(harness, delivery, {});
+        expect(getPendingInteraction(harness.db, interactionId)?.status).toBe(
+          "resolved",
+        );
+        expect((await resolve(interactionId, sender.id)).status).toBe(200);
+        expect(listQueuedCommands(harness, "interactive.resolve")).toHaveLength(
+          0,
+        );
+        await endTurn(world, turn, "completed");
+        await ownerSend(world, threadId, "A new task");
+        turn = await startSubmittedTurn(world, threadId);
+
+        const next =
+          harness.deps.pendingInteractions.registerPendingInteraction({
+            interaction: question(),
+          });
+
+        if (next.outcome !== "created")
+          throw new Error("Missing next question");
+        expect((await resolve(next.interaction.id, sender.id)).status).toBe(
+          403,
+        );
+      });
+    },
+  );
 
   it("keeps the existing stop command for a worker without forced update support", async () => {
     await withTestHarness(async (harness) => {
