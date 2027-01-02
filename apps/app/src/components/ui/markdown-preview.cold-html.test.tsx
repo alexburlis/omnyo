@@ -41,15 +41,40 @@ it("keeps plain Markdown immediate and HTML safe while the real pipeline downloa
   await act(async () => {});
   expect(pipeline.imports).toBe(0);
 
-  const content =
-    'Still readable\n\n<video controls src="https://example.com/movie.mp4" onerror="alert(1)"></video><script>alert(1)</script>';
+  const content = [
+    "Still readable",
+    "[Guide](file:///workspace/docs/guide.md#L7) and [docs](file:///workspace/docs/)",
+    "[Outside](file:///outside/guide.md) and [Remote](file://other/workspace/docs/guide.md)",
+    '<video controls src="https://example.com/movie.mp4" onerror="alert(1)"></video><script>alert(1)</script>',
+  ].join("\n\n");
 
-  view.rerender(<MarkdownPreview content={content} allowHtml />);
+  function expectLocalLinks() {
+    expect(
+      screen.getAllByRole("link").map((link) => link.getAttribute("href")),
+    ).toEqual([
+      "file:///workspace/docs/guide.md#L7",
+      "file:///workspace/docs/",
+    ]);
+  }
+
+  view.rerender(
+    <MarkdownPreview
+      content={content}
+      allowHtml
+      linkRouting={{
+        localFile: {
+          absoluteLinks: { kind: "contained", rootPath: "/workspace" },
+          onOpenLink: () => true,
+        },
+      }}
+    />,
+  );
   await act(async () => {});
   expect(pipeline.imports).toBe(1);
   expect(screen.getByText("Still readable")).toBeTruthy();
   expect(screen.getByLabelText("Loading embedded HTML")).toBeTruthy();
   expect(view.container.querySelector("video, script")).toBeNull();
+  expectLocalLinks();
   await act(async () => pipeline.release());
   await waitFor(() =>
     expect(view.container.querySelector("video")?.getAttribute("src")).toBe(
@@ -58,4 +83,5 @@ it("keeps plain Markdown immediate and HTML safe while the real pipeline downloa
   );
   expect(view.container.querySelector("script, [onerror]")).toBeNull();
   expect(screen.queryByLabelText("Loading embedded HTML")).toBeNull();
+  expectLocalLinks();
 });
