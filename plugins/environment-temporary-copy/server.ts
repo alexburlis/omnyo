@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   branchSelectionSchema,
   MAX_CHUNK_BYTES,
+  shaSchema,
   temporaryCopyHostContract,
   type CopyRefPayload,
 } from "./contract.js";
@@ -201,11 +202,17 @@ function sentenceStart(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function copyInstructions(target: string, origin: string): string {
+function copyInstructions(
+  target: string,
+  origin: string,
+  path: string,
+): string {
   return [
     `This chat runs in a temporary copy on ${target}; its original checkout is on ${origin}.`,
     `${sentenceStart(target)} may lack tools ${origin} has, such as Xcode, simulators or release access, and the copy has no git remote.`,
-    `Commit here as usual; commits return to ${origin} after each turn.`,
+    `The isolated Git copy is at ${JSON.stringify(path)}. Commit on its task branch. Only refs in this repository return after each turn. Separate clones and thread storage stay on ${target}.`,
+    `If project rules require a fresh remote base, return with --continue before editing instead of using a different repository. Keep authorized pushes and PRs on ${origin}.`,
+    `Before handing off committed work, run \`omnyo temporary-copy sync "$OMNYO_THREAD_ID" --expect-commit <full-task-commit> --json\` using the actual task tip. Include verifiedRef.name and its SHA in the continuation. If the commit is missing or sync lacks access, follow the temporary-copy skill. Never treat a move alone as proof of transfer.`,
     `If the project has no setup hook, prepare missing ordinary dependencies here using the project's documented commands within your permissions and spending limits. Verify readiness before using them. Report blocked setup precisely.`,
     `Before a machine-specific step, verify the required tools, runtime and exact device on the intended machine. Stop and report the missing capability or permission if unavailable. Keep project launch guards and approval requirements in force.`,
     `Run portable searches, checks and tests here on the exact inputs, preserving build queues. Batch related origin-only reads. For steps requiring ${origin}, such as an authorized push or a device only available there, run \`omnyo temporary-copy run "$OMNYO_THREAD_ID" -- <command>\`.`,
@@ -615,7 +622,7 @@ export default async function temporaryCopyPlugin(
 
   async function copyBackNow(
     record: CopyRecord,
-    options: { recordUnsaved: boolean },
+    options: { recordUnsaved: boolean; expectedCommit?: string },
     handoff?: CopyHandoff,
   ): Promise<CopyBackResult> {
     handoff?.assertAllowed(record);
@@ -642,6 +649,20 @@ export default async function temporaryCopyPlugin(
         },
         { hostId: record.targetHostId, timeoutMs: SNAPSHOT_TIMEOUT_MS },
       );
+
+      if (
+        options.expectedCommit !== undefined &&
+        !prepared.refs.some(
+          (ref) =>
+            (ref.name === "HEAD" || ref.name.startsWith("refs/heads/")) &&
+            ref.sha === options.expectedCommit,
+        )
+      ) {
+        throw new PluginCliError(
+          `No branch or HEAD in ${record.path} points to ${options.expectedCommit}. If you committed outside this temporary copy, preserve the original and fetch the exact commit into a new branch here before retrying sync.`,
+          { code: "missing_commit" },
+        );
+      }
 
       await relay({
         fromHostId: record.targetHostId,
@@ -675,6 +696,29 @@ export default async function temporaryCopyPlugin(
         snapshotId,
       );
     }
+  }
+
+  async function confirmOnOrigin(
+    record: CopyRecord,
+    refs: CopyRefPayload[],
+    signal?: AbortSignal,
+  ) {
+    const { confirmed } = await host.call(
+      "confirmCopyBack",
+      {
+        sourcePath: record.sourcePath,
+        threadId: record.threadId,
+        baseCommit: record.baseCommit,
+        refs,
+      },
+      { hostId: record.sourceHostId, signal, timeoutMs: SNAPSHOT_TIMEOUT_MS },
+    );
+
+    if (!confirmed)
+      throw new PluginCliError(
+        "Could not confirm this chat's work on its original machine, so the temporary copy stays.",
+        { code: "unconfirmed_copy" },
+      );
   }
 
   function copyBack(
@@ -1642,29 +1686,7 @@ export default async function temporaryCopyPlugin(
       if (exists) {
         const result = await copyBackNow(record, { recordUnsaved: true });
 
-        const { confirmed } = await host.call(
-          "confirmCopyBack",
-          {
-            sourcePath: record.sourcePath,
-            threadId: record.threadId,
-            baseCommit: record.baseCommit,
-            refs: result.refs,
-          },
-          {
-            hostId: record.sourceHostId,
-            signal,
-            timeoutMs: SNAPSHOT_TIMEOUT_MS,
-          },
-        );
-
-        if (!confirmed) {
-          return {
-            status: "failed",
-            message:
-              "Could not confirm this chat's work on its original machine, so the temporary copy stays.",
-          };
-        }
-
+        await confirmOnOrigin(record, result.refs, signal);
         confirmation = result;
       }
 
@@ -1729,6 +1751,7 @@ export default async function temporaryCopyPlugin(
       : copyInstructions(
           hostNames.get(record.targetHostId) ?? "this machine",
           hostNames.get(record.sourceHostId) ?? "the original machine",
+          record.path,
         );
   });
 
@@ -1795,28 +1818,74 @@ export default async function temporaryCopyPlugin(
               required: true,
             },
           ],
-          options: { json: JSON_OPTION },
+          options: {
+            "expect-commit": {
+              type: "string",
+              description:
+                "Verify this full branch tip or HEAD commit ID on the original machine",
+            },
+            json: JSON_OPTION,
+          },
           async run(input, ctx) {
             const threadId = input.positionals["thread-id"];
             const handoff = ctx.experimental_copyHandoff;
+
+            const expectedCommit = input.options["expect-commit"];
+
+            if (
+              expectedCommit !== undefined &&
+              !shaSchema.safeParse(expectedCommit).success
+            )
+              throw new PluginCliError(
+                "Provide the full commit ID from git rev-parse HEAD.",
+                { code: "invalid_commit" },
+              );
 
             const { record, result } = await serialized(threadId, async () => {
               const current = await stepRecord(threadId, ctx);
 
               const result = await copyBackNow(
                 current,
-                { recordUnsaved: false },
+                { recordUnsaved: false, expectedCommit },
                 handoff,
               );
 
               handoff?.assertAllowed(current);
 
+              if (expectedCommit !== undefined) {
+                await confirmOnOrigin(current, result.refs);
+                handoff?.assertAllowed(current);
+              }
+
               return { record: current, result };
             });
 
-            const summary = result.branchUpdated
-              ? `Copied to ${record.branch} in ${record.sourcePath} on the original machine.`
-              : `Copied to refs/omnyo/temporary-copy/${threadId}/ in ${record.sourcePath}; ${record.branch} was not moved because it was rewritten or is checked out there.`;
+            const verifiedRef = result.sideRefs.find(
+              (ref) => ref.sha === expectedCommit,
+            );
+
+            if (expectedCommit !== undefined && !verifiedRef)
+              throw new PluginCliError(
+                "The original machine did not report a ref for the requested commit.",
+                { code: "missing_ref" },
+              );
+
+            const unchanged = result.refs.every(
+              (ref) => ref.sha === record.baseCommit,
+            );
+
+            const branchTip = result.refs.find(
+              (ref) => ref.name === `refs/heads/${record.branch}`,
+            )?.sha;
+
+            let summary = `Copied refs to refs/omnyo/temporary-copy/${threadId}/ in ${record.sourcePath}. Check --json for individual commit IDs.`;
+
+            if (verifiedRef)
+              summary = `Verified ${verifiedRef.sha} at ${verifiedRef.name} in ${record.sourcePath} on the original machine.`;
+            else if (unchanged)
+              summary = `No new commits in ${record.path}. The temporary copy is still at ${record.baseCommit}. Only commits in this repository can return.`;
+            else if (result.branchUpdated && branchTip !== record.baseCommit)
+              summary = `Copied to ${record.branch} in ${record.sourcePath} on the original machine.`;
 
             return {
               exitCode: 0,
@@ -1827,6 +1896,8 @@ export default async function temporaryCopyPlugin(
                     branch: record.branch,
                     branchUpdated: result.branchUpdated,
                     sideRefs: result.sideRefs,
+                    unchanged,
+                    verifiedRef,
                   })
                 : summary,
             };

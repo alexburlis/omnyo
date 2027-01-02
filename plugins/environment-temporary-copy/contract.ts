@@ -26,7 +26,7 @@ export const branchSelectionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("named"), name: safeGitRefSchema }).strict(),
 ]);
 
-const shaSchema = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u);
+export const shaSchema = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u);
 
 export const copyRefSchema = z
   .object({ name: z.string().min(1).max(512), sha: shaSchema })

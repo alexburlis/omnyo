@@ -67,8 +67,19 @@ function allowedCommand(argv: string[], threadId: string) {
 
   if (id !== threadId) return false;
 
-  if (action === "sync" || action === "pull")
-    return rest.length === 0 || (rest.length === 1 && rest[0] === "--json");
+  if (action === "sync" || action === "pull") {
+    if (rest[0] === "--json") rest.shift();
+    else if (rest.at(-1) === "--json") rest.pop();
+
+    if (rest.length === 0) return true;
+
+    return (
+      action === "sync" &&
+      rest.length === 2 &&
+      rest[0] === "--expect-commit" &&
+      /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(rest[1]!)
+    );
+  }
 
   if (action === "return") {
     let seenContinue = false;
