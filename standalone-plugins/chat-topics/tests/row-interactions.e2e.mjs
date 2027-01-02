@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import { build } from "esbuild";
 import { chromium, webkit } from "playwright-core";
 import {
@@ -65,7 +65,9 @@ const needsYouOnly = process.argv.includes("--needs-you-only");
 
 const runningTitleOnly = process.argv.includes("--running-title-only");
 
-const conversationsOnly = process.argv.includes("--conversations-only");
+const conversationsOnly =
+  process.argv.includes("--conversations-only") ||
+  process.argv.includes("--conversation-rows-only");
 
 if (runningTitleOnly || conversationsOnly) {
   const reactDom = dirname(createRequire(import.meta.url).resolve("react-dom/package.json"));
@@ -262,7 +264,7 @@ try {
     if (pathname.startsWith("/__zod/")) {
       const target = resolve(zodRoot, pathname.slice("/__zod/".length));
 
-      if (!target.startsWith(`${zodRoot}/`)) return route.abort();
+      if (!target.startsWith(zodRoot + sep)) return route.abort();
 
       return route.fulfill({
         contentType: "text/javascript",
@@ -1386,6 +1388,15 @@ try {
     await results.click();
     await working.click();
     assert.equal(await working.locator(".op-group-count").count(), 0);
+
+    const rowOpacity = (link) =>
+      link.evaluate((el) => getComputedStyle(el.closest(".op-thread")).opacity);
+
+    assert.equal(await working.evaluate((el) => getComputedStyle(el).opacity), "1");
+    assert.equal(await rowOpacity(pinned), "1");
+    assert.equal(await rowOpacity(active), "0.5");
+    await active.hover();
+    assert.equal(await rowOpacity(active), "0.5");
     assert.equal(await active.locator(".ct-conversation-summary, [data-tone=active]").count(), 0);
     await active.locator(".ct-project-mark > .ctf-orbit").waitFor();
     assert.equal(
@@ -1495,6 +1506,22 @@ try {
     await patchThread("pinned", { isUnread: false });
     await pinned.and(page.locator('[data-unread="false"]')).waitFor();
     assert.equal(await pinned.evaluate((el) => getComputedStyle(el).backgroundImage), "none");
+    await page.evaluate(
+      (snapshot) => globalThis.__rowInteractions.publish({ snapshot }),
+      inboxSnapshot({
+        running: [
+          inboxEntry("pinned", { view: "running", card: null, recap: "Checking the update" }),
+        ],
+      }),
+    );
+    await pinned.getByRole("progressbar").waitFor();
+    assert.equal(await rowOpacity(pinned), "0.5");
+    await page.evaluate(
+      (snapshot) => globalThis.__rowInteractions.publish({ snapshot }),
+      inboxSnapshot({ inbox: [inboxEntry("pinned", { recap: "Update checked" })] }),
+    );
+    await pinned.getByText("Update checked").waitFor();
+    assert.equal(await rowOpacity(pinned), "1");
     checks.push("Inbox fold counts, unread edge, project ring and stable agent progress");
     await finishRun({ closeServer: true });
   }
