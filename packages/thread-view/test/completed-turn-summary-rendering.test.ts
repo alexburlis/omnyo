@@ -374,6 +374,43 @@ describe("completed turn summary rendering", () => {
     ).toEqual([["work:command"], ["work:command"]]);
   });
 
+  it("keeps a direct answer after an accepted steer across work and an interruption", () => {
+    const event = createTimelineEventFactory({ threadId: "thread-1" });
+    const start = event.turnStarted();
+
+    const steer = event.clientTurnRequested({
+      target: { kind: "steer", expectedTurnId: "turn-1" },
+      text: "Still running?",
+    });
+
+    const { rows } = renderCompletedTimeline({
+      events: [
+        start,
+        steer,
+        event.inputAccepted({ clientRequestId: steer.data.requestId }),
+        event.commandCompleted({ itemId: "check", command: "pnpm test" }),
+        event.assistantCompleted({
+          itemId: "answer",
+          text: "Yes, tests are running.",
+        }),
+        event.commandCompleted({ itemId: "next", command: "pnpm lint" }),
+        event.assistantCompleted({
+          itemId: "progress",
+          text: "Checking results.",
+        }),
+        event.turnCompleted({ status: "interrupted" }),
+      ],
+    });
+
+    expect(rows).toContainEqual(
+      expect.objectContaining({
+        kind: "conversation",
+        role: "assistant",
+        text: "Yes, tests are running.",
+      }),
+    );
+  });
+
   it("keeps the last assistant message visible before an accepted in-turn steer", () => {
     const event = createTimelineEventFactory({ threadId: "thread-1" });
 

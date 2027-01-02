@@ -172,6 +172,46 @@ function rowWrapper(container: HTMLElement, rowId: string): HTMLElement {
 }
 
 describe("one quiet activity line per turn", () => {
+  it("keeps a resumed interruption in Activity without a retry instruction even when opened", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    const rows = [
+      finishedTurn({ status: "interrupted", turnId: "old" }),
+      systemRow({
+        systemKind: "error",
+        status: "error",
+        seq: 21,
+        turnId: "old",
+        id: "disconnected",
+        title: "Host disconnected",
+        errorCode: "host_daemon_restarted",
+        detail: "Please retry the thread to continue.",
+      }),
+      commandRow({
+        id: "resumed",
+        command: "pnpm test",
+        status: "pending",
+        turnId: "new",
+        seq: 24,
+      }),
+    ];
+
+    render(<Provider>{timeline(rows)}</Provider>);
+    expect(screen.queryByText("Host disconnected")).toBeNull();
+    expect(screen.queryByText(/stopped/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Activity/ }));
+
+    const failure = document.querySelector<HTMLButtonElement>(
+      '[data-timeline-row-id="disconnected"] button[aria-expanded]',
+    );
+
+    if (!failure) throw new Error("Missing historical interruption");
+    fireEvent.click(failure);
+    expect(screen.getByText("Host disconnected")).toBeTruthy();
+    expect(screen.getByText("host_daemon_restarted")).toBeTruthy();
+    expect(screen.queryByText(/Please retry/)).toBeNull();
+  });
+
   it("keeps a recovered failure accessible in Minimalist mode", () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
     render(

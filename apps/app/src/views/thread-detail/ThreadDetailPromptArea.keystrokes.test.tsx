@@ -363,10 +363,10 @@ function makeThread(id: string): ThreadWithRuntime {
   });
 }
 
-function makeQueuedMessage(): ThreadQueuedMessage {
+function makeQueuedMessage(threadId: string): ThreadQueuedMessage {
   return makeThreadQueuedMessage({
     id: "qmsg_1",
-    threadId: "thr_keystrokes",
+    threadId,
     content: [{ type: "text", text: "Already queued", mentions: [] }],
     model: "gpt-5",
     createdAt: 1,
@@ -530,8 +530,9 @@ describe("ThreadDetailPromptArea published composer host", () => {
 
     const ownerRendersBeforeTyping = mocks.promptAreaRenders.mock.calls.length;
     fireEvent.change(input, { target: { value: typed[0] } });
-    const ownerRendersAfterFirstKey = mocks.promptAreaRenders.mock.calls.length;
-    expect(ownerRendersAfterFirstKey).toBeGreaterThan(ownerRendersBeforeTyping);
+    expect(screen.getByTestId("published-host-draft").textContent).toBe(
+      typed[0],
+    );
 
     for (let index = 2; index <= typed.length; index += 1) {
       fireEvent.change(input, { target: { value: typed.slice(0, index) } });
@@ -540,7 +541,7 @@ describe("ThreadDetailPromptArea published composer host", () => {
     expect(input.value).toBe(typed);
     expect(screen.getByTestId("published-host-draft").textContent).toBe(typed);
     expect(mocks.promptAreaRenders).toHaveBeenCalledTimes(
-      ownerRendersAfterFirstKey,
+      ownerRendersBeforeTyping,
     );
     expect(shellRenderCount()).toBe(rendersAfterMount);
     expect(observedShellHosts().at(-1)).toBe(hostAfterMount);
@@ -611,7 +612,7 @@ describe("ThreadDetailPromptArea published composer host", () => {
   });
 
   it("saves the latest edit through the host published at the start of the session", async () => {
-    const queued = { ...makeQueuedMessage(), threadId };
+    const queued = makeQueuedMessage(threadId);
     queryMocks.queuedMessages = [queued];
     mocks.updateQueuedMessageMutateAsync.mockResolvedValueOnce({
       ...queued,
@@ -645,7 +646,7 @@ describe("ThreadDetailPromptArea published composer host", () => {
   });
 
   it("swaps to a per-session stable host for inline queued-message edits and streams the inline draft", () => {
-    queryMocks.queuedMessages = [makeQueuedMessage()];
+    queryMocks.queuedMessages = [makeQueuedMessage(threadId)];
     renderPromptArea({ thread: makeThread(threadId) });
     const rendersAfterMount = shellRenderCount();
     const threadHost = observedShellHosts().at(-1);

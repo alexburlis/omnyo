@@ -991,10 +991,10 @@ export function deriveThreadContextCatalog(args: {
     const classification =
       record.pluginId === null ? null : classifyPluginId(record.pluginId);
 
-    const exposure = classifyToolExposure(
-      classification,
-      args.discoveryStrategy,
-    );
+    const exposure =
+      record.pluginId === null && record.tool.name === "parallel_tasks"
+        ? "eager"
+        : classifyToolExposure(classification, args.discoveryStrategy);
 
     if (exposure === "deferred-lookup") {
       hasDeferredLookupTool = true;
