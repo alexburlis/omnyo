@@ -177,6 +177,12 @@ it("dispatches only the active copy's commands under an existing origin grant, w
       .mockResolvedValue({ exitCode: 0, stdout: "ok", stderr: "" });
 
     const { threadId } = f.body;
+    const sha = "b1".repeat(20);
+    const expected = ["--expect-commit", sha];
+    expect(
+      (await f.post({ ...f.body, argv: ["sync", threadId, ...expected] }))
+        .status,
+    ).toBe(403);
     expect(
       (
         await f.post(f.body, {
@@ -194,6 +200,19 @@ it("dispatches only the active copy's commands under an existing origin grant, w
       ["run", "other", "--", "true"],
       ["other", threadId],
       ["sync", threadId, "--", "evil"],
+      ["sync", "other", ...expected],
+      ["sync", threadId, "--expect-commit"],
+      ["sync", threadId, "--expect-commit", "HEAD"],
+      ["sync", threadId, "--expect-commit", sha.toUpperCase()],
+      ["sync", threadId, "--expect-commit", sha.slice(1)],
+      ["sync", threadId, "--expect-commit", sha + "0"],
+      ["sync", threadId, "--expect-commit", "--json", sha],
+      ["sync", threadId, ...expected, ...expected],
+      ["sync", threadId, "--json", ...expected, "--json"],
+      ["sync", threadId, ...expected, "--detach"],
+      ["pull", threadId, ...expected],
+      ["return", threadId, ...expected],
+      ["run", threadId, ...expected, "--", "id"],
       ["run", threadId, "--detach", "other", "--", "id"],
     ]) {
       expect((await f.post({ ...f.body, argv })).status).toBe(403);
@@ -223,6 +242,10 @@ it("dispatches only the active copy's commands under an existing origin grant, w
       f.body.argv,
       ["pull", threadId, "--json"],
       ["sync", threadId],
+      ["sync", threadId, "--json"],
+      ["sync", threadId, ...expected],
+      ["sync", threadId, "--json", ...expected],
+      ["sync", threadId, "--expect-commit", "a".repeat(64), "--json"],
     ]) {
       const res = await f.post(
         { ...f.body, argv },

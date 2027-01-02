@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdtemp,
   readFile,
@@ -124,6 +124,58 @@ function hostResponder(overrides: Record<string, Responder> = {}): Responder {
 
     return respond(call);
   };
+}
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+      ...args,
+    ],
+    { cwd, encoding: "utf8" },
+  ).trim();
+
+async function gitHost(dir: string) {
+  const { default: host } = await import("./host.js");
+
+  return hostResponder(
+    Object.fromEntries(
+      [
+        "checkPrerequisites",
+        "createSnapshot",
+        "verifySnapshot",
+        "relayDigest",
+        "readRelay",
+        "appendRelay",
+        "deleteRelay",
+        "materialize",
+        "listSideRefs",
+        "prepareCopyBack",
+        "applyCopyBack",
+        "confirmCopyBack",
+      ].map((method) => [
+        method,
+        (call: HostRpcCall) => {
+          const handler = host.handlers[method as keyof typeof host.handlers];
+
+          return handler(
+            call.input as never,
+            {
+              experimental_paths: { dataDir: join(dir, call.hostId) },
+            } as never,
+          );
+        },
+      ]),
+    ),
+  );
 }
 
 type StepStatus = "exited" | "running" | "disconnected";
@@ -369,10 +421,8 @@ describe("temporary copy provider", () => {
   );
 
   it("materializes identical committed inputs with and without a worker source", async () => {
-    const { execFileSync } = await import("node:child_process");
     const { createHash } = await import("node:crypto");
     const { loadavg } = await import("node:os");
-    const { default: host } = await import("./host.js");
     const profile = process.env.OMNYO_PROFILE_WORKER_COPY === "1";
 
     const dir = await realpath(
@@ -381,23 +431,6 @@ describe("temporary copy provider", () => {
 
     const sourcePath = join(dir, "source");
     const worker = join(dir, "worker");
-
-    const git = (cwd: string, ...args: string[]) =>
-      execFileSync(
-        "git",
-        [
-          "-c",
-          "user.name=Test",
-          "-c",
-          "user.email=test@example.com",
-          "-c",
-          "commit.gpgsign=false",
-          "-c",
-          "core.hooksPath=/dev/null",
-          ...args,
-        ],
-        { cwd, encoding: "utf8" },
-      ).trim();
 
     try {
       git(dir, "init", "-q", sourcePath);
@@ -424,33 +457,7 @@ describe("temporary copy provider", () => {
         const local = [1, 2].includes(index % 4);
 
         const { provider, createContext, harness } = await setup(
-          hostResponder(
-            Object.fromEntries(
-              [
-                "checkPrerequisites",
-                "createSnapshot",
-                "verifySnapshot",
-                "relayDigest",
-                "readRelay",
-                "appendRelay",
-                "deleteRelay",
-                "materialize",
-              ].map((method) => [
-                method,
-                (call: HostRpcCall) => {
-                  const handler =
-                    host.handlers[method as keyof typeof host.handlers];
-
-                  return handler(
-                    call.input as never,
-                    {
-                      experimental_paths: { dataDir: join(dir, call.hostId) },
-                    } as never,
-                  );
-                },
-              ]),
-            ),
-          ),
+          await gitHost(dir),
         );
 
         const start = performance.now();
@@ -1157,6 +1164,9 @@ describe("temporary copy provider", () => {
       'omnyo temporary-copy run "$OMNYO_THREAD_ID" -- <command>',
     );
     expect(text).toContain('omnyo temporary-copy return "$OMNYO_THREAD_ID"');
+    expect(text).toContain(COPY_PATH);
+    expect(text).toContain("--expect-commit");
+    expect(text).toContain("verifiedRef.name");
     expect(text?.length).toBeLessThanOrEqual(4096);
     expect(text).toContain("no setup hook");
     expect(text).toContain("Verify readiness");
@@ -1317,6 +1327,128 @@ describe("temporary copy provider", () => {
       expect(calls(harness)).toContain(`applyCopyBack@${ORIGIN}`),
     );
     expect(prepareInput(harness)).toMatchObject({ recordUnsaved: false });
+  });
+
+  it("verifies the requested commit from a separate worktree even when the copy branch never moves", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "handoff-")));
+
+    try {
+      const sourcePath = join(dir, "origin");
+      const outside = join(dir, "outside");
+      git(dir, "init", "-q", sourcePath);
+      git(sourcePath, "commit", "--allow-empty", "-qm", "base");
+      const base = git(sourcePath, "rev-parse", "HEAD");
+
+      const respond = await gitHost(dir);
+      let loseReply = true;
+
+      const { provider, createContext, harness } = await setup(async (call) => {
+        const result = await respond(call);
+
+        if (call.method === "confirmCopyBack" && loseReply) {
+          loseReply = false;
+          throw new Error("Lost confirmation");
+        }
+
+        return result;
+      });
+
+      const copy = await provider.create({
+        ...createContext,
+        inputs: {
+          ...createContext.inputs,
+          sourcePath,
+          worktree: { branch: { kind: "named", name: "HEAD" } },
+        },
+      });
+
+      if (copy.status !== "created") throw new Error(JSON.stringify(copy));
+      git(dir, "clone", "-q", "--no-local", sourcePath, outside);
+      const lane = join(dir, "lane");
+      git(outside, "worktree", "add", "-qb", "fix", lane);
+      await writeFile(join(lane, "fix.txt"), "verified");
+      git(lane, "add", "fix.txt");
+      git(lane, "commit", "-qm", "worker fix");
+      const tip = git(lane, "rev-parse", "HEAD");
+
+      const sync = () =>
+        harness.behavior.runCli([
+          "sync",
+          THREAD_ID,
+          "--expect-commit",
+          tip,
+          "--json",
+        ]);
+
+      const plain = await harness.behavior.runCli(["sync", THREAD_ID]);
+      expect(plain.exitCode, plain.stderr).toBe(0);
+      expect(plain.stdout).toContain("No new commits");
+      expect(plain.stdout).toContain(base);
+      const before = calls(harness).length;
+      const missing = await sync();
+      expect(missing.exitCode).toBe(1);
+      expect(missing.stderr).toContain("outside this temporary copy");
+      expect(calls(harness).slice(before)).not.toContain(
+        `applyCopyBack@${ORIGIN}`,
+      );
+
+      git(
+        copy.path,
+        "fetch",
+        "-q",
+        "--no-tags",
+        "--no-write-fetch-head",
+        lane,
+        `${tip}:refs/heads/handoff-${tip}`,
+      );
+      git(outside, "worktree", "remove", lane);
+      expect(git(copy.path, "rev-parse", "HEAD")).toBe(base);
+      const lost = await sync();
+      expect(lost.exitCode).toBe(1);
+      expect(lost.stderr).toContain("Lost confirmation");
+
+      const refs = () =>
+        git(sourcePath, "for-each-ref", "--format=%(objectname) %(refname)");
+
+      const applied = refs();
+      expect(
+        applied.split("\n").filter((line) => line.startsWith(tip)),
+      ).toHaveLength(1);
+      const synced = await sync();
+      expect(synced.exitCode, synced.stderr).toBe(0);
+      expect(await sync()).toEqual(synced);
+      expect(refs()).toBe(applied);
+
+      const { verifiedRef } = JSON.parse(synced.stdout);
+      expect(verifiedRef.sha).toBe(tip);
+      expect(git(sourcePath, "rev-parse", verifiedRef.name)).toBe(tip);
+      expect(git(sourcePath, "show", `${verifiedRef.name}:fix.txt`)).toBe(
+        "verified",
+      );
+      expect(git(sourcePath, "rev-parse", "HEAD")).toBe(base);
+      expect(git(sourcePath, "status", "--porcelain")).toBe("");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an unconfirmed origin even after the branch update succeeds", async () => {
+    const { api, harness } = await setup(
+      hostResponder({ confirmCopyBack: () => ({ confirmed: false }) }),
+    );
+
+    await api.storage.kv.set(`copy:${THREAD_ID}`, RECORD);
+
+    const result = await harness.behavior.runCli([
+      "sync",
+      THREAD_ID,
+      "--expect-commit",
+      TIP,
+    ]);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("Could not confirm");
+    expect(calls(harness)).toContain(`confirmCopyBack@${ORIGIN}`);
   });
 
   it("syncs on demand from the CLI", async () => {
