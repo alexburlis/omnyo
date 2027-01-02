@@ -104,8 +104,16 @@ export const terminalCreateTargetSchema = z.discriminatedUnion("kind", [
 
 export type TerminalCreateTarget = z.infer<typeof terminalCreateTargetSchema>;
 
+export const terminalAdmissionSchema = z
+  .object({
+    mode: z.enum(["shared", "exclusive"]),
+    operationId: z.uuid().toLowerCase(),
+  })
+  .strict();
+
 export const createTerminalRequestSchema = z
   .object({
+    admission: terminalAdmissionSchema.optional(),
     explicitWaitVersion: z.literal(1).optional(),
     cols: terminalColsSchema,
     rows: terminalRowsSchema,
@@ -133,7 +141,18 @@ export const createTerminalRequestSchema = z
     target: terminalCreateTargetSchema,
     title: z.string().trim().min(1).max(200).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ admission, start }) =>
+      admission === undefined ||
+      (start?.mode === "argv" &&
+        !!start.argv[0]?.trim() &&
+        start.argv.every((arg) => !arg.includes("\0"))),
+    {
+      message: "Admission requires argv with an executable and no null bytes.",
+      path: ["start"],
+    },
+  );
 
 export type CreateTerminalRequest = z.infer<typeof createTerminalRequestSchema>;
 

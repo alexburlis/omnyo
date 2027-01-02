@@ -1923,6 +1923,76 @@ describe("machine access decisions", () => {
       expect(commandsB).toHaveLength(4);
     });
   });
+  it("reuses a bound one-command approval on retry only for identical managed inputs", async () => {
+    await withTestHarness(async (harness) => {
+      const { command, headers, siblingHeaders, socket, target } =
+        setupCommandGrant(harness);
+
+      harness.deps.config.crossHostTerminalGrants = [];
+      harness.hub.recordManagedCommandSupport(target.session.id);
+      const owner = ownerAccess(harness);
+
+      const payload = {
+        ...command,
+        start: { mode: "argv", argv: ["tool", "--measure"] },
+        admission: {
+          mode: "exclusive",
+          operationId: "508b28a1-c8b6-44d1-bc65-188c3b915a00",
+        },
+      };
+
+      const route = "/api/v1/terminals";
+
+      const creating = harness.app.request(
+        ...jsonPost(route, payload, {
+          ...headers,
+          [MACHINE_ACCESS_REQUEST_HEADER]: "1",
+        }),
+      );
+
+      const id = await owner.requestId();
+      expect(
+        (await owner.submit("decide", { id, decision: "once" })).status,
+      ).toBe(200);
+      expect((await creating).status).toBe(201);
+      const open = await waitForDaemonMessage(socket);
+
+      if (open.type !== "terminal.open") throw new Error(open.type);
+      acknowledgeTerminalOpen(
+        { ...target, socket, harness },
+        open,
+        command.target.cwd,
+      );
+
+      const replay = await harness.app.request(
+        ...jsonPost(route, payload, headers),
+      );
+
+      expect(replay.status).toBe(201);
+      expect(await readJson(replay)).toMatchObject({ id: open.terminalId });
+      expect(
+        (
+          await harness.app.request(
+            ...jsonPost(
+              route,
+              { ...payload, start: { mode: "argv", argv: ["another"] } },
+              headers,
+            ),
+          )
+        ).status,
+      ).toBe(409);
+      expect(
+        (await harness.app.request(...jsonPost(route, payload, siblingHeaders)))
+          .status,
+      ).toBe(403);
+      expect(
+        readDaemonOperationMessages(socket).filter(
+          (m) => m.type === "terminal.open",
+        ),
+      ).toHaveLength(1);
+      expect((await owner.state()).requests).toHaveLength(0);
+    });
+  });
   it.each(["machine", "global"])(
     "binds %s automatic commands to the original chat and ends access on revocation",
     async (scope) => {

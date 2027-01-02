@@ -18,6 +18,7 @@ import {
 } from "@omnyo/test-helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RuntimeManager } from "../runtime-manager.js";
+import { ManagedCommandReceipts } from "./managed-command-receipts.js";
 import {
   ensureNodePtySpawnHelpersExecutableInPackage,
   resolveDefaultTerminalShell,
@@ -62,6 +63,8 @@ interface WaitForOutputArgs {
 type TerminalMessageObserver = (message: HostDaemonDaemonWsMessage) => void;
 
 interface CreateHarnessOptions {
+  authorizeOpen?: () => Promise<void>;
+  managedCommandReceipts?: ManagedCommandReceipts;
   closeGracePeriodMs?: number;
   exitedRetentionMs?: number;
   maxExitedScrollbackBytes?: number;
@@ -353,6 +356,8 @@ function createHarnessWithOptions(
   });
 
   const manager = new TerminalManager({
+    authorizeOpen: args.authorizeOpen,
+    managedCommandReceipts: args.managedCommandReceipts,
     closeGracePeriodMs: args.closeGracePeriodMs,
     exitedRetentionMs: args.exitedRetentionMs,
     maxExitedScrollbackBytes: args.maxExitedScrollbackBytes,
@@ -511,11 +516,222 @@ function textChunk(text: string, seq: number): TerminalOutputChunk {
   };
 }
 
+function managedOpen(code: string, timeoutMs = 10_000) {
+  return {
+    type: "terminal.open" as const,
+    contributedEnv: [],
+    requestId: "open-1",
+    terminalId: "term-1",
+    target: { kind: "host_path" as const, cwd: process.cwd() },
+    cols: 80,
+    rows: 24,
+    start: {
+      mode: "argv" as const,
+      argv: [process.execPath, "-e", code, "literal $value & *"],
+      timeoutMs,
+    },
+  };
+}
+
 describe("TerminalManager", () => {
   afterEach(async () => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
     await cleanupTempDirs();
+  });
+
+  it("preserves managed argv and replays the original exit without re-execution until acknowledged", async () => {
+    const dataDir = await makeTempDir();
+    const logger = createFakeLogger();
+
+    const receipts = new ManagedCommandReceipts(
+      dataDir,
+      "host",
+      "first",
+      logger,
+    );
+
+    const harness = createHarnessWithOptions({
+      managedCommandReceipts: receipts,
+      resolveShell: async () => {
+        throw new Error("must not resolve a shell");
+      },
+      onSendMessage: () => undefined,
+    });
+
+    const open = managedOpen(
+      "console.log(process.argv[1]); process.exitCode = 7",
+    );
+
+    try {
+      await harness.manager.handleMessage(open);
+      await streamTerminalOutput(harness.manager);
+      await vi.waitFor(
+        () =>
+          expect(harness.messages).toContainEqual(
+            expect.objectContaining({
+              type: "terminal.exited",
+              exitCode: 7,
+              timedOut: false,
+              treeTermination: "confirmed",
+              daemonInstanceId: "first",
+            }),
+          ),
+        { timeout: 15_000 },
+      );
+      expect(collectTerminalOutput(harness.messages)).toContain(
+        "literal $value & *",
+      );
+      await harness.manager.handleMessage(open);
+      await harness.manager.handleMessage({
+        type: "terminal.close",
+        terminalId: "term-1",
+        reason: "user",
+      });
+      expect(
+        harness.messages.filter((m) => m.type === "terminal.opened"),
+      ).toHaveLength(1);
+      expect(
+        harness.messages.filter((m) => m.type === "terminal.exited"),
+      ).toHaveLength(1);
+
+      const restored = new ManagedCommandReceipts(
+        dataDir,
+        "host",
+        "second",
+        logger,
+      );
+
+      const replay = vi.fn();
+      await restored.replay(replay);
+      expect(replay).toHaveBeenCalledWith(
+        harness.messages.find((m) => m.type === "terminal.exited"),
+      );
+      await restored.acknowledge("term-1");
+      await restored.replay(replay);
+      expect(replay).toHaveBeenCalledTimes(1);
+    } finally {
+      await harness.manager.shutdownAll();
+      harness.manager.dispose();
+    }
+  }, 30_000);
+
+  it.each(["timeout", "close", "shutdown", "leader exit"])(
+    "confirms the whole owned group is gone after %s",
+    async (reason) => {
+      const harness = createHarnessWithOptions({
+        closeGracePeriodMs: 100,
+        resolveShell: async () => "/bin/sh",
+        onSendMessage: () => undefined,
+      });
+
+      const command = `
+      const child = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setTimeout(() => {}, 25000)"], {stdio:"ignore"});
+      console.log("descendant:" + child.pid);
+      ${reason === "leader exit" ? "child.unref();" : ""}
+    `;
+
+      try {
+        await harness.manager.handleMessage(
+          managedOpen(command, reason === "timeout" ? 3500 : 15_000),
+        );
+        await streamTerminalOutput(harness.manager);
+        await waitForOutputContaining({
+          messages: harness.messages,
+          text: "descendant:",
+        });
+
+        const pid = Number(
+          /descendant:(\d+)/u.exec(
+            collectTerminalOutput(harness.messages),
+          )?.[1],
+        );
+
+        expect(pid).toBeGreaterThan(1);
+
+        if (reason === "close")
+          await harness.manager.handleMessage({
+            type: "terminal.close",
+            terminalId: "term-1",
+            reason: "user",
+          });
+
+        if (reason === "shutdown") await harness.manager.shutdownAll();
+        await vi.waitFor(
+          () =>
+            expect(harness.messages).toContainEqual(
+              expect.objectContaining({
+                type: "terminal.exited",
+                exitCode: reason === "leader exit" ? 0 : null,
+                timedOut: reason === "timeout",
+                treeTermination: "confirmed",
+              }),
+            ),
+          { timeout: 10_000 },
+        );
+        expect(() => process.kill(pid, 0)).toThrow();
+        expect(
+          harness.messages.filter((m) => m.type === "terminal.exited"),
+        ).toHaveLength(1);
+      } finally {
+        await harness.manager.shutdownAll();
+        harness.manager.dispose();
+      }
+    },
+    30_000,
+  );
+
+  it("cancels a managed open awaiting authorization before it can dispatch", async () => {
+    const gate = createDeferredPromise<void>();
+
+    const harness = createHarnessWithOptions({
+      authorizeOpen: () => gate.promise,
+      resolveShell: async () => "/bin/sh",
+      onSendMessage: () => undefined,
+    });
+
+    const opening = harness.manager.handleMessage(
+      managedOpen("process.exit(0)"),
+    );
+
+    const closing = harness.manager.handleMessage({
+      type: "terminal.close",
+      terminalId: "term-1",
+      reason: "user",
+    });
+
+    gate.resolve();
+    await Promise.all([opening, closing]);
+    expect(harness.messages).toEqual([
+      expect.objectContaining({ type: "terminal.error", notStarted: true }),
+      expect.objectContaining({
+        type: "terminal.exited",
+        exitCode: null,
+        treeTermination: "confirmed",
+      }),
+    ]);
+  });
+
+  it("distinguishes a pre-spawn denial from an unknown close", async () => {
+    const harness = createHarness();
+    const open = managedOpen("process.exit(0)");
+    open.target.cwd = "not-absolute";
+    await harness.manager.handleMessage(open);
+    expect(harness.messages).toEqual([
+      expect.objectContaining({ type: "terminal.error", notStarted: true }),
+      expect.objectContaining({
+        type: "terminal.exited",
+        exitCode: null,
+        treeTermination: "confirmed",
+      }),
+    ]);
+    await harness.manager.handleMessage({
+      type: "terminal.close",
+      terminalId: "term-1",
+      reason: "user",
+    });
+    expect(harness.messages).toHaveLength(2);
+    expect(harness.adapter.spawned).toHaveLength(0);
   });
 
   it("opens a PTY in the workspace and keeps the environment active", async () => {

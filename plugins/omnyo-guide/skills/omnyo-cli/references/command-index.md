@@ -189,6 +189,10 @@ readiness. The default waits for a complete refresh.
 
 - `omnyo run`
 
+For a bounded build, use `omnyo run --machine <name> --admission shared --operation-id <uuid> -- <program> [args...]`.
+Use `exclusive` for a foreground measurement that must run alone among managed
+commands on that machine. Keep the UUID for retries of the identical request.
+
 ## machine
 
 - `omnyo machine`
@@ -314,6 +318,10 @@ thread-operation.md or `omnyo guide previews` before registering a server.
 - `omnyo terminal restart`
 - `omnyo terminal close`
 - `omnyo terminal stop`
+
+`terminal create` accepts the same admission flags as `run`. Pass argv after
+`--` and omit `--attach`. Follow the returned terminal ID or chat handle while
+the command waits to start. See `omnyo guide terminals` for limits.
 
 Read [thread command index](thread-command-index.md) for this topic.
 
@@ -478,6 +486,7 @@ Read [thread command index](thread-command-index.md) for this topic.
 ## auth
 
 - `omnyo auth`
+- `omnyo auth approve`
 - `omnyo auth token`
 - `omnyo auth url`
 - `omnyo auth rotate-token`

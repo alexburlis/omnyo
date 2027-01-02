@@ -317,6 +317,13 @@ export function registerInternalSessionRoutes(
       deps.hub.recordAntigravityLoginSupport(session.id);
     }
 
+    if (payload.supportsManagedCommands) {
+      deps.hub.recordManagedCommandSupport(
+        session.id,
+        payload.managedCommandBootId,
+      );
+    }
+
     if (payload.supportsForcedUpdateStop) {
       deps.hub.recordForcedUpdateStopSupport(session.id);
     }
