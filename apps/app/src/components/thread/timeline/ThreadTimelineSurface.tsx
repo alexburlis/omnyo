@@ -72,6 +72,7 @@ export interface HostConnectionNotice {
 }
 
 export interface ThreadTimelineSurfaceProps {
+  parallelTasks?: ThreadTimelineRowsProps["parallelTasks"];
   completion?: ThreadTimelineRowsProps["completion"];
   displayedPendingInteractions?: ThreadTimelineRowsProps["displayedPendingInteractions"];
   activeThinking: ActiveThinking | null;
@@ -168,6 +169,7 @@ function useTimelineRowsWithPendingStop(
 
 export const ThreadTimelineSurface = memo(function ThreadTimelineSurface({
   completion,
+  parallelTasks,
   activeThinking,
   displayedPendingInteractions,
   canSpawnChild,
@@ -368,6 +370,7 @@ export const ThreadTimelineSurface = memo(function ThreadTimelineSurface({
               {!timelineError &&
               !hasOlderTimelineRows &&
               timelineRowsWithPendingStop.length === 0 &&
+              !parallelTasks?.children.length &&
               messagesAwaitingCompaction.length === 0 &&
               !isOngoingIndicatorVisible &&
               !hostConnectionNotice ? (
@@ -375,8 +378,10 @@ export const ThreadTimelineSurface = memo(function ThreadTimelineSurface({
                   No messages yet. Send a message below to start.
                 </p>
               ) : null}
-              {timelineRowsWithPendingStop.length > 0 ? (
+              {timelineRowsWithPendingStop.length > 0 ||
+              parallelTasks?.children.length ? (
                 <ThreadTimelineRows
+                  parallelTasks={parallelTasks}
                   completion={completion}
                   canSpawnChild={canSpawnChild}
                   onForkMessage={onForkMessage}

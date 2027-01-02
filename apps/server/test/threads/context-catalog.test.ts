@@ -1,3 +1,4 @@
+import { PARALLEL_TASKS_TOOL } from "../../src/services/threads/parallel-task-tool.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -83,6 +84,22 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
         dataDirAgentInstructions: null,
         workspaceAgentInstructions: null,
       };
+
+      const parallel = deriveThreadContextCatalog({
+        ...input,
+        selectedTools: [
+          {
+            tool: PARALLEL_TASKS_TOOL,
+            pluginId: null,
+            instructions: null,
+            registeredInputSchema: PARALLEL_TASKS_TOOL.inputSchema,
+          },
+        ],
+      });
+
+      expect(parallel.dynamicTools).toContainEqual(
+        expect.objectContaining({ name: "parallel_tasks", exposure: "eager" }),
+      );
 
       const selectedTools = ["glance_set", "report_chat_outcome"].map(
         (name) => ({

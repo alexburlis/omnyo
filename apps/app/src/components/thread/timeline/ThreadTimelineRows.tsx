@@ -32,6 +32,8 @@ import {
   TimelineTurnActivityLine,
   TimelineTurnActivityTooltip,
 } from "./TimelineTurnActivityLine";
+import { ParallelTasks } from "./ParallelTasks";
+import { splitDelegations, type ManagedTasks } from "./parallel-tasks";
 import { hideBannerPendingTimelineRows } from "./single-ask";
 import type { PendingInteraction, ThreadQuestion } from "@omnyo/domain";
 import {
@@ -276,6 +278,7 @@ import { canonicalAppOrigin } from "@/lib/canonical-app-origin";
 import { useMeasuredWidthSource } from "@/lib/measured-width-source";
 
 export interface ThreadTimelineRowsProps {
+  parallelTasks?: ManagedTasks;
   displayedPendingInteractions?: readonly PendingInteraction[];
   nativeQuestions?: readonly ThreadQuestion[];
   completion?: ThreadWorkSummary;
@@ -4121,7 +4124,9 @@ function ThreadTimelineRowsComponent(props: ThreadTimelineRowsProps) {
 
   return (
     <TimelineImageGallery key={ownerKey}>
-      <ThreadTimelineRowsForTimelineView {...props} />
+      <SearchMessageLocationProvider threadId={props.threadId}>
+        <ThreadTimelineRowsForTimelineView {...props} />
+      </SearchMessageLocationProvider>
     </TimelineImageGallery>
   );
 }
@@ -4129,16 +4134,38 @@ function ThreadTimelineRowsComponent(props: ThreadTimelineRowsProps) {
 function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
   const getViewRows = useTimelineViewRowsCache();
 
-  const rows = useMemo(
-    () =>
-      getViewRows(
-        hideBannerPendingTimelineRows(
-          props.timelineRows,
-          props.displayedPendingInteractions,
-        ),
-      ),
-    [getViewRows, props.timelineRows, props.displayedPendingInteractions],
-  );
+  const { target } = useSearchMessageLocation();
+  const groupDelegations = props.parallelTasks !== undefined && target === null;
+
+  const { rows, native } = useMemo(() => {
+    const source = hideBannerPendingTimelineRows(
+      props.timelineRows,
+      props.displayedPendingInteractions,
+    );
+
+    if (!groupDelegations || !props.threadId)
+      return { rows: getViewRows(source), native: [] };
+    const split = splitDelegations(source, props.threadId);
+
+    return {
+      rows: getViewRows(split.rows),
+      native: split.delegations.map((row): TimelineViewDelegationWorkRow => ({
+        ...row,
+        childRows:
+          row.childRows === null
+            ? null
+            : getViewRows(row.childRows, {
+                closedScope: row.status !== "pending",
+              }),
+      })),
+    };
+  }, [
+    getViewRows,
+    props.timelineRows,
+    props.displayedPendingInteractions,
+    props.threadId,
+    groupDelegations,
+  ]);
 
   const scopeActive =
     props.threadRuntimeDisplayStatus !== undefined &&
@@ -4414,7 +4441,7 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
 
   return (
     <CodeFenceRendererRegistryProvider registry={codeFenceRendererRegistry}>
-      <SearchMessageLocationProvider threadId={props.threadId}>
+      <ActivityContext.Provider value={props.liveActivity}>
         <MessageDirectiveRegistryProvider registry={messageDirectiveRegistry}>
           <TimelineRendererStaticContext.Provider value={staticContextValue}>
             <ActiveAssistantTurnIdContext.Provider
@@ -4438,26 +4465,38 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
                         <TimelineLiveProgressTailContext.Provider
                           value={props.hasLiveProgressTail ?? false}
                         >
-                          <ActivityContext.Provider value={props.liveActivity}>
-                            <TimelineRowsList
-                              completion={props.completion}
-                              completionMessageId={completionMessageId}
-                              hasPagedHistory={props.hasPagedHistory}
-                              hasOlderTimelineRows={props.hasOlderTimelineRows}
-                              isLoadingOlderTimelineRows={
-                                props.isLoadingOlderTimelineRows
+                          <TimelineRowsList
+                            completion={props.completion}
+                            completionMessageId={completionMessageId}
+                            hasPagedHistory={props.hasPagedHistory}
+                            hasOlderTimelineRows={props.hasOlderTimelineRows}
+                            isLoadingOlderTimelineRows={
+                              props.isLoadingOlderTimelineRows
+                            }
+                            onLoadOlderRows={props.onLoadOlderRows}
+                            rows={rows}
+                            scopeActive={scopeActive}
+                            showAssistantMessageActions={!props.readOnly}
+                            compactActivityIntents={false}
+                            spacing="top-level"
+                            unreadDividerPlacement={
+                              props.unreadDividerPlacement ?? null
+                            }
+                          />
+                          {props.parallelTasks ? (
+                            <ParallelTasks
+                              managed={
+                                props.readOnly
+                                  ? { ...props.parallelTasks, writable: false }
+                                  : props.parallelTasks
                               }
-                              onLoadOlderRows={props.onLoadOlderRows}
-                              rows={rows}
-                              scopeActive={scopeActive}
-                              showAssistantMessageActions={!props.readOnly}
-                              compactActivityIntents={false}
-                              spacing="top-level"
-                              unreadDividerPlacement={
-                                props.unreadDividerPlacement ?? null
-                              }
+                              native={native}
+                              onOpenLink={props.onOpenLink}
+                              renderNative={(row) => (
+                                <DelegationRowBody key={row.id} row={row} />
+                              )}
                             />
-                          </ActivityContext.Provider>
+                          ) : null}
                         </TimelineLiveProgressTailContext.Provider>
                       </MaintenanceRunOutcomesContext.Provider>
                     </CollapsedDecisionProseContext.Provider>
@@ -4475,7 +4514,7 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
             </ActiveAssistantTurnIdContext.Provider>
           </TimelineRendererStaticContext.Provider>
         </MessageDirectiveRegistryProvider>
-      </SearchMessageLocationProvider>
+      </ActivityContext.Provider>
     </CodeFenceRendererRegistryProvider>
   );
 }
