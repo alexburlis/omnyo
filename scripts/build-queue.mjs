@@ -20,7 +20,14 @@ import {
 import { recordTypecheck, recordWait } from "./lib/typecheck-metrics.mjs";
 import { sourceSnapshot } from "./lib/verification-inputs.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, watch } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  watch,
+} from "node:fs";
 import {
   mkdir,
   readdir,
@@ -32,7 +39,15 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { homedir, hostname } from "node:os";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { assertBuildStorageAdmission } from "../packages/process-utils/src/storage-admission.mjs";
@@ -100,7 +115,7 @@ export function resolveWaitTimeoutMs({ timeoutMs, waitPolicy } = {}) {
 
 const usage = `Usage: node scripts/build-queue.mjs [--build] [--label NAME] [--pr N] [--supersede SCOPE|auto] [--no-supersede] [--no-preempt] [--dev-wait] [--task-class NAME] [--timeout-ms N] [--execution-timeout-ms N] [--deadline-ms EPOCH_MS] [--poll-ms N] [--status] [--json] [--] <command> [args...]
 
-Serializes heavy Omnyo builds, installs, typechecks, and test runs into one queue per repository, rotating between chats.
+Serializes heavy Omnyo work across linked worktrees or managed copies of one project, rotating between chats.
 --dev-wait allows 120 minutes in line for development. Other callers wait 30 minutes.
 --pr N links the ticket to pull request N and fails fast (pr_already_closed) if the PR is CLOSED or MERGED before acquiring or while waiting.
 --timeout-ms overrides either wait. --execution-timeout-ms starts after admission.
@@ -353,23 +368,85 @@ export class BuildQueueSupersededError extends Error {
   }
 }
 
-/**
- * Resolve the shared build queue directory for an Omnyo repository checkout or worktree.
- */
-export function resolveBuildQueueDir(startDir = process.cwd()) {
-  const override = process.env.OMNYO_BUILD_QUEUE_DIR?.trim();
+function temporaryCopyQueue(gitCommonDir) {
+  const project = process.env.OMNYO_PROJECT_ID;
+  const thread = process.env.OMNYO_THREAD_ID;
+  const storage = process.env.OMNYO_THREAD_STORAGE;
+  const copy = dirname(gitCommonDir);
+  const key = basename(copy);
 
-  if (override) {
-    return resolve(override);
-  }
+  if (
+    !project ||
+    !thread ||
+    !/^[\w-]+$/u.test(project) ||
+    !/^[\w-]+$/u.test(thread) ||
+    !key.startsWith(thread + "-") ||
+    !/^[1-9]\d*$/u.test(key.slice(thread.length + 1))
+  )
+    return null;
 
-  const resolvedStart = resolve(startDir);
+  const data =
+    process.env.OMNYO_DATA_DIR?.trim() ||
+    (storage &&
+    basename(storage) === thread &&
+    basename(dirname(storage)) === "thread-storage"
+      ? dirname(dirname(storage))
+      : null);
 
-  return resolveGitCommonCacheDir(
-    resolvedStart,
-    "build-queue",
-    join(resolvedStart, ".omnyo-build-queue"),
+  if (!data || !isAbsolute(data) || !existsSync(data)) return null;
+  const daemon = realpathSync(data);
+
+  const managed = join(
+    daemon,
+    "plugins",
+    "environment-temporary-copy",
+    "host-data",
+    "copies",
+    key,
+    ".git",
   );
+
+  if (
+    relative(managed, realpathSync(gitCommonDir)) !== "" ||
+    !existsSync(join(gitCommonDir, "shallow")) ||
+    !existsSync(join(copy, "package.json"))
+  )
+    return null;
+  const manifest = JSON.parse(readFileSync(join(copy, "package.json"), "utf8"));
+
+  if (manifest.name !== "omnyo" || manifest.private !== true) return null;
+
+  const scope = createHash("sha256")
+    .update(JSON.stringify([hostname(), daemon, project]))
+    .digest("hex")
+    .slice(0, 32);
+
+  return join(homedir(), ".omnyo", "build-queues", scope);
+}
+
+function queueLocation(startDir, queueDir) {
+  const override = queueDir || process.env.OMNYO_BUILD_QUEUE_DIR?.trim();
+
+  if (override) return { queueDir: resolve(override), queueScope: "override" };
+  const dirs = resolveGitDirsSync(startDir);
+
+  if (!dirs)
+    return {
+      queueDir: resolve(startDir, ".omnyo-build-queue"),
+      queueScope: "checkout",
+    };
+  const shared = temporaryCopyQueue(dirs.gitCommonDir);
+
+  return shared
+    ? { queueDir: shared, queueScope: "temporary-copy-project" }
+    : {
+        queueDir: join(dirs.gitCommonDir, "omnyo-cache", "build-queue"),
+        queueScope: "git-common",
+      };
+}
+
+export function resolveBuildQueueDir(startDir = process.cwd()) {
+  return queueLocation(startDir).queueDir;
 }
 
 /**
@@ -907,19 +984,18 @@ function isOlderSameScopeTicket(entryRecord, incomingRecord) {
 export async function readBuildQueueStatus(options = {}) {
   const cwd = resolve(options.cwd ?? process.cwd());
 
-  const queueDir = options.queueDir
-    ? resolve(options.queueDir)
-    : resolveBuildQueueDir(cwd);
+  const location = queueLocation(cwd, options.queueDir);
+  const { queueDir } = location;
 
   if (!existsSync(queueDir)) {
-    return { queueDir, owner: null, waiting: [] };
+    return { ...location, owner: null, waiting: [] };
   }
 
   const lockState = await inspectLockOwner(queueDir);
   const { ordered: waiting } = await schedule(queueDir, lockState.owner);
 
   return {
-    queueDir,
+    ...location,
     owner: lockState.owner,
     waiting: await describeWaiters(queueDir, lockState, waiting),
   };
@@ -1217,9 +1293,7 @@ async function runTicket(opts, task) {
     });
   }
 
-  const queueDir = opts.queueDir
-    ? resolve(opts.queueDir)
-    : resolveBuildQueueDir(cwd);
+  const { queueDir, queueScope } = queueLocation(cwd, opts.queueDir);
 
   const label = opts.label || "build-task";
 
@@ -1309,7 +1383,8 @@ async function runTicket(opts, task) {
     replaceable: Boolean(scope) && opts.preemptible !== false,
     cwd,
     threadId: opts.threadId ?? process.env.OMNYO_THREAD_ID ?? null,
-    command: opts.command ?? null,
+    command:
+      queueScope === "temporary-copy-project" ? null : (opts.command ?? null),
     createdAtMs: createdMs,
     createdAt: new Date(createdMs).toISOString(),
   };
@@ -1826,10 +1901,20 @@ function wrappedArgs(tool, args) {
   return args.slice(i);
 }
 
-function isBuildCommand([command, ...args]) {
+function buildTool(command, args) {
   const tool = basename(command)
     .replace(/\.(?:cmd|exe)$/iu, "")
     .toLowerCase();
+
+  if (tool !== "node" || !/^pnpm\.c?js$/iu.test(basename(args[0] ?? "")))
+    return tool;
+  args.shift();
+
+  return "pnpm";
+}
+
+function isBuildCommand([command, ...args]) {
+  const tool = buildTool(command, args);
 
   if (["timeout", "gtimeout", "env"].includes(tool))
     return isBuildCommand(wrappedArgs(tool, args));
@@ -1892,6 +1977,96 @@ function isBuildCommand([command, ...args]) {
   return /^(?:install|i|ci|(?:desktop:)?build(?::.*)?|package(?::.*)?)$/u.test(
     args[0],
   );
+}
+
+export async function preflightWindowsInstall(
+  [command, ...args],
+  cwd,
+  env,
+  probe = execFileAsync,
+  signal,
+) {
+  if (
+    buildTool(command, args) !== "pnpm" ||
+    !["install", "i"].includes(args.shift()) ||
+    !args.includes("--frozen-lockfile") ||
+    !args.every((arg) =>
+      ["--frozen-lockfile", "--prefer-offline", "--offline"].includes(arg),
+    ) ||
+    env.npm_config_ignore_scripts === "true" ||
+    !existsSync(join(cwd, "package.json"))
+  )
+    return null;
+
+  const manifest = JSON.parse(
+    await readFile(join(cwd, "package.json"), "utf8"),
+  );
+
+  if (
+    manifest.name !== "omnyo" ||
+    !/^pnpm@10\.34\.5(?:\+|$)/u.test(manifest.packageManager)
+  )
+    return null;
+
+  const source = env.npm_config_build_from_source === "true";
+  const configured = env.npm_config_node_gyp;
+
+  if (configured) {
+    if (
+      isAbsolute(configured) &&
+      statSync(configured, { throwIfNoEntry: false })?.isFile()
+    )
+      return null;
+
+    const message =
+      "For native builds, npm_config_node_gyp must point to an existing absolute node-gyp.js path.";
+
+    if (source) throw new Error(message);
+
+    return message;
+  }
+
+  const base = env["ProgramFiles(x86)"] || env.ProgramFiles;
+
+  const unknown =
+    "Could not verify Visual Studio C++ tools with vswhere. Native builds may require a compatible npm_config_node_gyp.";
+
+  if (!base || !isAbsolute(base)) return unknown;
+  let versions;
+
+  try {
+    const { stdout } = await probe(
+      join(base, "Microsoft Visual Studio", "Installer", "vswhere.exe"),
+      [
+        "-products",
+        "*",
+        "-requires",
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+        "-property",
+        "installationVersion",
+      ],
+      { timeout: 2500, windowsHide: true, signal },
+    );
+
+    versions = stdout.trim().split(/\s+/u);
+  } catch {
+    signal?.throwIfAborted();
+
+    return unknown;
+  }
+
+  if (!versions.every((version) => /^\d+\.\d+(?:\.\d+)*$/u.test(version)))
+    return unknown;
+
+  if (!versions.every((version) => Number.parseInt(version, 10) >= 18))
+    return null;
+
+  const message =
+    "Building better-sqlite3 from source may fail. Only Visual Studio 18 or newer was detected. pnpm 10.34.5 bundles node-gyp 11.5.0. Set npm_config_node_gyp to an absolute, compatible node-gyp.js path.";
+
+  if (source) throw new Error(message);
+
+  return message;
 }
 
 function parseCliArgs(argv) {
@@ -2053,6 +2228,7 @@ export async function runBuildQueueCli(argv) {
       );
     } else {
       process.stdout.write(`Queue directory: ${state.queueDir}\n`);
+      process.stdout.write(`Queue scope: ${state.queueScope}\n`);
 
       if (state.owner) {
         const prTag = state.owner.pr ? `, pr=#${state.owner.pr}` : "";
@@ -2086,7 +2262,16 @@ export async function runBuildQueueCli(argv) {
     throw new Error(usage);
   }
 
-  const label = parsed.label || parsed.commandArgs.join(" ").slice(0, 80);
+  const command = parsed.commandArgs.join(" ");
+
+  const label =
+    parsed.label ||
+    (queueLocation(process.cwd()).queueScope === "temporary-copy-project"
+      ? basename(parsed.commandArgs[0]) +
+        "-" +
+        createHash("sha256").update(command).digest("hex").slice(0, 12)
+      : command.slice(0, 80));
+
   const controller = new AbortController();
   const ticketMeta = { ticketId: null, queueDir: null };
   let receivedSignal = null;
@@ -2133,7 +2318,7 @@ export async function runBuildQueueCli(argv) {
         executionTimeoutMs: parsed.executionTimeoutMs,
         deadlineMs: parsed.deadlineMs,
         pollMs: parsed.pollMs,
-        command: parsed.commandArgs.join(" "),
+        command,
         cwd: process.cwd(),
         signal: controller.signal,
         onTicketCreated: ({ ticketId, queueDir }) => {
@@ -2141,10 +2326,25 @@ export async function runBuildQueueCli(argv) {
           ticketMeta.queueDir = queueDir;
         },
       },
-      ({ runCommand }) =>
-        runCommand(parsed.commandArgs[0], parsed.commandArgs.slice(1), {
-          env: buildQueuedChildEnv(process.cwd()),
-        }),
+      async ({ runCommand }) => {
+        const env = buildQueuedChildEnv(process.cwd());
+
+        if (process.platform === "win32") {
+          const warning = await preflightWindowsInstall(
+            parsed.commandArgs,
+            process.cwd(),
+            process.env,
+            execFileAsync,
+            controller.signal,
+          );
+
+          if (warning) process.stderr.write(`[omnyo-build-queue] ${warning}\n`);
+        }
+
+        return runCommand(parsed.commandArgs[0], parsed.commandArgs.slice(1), {
+          env,
+        });
+      },
     );
   } catch (error) {
     if (error instanceof BuildQueueSupersededError) {

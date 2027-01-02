@@ -54,11 +54,13 @@ export function abandonManagedChild(
 export function forkManagedIpcChild(args: {
   baseUrl: string;
   candidates: readonly string[];
+  args?: string[];
   execArgv?: readonly string[];
   missingMessage: string;
   qosClamp?: WorkloadQosClamp | null;
   serialization?: "advanced";
   stderr?: "pipe" | "ignore";
+  stdout?: "pipe" | "ignore";
 }): { child: ChildProcess; entry: string } {
   const entry = resolveSiblingEntryPath(
     args.baseUrl,
@@ -72,7 +74,7 @@ export function forkManagedIpcChild(args: {
 
   const child = fork(
     entry,
-    [],
+    args.args ?? [],
     resolveWorkloadQosForkOptions(
       {
         detached: supportsProcessGroups(),
@@ -84,7 +86,13 @@ export function forkManagedIpcChild(args: {
         ...(args.serialization !== undefined
           ? { serialization: args.serialization }
           : {}),
-        stdio: ["ignore", "ignore", args.stderr ?? "ignore", "ipc"],
+        stdio: [
+          "ignore",
+          args.stdout ?? "ignore",
+          args.stderr ?? "ignore",
+          "ipc",
+        ],
+        windowsHide: true,
       },
       args.qosClamp,
     ),

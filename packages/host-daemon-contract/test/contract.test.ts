@@ -4008,6 +4008,45 @@ describe("host-daemon session schemas", () => {
       rows: TERMINAL_ROWS_MAX,
     });
 
+    const argv = { mode: "argv", argv: ["example"], timeoutMs: 1800000 };
+    expect(
+      hostDaemonServerWsMessageSchema.parse({ ...validOpen.data, start: argv }),
+    ).toMatchObject({ start: argv });
+
+    for (const timeoutMs of [0, -1, 0.1, 2_147_483_648]) {
+      expect(
+        hostDaemonServerWsMessageSchema.safeParse({
+          ...validOpen.data,
+          start: { ...argv, timeoutMs },
+        }).success,
+      ).toBe(false);
+    }
+
+    expect(
+      hostDaemonServerWsMessageSchema.safeParse({
+        ...validOpen.data,
+        start: { mode: "shell", timeoutMs: 100 },
+      }).success,
+    ).toBe(false);
+
+    const exit = {
+      type: "terminal.exited",
+      terminalId: "term_123",
+      closeReason: "process-exit",
+      exitCode: null,
+      daemonInstanceId: "daemon-1",
+      treeTermination: "confirmed",
+      timedOut: true,
+    };
+
+    expect(hostDaemonDaemonWsMessageSchema.parse(exit)).toEqual(exit);
+    expect(
+      hostDaemonDaemonWsMessageSchema.safeParse({
+        ...exit,
+        treeTermination: "assumed",
+      }).success,
+    ).toBe(false);
+
     const badResize = hostDaemonServerWsMessageSchema.safeParse({
       type: "terminal.resize",
       terminalId: "term_123",

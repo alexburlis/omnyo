@@ -115,6 +115,7 @@ export interface ServerConnectionOptions {
     >["scopes"],
   ) => Promise<void>;
   onTerminalRetain?: (terminalIds: string[]) => void;
+  onManagedCommandExitAck?: (terminalId: string) => void;
   onWatchSetReplace?: (
     message: HostDaemonWatchSetReplaceMessage,
   ) => void | Promise<void>;

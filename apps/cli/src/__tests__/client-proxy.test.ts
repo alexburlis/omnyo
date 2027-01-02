@@ -270,7 +270,19 @@ it.each([
   { name: "requests access by default", requestAccess: true, denied: false },
   { name: "uses existing access", requestAccess: false, denied: false },
   { name: "stops on denial", requestAccess: false, denied: true },
-])("omnyo run $name", async ({ requestAccess, denied }) => {
+  {
+    name: "requests access before admission",
+    requestAccess: true,
+    denied: false,
+    managed: true,
+  },
+  {
+    name: "respects denial with admission",
+    requestAccess: false,
+    denied: true,
+    managed: true,
+  },
+])("omnyo run $name", async ({ requestAccess, denied, managed }) => {
   stubProxyEnv("");
   stubInteractiveCaller();
   vi.stubEnv("OMNYO_PROJECT_ID", "project");
@@ -342,6 +354,14 @@ it.each([
       "--source",
       source.id,
       ...(requestAccess ? [] : ["--no-request-access"]),
+      ...(managed
+        ? [
+            "--admission",
+            "shared",
+            "--operation-id",
+            "09fd2341-2db1-487a-bb84-e7c7179f5a21",
+          ]
+        : []),
       "--",
       "pwd",
     ]);

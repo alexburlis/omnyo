@@ -13,6 +13,7 @@ import type {
 } from "@omnyo/sdk";
 import { createNodeWebsocketFactory } from "@omnyo/sdk/node-websocket";
 import {
+  terminalAdmissionSchema,
   terminalServerMessageSchema,
   type TerminalSession,
 } from "@omnyo/server-contract";
@@ -55,7 +56,7 @@ interface TerminalListOptions
   extends TerminalJsonOptions, TerminalScopeOptions {}
 
 interface TerminalStartOptions
-  extends TerminalJsonOptions, TerminalScopeOptions {
+  extends TerminalJsonOptions, TerminalScopeOptions, CommandAdmissionOptions {
   attach?: boolean;
   resume?: string;
   command?: string;
@@ -100,7 +101,54 @@ type TerminalStartResolution =
   | { mode: "command"; command: string }
   | { mode: "argv"; argv: string[] };
 
-interface RunOptions {
+interface CommandAdmissionOptions {
+  admission?: string;
+  operationId?: string;
+}
+
+function addCommandAdmissionOptions(command: Command): Command {
+  return command
+    .option(
+      "--admission <mode>",
+      "Queue a bounded argv command on this machine (shared or exclusive)",
+    )
+    .option(
+      "--operation-id <uuid>",
+      "Required with --admission. Reuse this UUID for retries of the same request.",
+    );
+}
+
+function resolveCommandAdmission(
+  opts: CommandAdmissionOptions,
+  start: TerminalStartResolution,
+) {
+  if (opts.admission === undefined && opts.operationId === undefined)
+    return undefined;
+
+  const admission = terminalAdmissionSchema.safeParse({
+    mode: opts.admission,
+    operationId: opts.operationId,
+  });
+
+  if (!admission.success)
+    throw new CliUsageError({
+      code: "invalid_value",
+      message:
+        "Provide --admission shared or exclusive together with --operation-id <uuid>.",
+      hint: "Reuse the same UUID when retrying the same request.",
+    });
+
+  if (start.mode !== "argv")
+    throw new CliUsageError({
+      code: "invalid_value",
+      message: "--admission requires an argv command.",
+      hint: "Pass the executable and its arguments after --.",
+    });
+
+  return admission.data;
+}
+
+interface RunOptions extends CommandAdmissionOptions {
   requestAccess: boolean;
   source?: string;
   machine: string;
@@ -201,8 +249,7 @@ export function registerRunCommand(
   program: Command,
   getUrl: () => string,
 ): void {
-  program
-    .command("run <argv...>")
+  addCommandAdmissionOptions(program.command("run <argv...>"))
     .description(
       "Run one command in a ready checkout or registered source and print its output",
     )
@@ -221,18 +268,27 @@ export function registerRunCommand(
     )
     .action(
       action(async (argv: string[], opts: RunOptions) => {
+        const start = { mode: "argv", argv } as const;
+        const admission = resolveCommandAdmission(opts, start);
+
         const sdk = createCliOmnyoSdk(getUrl(), {
           requestAccess: opts.requestAccess,
         });
 
         const scope = await resolveRunScope(sdk, opts);
 
-        const { id: terminalId } = await sdk.terminals.create({
+        const session = await sdk.terminals.create({
+          admission,
           cols: DEFAULT_COLS,
           rows: DEFAULT_ROWS,
           scope,
-          start: { mode: "argv", argv },
+          start,
         });
+
+        const { id: terminalId } = session;
+
+        if (admission)
+          console.error(`Terminal ${terminalId} (${session.status})`);
 
         const result = await waitForTerminal({
           sdk,
@@ -279,8 +335,7 @@ export function registerTerminalCommands(
   );
 
   addTerminalScopeOptions(
-    terminal
-      .command("create [command...]")
+    addCommandAdmissionOptions(terminal.command("create [command...]"))
       .alias("start")
       .description("Create a terminal session in exactly one scope")
       .option("--title <title>", "Terminal title")
@@ -304,6 +359,15 @@ export function registerTerminalCommands(
         commandOption: opts.command,
         commandParts,
       });
+
+      const admission = resolveCommandAdmission(opts, resolvedStart);
+
+      if (admission && opts.attach)
+        throw new CliUsageError({
+          code: "invalid_value",
+          message: "--attach is unavailable with --admission.",
+          hint: "Use the returned terminal ID after the command starts.",
+        });
 
       const scope = await resolveTerminalCreateScope(opts, getUrl());
 
@@ -339,6 +403,7 @@ export function registerTerminalCommands(
         });
 
       const session = await sdk.terminals.create({
+        admission,
         cols: parsePositiveInteger(opts.cols, DEFAULT_COLS, "--cols"),
         rows: parsePositiveInteger(opts.rows, DEFAULT_ROWS, "--rows"),
         ...(explicit ? { explicitWaitVersion: 1 } : {}),
