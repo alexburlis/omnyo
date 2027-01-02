@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { runGit } from "../git.js";
-import type { IncrementalSyncKind } from "./types.js";
+import type { ImageSealMetadata, IncrementalSyncKind } from "./types.js";
 
 const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   "pnpm-lock.yaml",
@@ -10,6 +10,13 @@ const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   "bun.lockb",
   "pnpm-workspace.yaml",
   "package.json",
+  ".npmrc",
+  ".pnpmfile.cjs",
+  ".pnpmfile.mjs",
+  ".node-version",
+  ".nvmrc",
+  ".tool-versions",
+  ".yarnrc.yml",
 ]);
 
 const SETUP_SCRIPT_CANDIDATES = [
@@ -19,17 +26,26 @@ const SETUP_SCRIPT_CANDIDATES = [
 
 const GENERATED_INPUT_PREFIXES = [
   "packages/templates/src/templates/",
+  "packages/templates/scripts/",
   "packages/plugin-build/scripts/",
   "packages/plugin-registry/r/",
   "packages/plugin-registry/flavors/",
-  "plugins/omnyo-official.json",
+  "packages/plugin-sdk/src/",
+  "packages/shared-ui/src/",
+  "packages/tsconfig/",
 ] as const;
 
 const GENERATED_INPUT_FILES: ReadonlySet<string> = new Set([
   "plugins/omnyo-official.json",
-  "packages/templates/scripts/generate-templates.mjs",
-  "packages/templates/scripts/generate-plugin-scaffold.mjs",
+  "turbo.json",
+  "packages/domain/src/plugin-catalog-category.ts",
+  "packages/domain/src/plugin-id.ts",
+  "packages/domain/src/plugin-manifest.ts",
   "packages/plugin-build/src/runtime-shims.mjs",
+  "packages/plugin-registry/registry.json",
+  "packages/plugin-registry/scripts/build-registry.mjs",
+  "packages/shared-ui/tsconfig.json",
+  "apps/app/src/components/ui/theme.css",
   "apps/server/scripts/generate-omnyo-official-marketplace.ts",
   "apps/server/src/services/plugin-catalog/bundled-marketplace-paths.ts",
   "apps/server/src/services/plugins/builtin-registry.ts",
@@ -55,7 +71,10 @@ function sha256Hex(parts: unknown): string {
 }
 
 function isLockfileInput(filePath: string): boolean {
-  return LOCKFILE_NAMES.has(filePath) || filePath.startsWith("patches/");
+  return (
+    LOCKFILE_NAMES.has(filePath.slice(filePath.lastIndexOf("/") + 1)) ||
+    filePath.startsWith("patches/")
+  );
 }
 
 function isSetupScriptInput(filePath: string): boolean {
@@ -63,27 +82,29 @@ function isSetupScriptInput(filePath: string): boolean {
 }
 
 function isGeneratedInput(filePath: string): boolean {
-  if (GENERATED_INPUT_FILES.has(filePath)) {
+  if (
+    GENERATED_INPUT_FILES.has(filePath) ||
+    /^(?:standalone-)?plugins\/[^/]+\/PLUGIN_OVERVIEW\.md$/u.test(filePath)
+  ) {
     return true;
   }
 
   return GENERATED_INPUT_PREFIXES.some((prefix) => filePath.startsWith(prefix));
 }
 
-function parseLsTreeEntries(stdout: string): Map<string, string> {
-  const entries = new Map<string, string>();
+function parseLsTreeEntries(stdout: string) {
+  const entries = new Map<string, { mode: string; oid: string }>();
 
   for (const record of stdout.split("\0")) {
     if (!record) continue;
     const tabIndex = record.indexOf("\t");
 
     if (tabIndex === -1) continue;
-    const meta = record.slice(0, tabIndex).split(" ");
+    const [mode, , oid] = record.slice(0, tabIndex).split(" ");
     const filePath = record.slice(tabIndex + 1);
-    const oid = meta[2];
 
-    if (oid) {
-      entries.set(filePath, oid);
+    if (mode && oid) {
+      entries.set(filePath, { mode, oid });
     }
   }
 
@@ -111,29 +132,28 @@ export async function computeCommitFingerprints(
   });
 
   const tree = parseLsTreeEntries(result.stdout);
-  const lockEntries: [string, string][] = [];
-  const generatedEntries: [string, string][] = [];
+  const lockEntries: [string, string, string][] = [];
+  const generatedEntries: [string, string, string][] = [];
 
-  for (const [filePath, oid] of tree) {
+  for (const [filePath, { mode, oid }] of tree) {
     if (isLockfileInput(filePath)) {
-      lockEntries.push([filePath, oid]);
+      lockEntries.push([filePath, mode, oid]);
     }
 
     if (isGeneratedInput(filePath)) {
-      generatedEntries.push([filePath, oid]);
+      generatedEntries.push([filePath, mode, oid]);
     }
   }
 
   lockEntries.sort((a, b) => a[0].localeCompare(b[0]));
   generatedEntries.sort((a, b) => a[0].localeCompare(b[0]));
 
+  const setupScripts = SETUP_SCRIPT_CANDIDATES.map((name) => tree.get(name));
+
   const setupScriptSha256 =
-    SETUP_SCRIPT_CANDIDATES.map((name) => tree.get(name)).find(
-      (oid): oid is string => oid !== undefined,
-    ) ?? null;
+    setupScripts.find((script) => script !== undefined)?.oid ?? null;
 
   const nodeVersion = options.nodeVersion ?? process.versions.node;
-  const nodeMajorMinor = nodeVersion.split(".").slice(0, 2).join(".");
   const platform = options.platform ?? process.platform;
   const arch = options.arch ?? process.arch;
 
@@ -142,13 +162,27 @@ export async function computeCommitFingerprints(
     generatedInputsFingerprint: sha256Hex(generatedEntries),
     setupScriptSha256,
     setupFingerprint: sha256Hex({
-      setupScriptSha256,
-      nodeMajorMinor,
+      setupScripts,
+      nodeVersion,
       platform,
       arch,
       prepareDependencies: options.prepareDependencies,
     }),
   };
+}
+
+export function matchesPreparedInputs(
+  base: ImageSealMetadata,
+  target: CommitFingerprints,
+): boolean {
+  return (
+    base.dependenciesPrepared &&
+    (base.setupScriptSha256 === null || base.setupRanInBase) &&
+    base.lockfileFingerprint === target.lockfileFingerprint &&
+    base.setupFingerprint === target.setupFingerprint &&
+    base.setupScriptSha256 === target.setupScriptSha256 &&
+    base.generatedInputsFingerprint === target.generatedInputsFingerprint
+  );
 }
 
 /**

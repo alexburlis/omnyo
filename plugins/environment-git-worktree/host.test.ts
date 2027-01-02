@@ -20,6 +20,10 @@ import {
 } from "@omnyo/plugin-sdk/testing";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  CowWorkspaceEngine,
+  type BaseImageManifest,
+} from "omnyo-environment-provider-host/cow-workspace";
 import { createWorktreeHostEntry } from "./host.js";
 import * as storage from "./host/share-storage.js";
 import { removeWorktree } from "./host/worktree.js";
@@ -195,6 +199,96 @@ afterEach(async () => {
 });
 
 describe("worktree host entry", () => {
+  it("uses Git on a cold project and skips image lookup for disabled or existing branches", async () => {
+    const { sourcePath, dataDir } = await createSourceRepository();
+    const harness = createHarness(dataDir);
+
+    const lookup = vi
+      .spyOn(CowWorkspaceEngine.prototype, "findCompatibleBase")
+      .mockResolvedValue(null);
+
+    const prepare = vi
+      .spyOn(CowWorkspaceEngine.prototype, "prepareBaseImage")
+      .mockRejectedValue(new Error("Unexpected install"));
+
+    const pin = (await git(sourcePath, "rev-parse", "HEAD")).trim();
+    await git(sourcePath, "branch", "omnyo/restore");
+
+    for (const name of ["cold", "disabled", "restore"]) {
+      const result = await harness.experimental_call("create", {
+        ...createInput({
+          operationId: name,
+          sourcePath,
+          pathKey: name,
+          branchName: "omnyo/" + name,
+        }),
+        cowImageWorktrees: name !== "disabled",
+        branchMode: name === "restore" ? "reuse-existing" : "reset",
+      });
+
+      if (result.status !== "created") throw new Error(result.message);
+      expect(result.cowWorkspace).toBeUndefined();
+      expect((await git(result.path, "rev-parse", "HEAD")).trim()).toBe(pin);
+    }
+
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetCommit: pin,
+        requirePreparedBase: true,
+      }),
+    );
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("never retries a failed image fork with a resetting Git checkout", async () => {
+    const { sourcePath, dataDir } = await createSourceRepository();
+    const harness = createHarness(dataDir);
+    const pin = (await git(sourcePath, "rev-parse", "HEAD")).trim();
+    vi.spyOn(
+      CowWorkspaceEngine.prototype,
+      "findCompatibleBase",
+    ).mockResolvedValue({} as BaseImageManifest);
+
+    const fork = vi
+      .spyOn(CowWorkspaceEngine.prototype, "forkWorkspace")
+      .mockImplementation(async ({ branchName }) => {
+        await git(sourcePath, "branch", branchName);
+        throw new Error("Image registration interrupted");
+      });
+
+    const result = await harness.experimental_call("create", {
+      ...createInput({
+        operationId: "interrupted",
+        sourcePath,
+        pathKey: "interrupted",
+        branchName: "omnyo/interrupted",
+      }),
+      cowImageWorktrees: true,
+    });
+
+    expect(result).toEqual({
+      status: "failed",
+      message: "Image registration interrupted",
+    });
+    expect(fork).toHaveBeenCalledTimes(1);
+    expect(fork).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseRef: pin,
+        branchMode: "create",
+        basePolicy: "require-existing",
+        requirePreparedBase: true,
+        allowIncrementalSetup: false,
+      }),
+    );
+    expect(
+      (await git(sourcePath, "rev-parse", "omnyo/interrupted")).trim(),
+    ).toBe(pin);
+    expect(
+      await git(sourcePath, "worktree", "list", "--porcelain"),
+    ).not.toContain("omnyo/interrupted");
+  });
+
   it("removes one reviewed folder with missing Git registration and preserves all refs", async () => {
     const { sourcePath, dataDir } = await createSourceRepository();
     const harness = createHarness(await realpath(dataDir));

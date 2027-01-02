@@ -70,6 +70,7 @@ const missingRegistrationProof = z.object({
 });
 
 import {
+  pinnedRepositorySchema,
   repositoryRequestSchema,
   repositoryResultSchema,
 } from "@omnyo/plugin-sdk/environment-provider";
@@ -78,7 +79,14 @@ export { repositoryRequestSchema };
 
 export const worktreeHostContract = defineRpcContract({
   repository: {
-    input: repositoryRequestSchema,
+    input: z.union([
+      repositoryRequestSchema,
+      z.strictObject({
+        kind: z.literal("prepare"),
+        member: pinnedRepositorySchema,
+        cowImageWorktrees: z.boolean(),
+      }),
+    ]),
     output: repositoryResultSchema,
   },
   reclaimWorktreeStorage: {

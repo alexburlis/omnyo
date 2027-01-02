@@ -88,6 +88,10 @@ export const imageSealMetadataSchema = z
     setupRanInBase: z.boolean(),
     dependenciesPrepared: z.boolean(),
     presealedIgnoredPaths: z.array(z.string()),
+    presealedIgnoredDigest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/u)
+      .optional(),
     relocation: relocationSummarySchema.nullable(),
     createdAt: z.string().min(1),
   })
@@ -120,6 +124,8 @@ export const setupSatisfactionReceiptSchema = z
       .regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u)
       .nullable(),
     lockfileFingerprint: z.string().regex(/^[0-9a-f]{64}$/u),
+    setupFingerprint: z.string().regex(/^[0-9a-f]{64}$/u),
+    generatedInputsFingerprint: z.string().regex(/^[0-9a-f]{64}$/u),
     baseId: z.string().min(1),
     verifiedAt: z.string().min(1),
   })
@@ -174,7 +180,12 @@ export const baseImageManifestSchema = z
     setupRanInBase: z.boolean(),
     dependenciesPrepared: z.boolean(),
     presealedIgnoredPaths: z.array(z.string()),
+    presealedIgnoredDigest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/u)
+      .optional(),
     relocation: relocationSummarySchema.nullable(),
+    automaticallyPrepared: z.boolean().optional(),
     virtualSizeBytes: z.number().int().positive(),
     physicalBytes: z.number().int().nonnegative(),
     nodeVersion: z.string().min(1),
@@ -261,6 +272,10 @@ export const cowWorkspaceInstanceSchema = z
     volumeUuid: z.string().min(1).nullable(),
     gitDir: z.string().min(1).nullable(),
     presealedIgnoredPaths: z.array(z.string()),
+    presealedIgnoredDigest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/u)
+      .optional(),
     setupSatisfied: z.boolean(),
     sync: incrementalSyncSummarySchema.nullable(),
     ownership: workspaceOwnershipSchema.nullable(),

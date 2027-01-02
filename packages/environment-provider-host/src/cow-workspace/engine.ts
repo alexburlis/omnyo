@@ -29,6 +29,7 @@ import {
   checkBackingStorageAdmission,
   inspectVolumeSpace,
 } from "./accounting.js";
+import { validateAutomaticCheckout } from "./automatic.js";
 import {
   selectCowBackend,
   type BackendSelectionOptions,
@@ -37,7 +38,10 @@ import {
 import {
   classifyCommitDelta,
   computeCommitFingerprints,
+  matchesPreparedInputs,
+  type CommitFingerprints,
 } from "./fingerprints.js";
+import { hasUnpreservedIgnoredFiles, snapshotIgnoredFiles } from "./ignored.js";
 import {
   auditBaseImageForSecrets,
   findNonRelocatableReferences,
@@ -92,17 +96,6 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-function parseIgnoredEntries(porcelain: string): string[] {
-  const entries: string[] = [];
-
-  for (const record of porcelain.split("\0")) {
-    if (!record.startsWith("!! ")) continue;
-    entries.push(record.slice(3));
-  }
-
-  return [...new Set(entries)].sort();
-}
-
 function parseNonIgnoredEntries(porcelain: string): string[] {
   const entries: string[] = [];
 
@@ -129,6 +122,68 @@ async function fileExists(targetPath: string): Promise<boolean> {
     if (isNodeError(error, "ENOENT")) return false;
     throw error;
   }
+}
+
+async function unregisterWorktree(
+  commonDir: string,
+  worktreePath: string,
+  gitDir?: string | null,
+) {
+  await withWorktreeMetadataLock(commonDir, async () => {
+    const root = path.join(commonDir, "worktrees");
+
+    if (!(await fileExists(root))) return;
+
+    if ((await fs.realpath(root)) !== root)
+      throw new WorkspaceError(
+        "cow_ownership_invalid",
+        "Worktree metadata root was redirected.",
+      );
+
+    const physical = await fs.realpath(worktreePath).catch((error: unknown) => {
+      if (isNodeError(error, "ENOENT")) return worktreePath;
+      throw error;
+    });
+
+    const candidates = gitDir
+      ? [gitDir]
+      : (await fs.readdir(root)).map((name) => path.join(root, name));
+
+    for (const dir of candidates) {
+      if (path.dirname(dir) !== root || !(await fileExists(dir))) continue;
+
+      if (!(await fs.lstat(dir)).isDirectory()) continue;
+      const link = path.join(dir, "gitdir");
+
+      if (!(await fileExists(link))) continue;
+
+      const target = path.resolve(
+        dir,
+        (await fs.readFile(link, "utf8")).trimEnd(),
+      );
+
+      if (
+        target !== path.join(physical, ".git") &&
+        target !== path.join(worktreePath, ".git")
+      )
+        continue;
+
+      if (await fileExists(path.join(dir, "locked")))
+        throw new WorkspaceError(
+          "worktree_locked",
+          "The image worktree is locked.",
+        );
+      await removeTree(dir);
+
+      return;
+    }
+
+    if (gitDir && (await fileExists(gitDir)))
+      throw new WorkspaceError(
+        "cow_ownership_invalid",
+        "The image's Git registration has changed.",
+      );
+  });
 }
 
 async function resolveCommitSha(
@@ -251,9 +306,7 @@ async function hasPackageJsonPrepareScript(
   }
 }
 
-async function gitHookDisabledArgs(
-  disableGitHooks: boolean,
-): Promise<string[]> {
+function gitHookDisabledArgs(disableGitHooks: boolean): string[] {
   if (!disableGitHooks) return [];
   const devNull = process.platform === "win32" ? "NUL" : "/dev/null";
 
@@ -277,9 +330,19 @@ export interface CowWorkspaceEngineOptions {
 export interface PrepareBaseImageArgs {
   sourcePath: string;
   ref?: string;
+  automatic?: boolean;
   prepareDependencies?: "auto" | "always" | "never";
   runSetupInBase?: boolean;
   virtualSizeBytes?: number;
+  signal?: AbortSignal;
+}
+
+interface FindCompatibleBaseArgs {
+  onBackend?: (kind: CowBackendKind) => void;
+  sourcePath: string;
+  targetCommit: string;
+  prepareDependencies: "auto" | "always" | "never";
+  requirePreparedBase?: boolean;
   signal?: AbortSignal;
 }
 
@@ -288,8 +351,10 @@ export interface ForkWorkspaceArgs {
   targetPath: string;
   branchName: string;
   baseRef?: string;
-  branchMode?: "reset" | "reuse-existing" | "detach";
+  branchMode?: "create" | "reset" | "reuse-existing" | "detach";
   basePolicy?: "require-existing" | "prepare-if-missing";
+  /** Accept only an already prepared base with no setup or generator changes. */
+  requirePreparedBase?: boolean;
   prepareDependencies?: "auto" | "always" | "never";
   allowIncrementalSetup?: boolean;
   disableGitHooks?: boolean;
@@ -400,13 +465,11 @@ export class CowWorkspaceEngine {
     return this.store.findInstanceByWorktreePath(worktreePath);
   }
 
-  async findCompatibleBase(args: {
-    sourcePath: string;
-    targetCommit: string;
-    prepareDependencies: "auto" | "always" | "never";
-    signal?: AbortSignal;
-  }): Promise<BaseImageManifest | null> {
+  async findCompatibleBase(
+    args: FindCompatibleBaseArgs,
+  ): Promise<BaseImageManifest | null> {
     const selection = await this.selectBackend(args.signal);
+    args.onBackend?.(selection.selected.kind);
 
     if (selection.selected.kind === "conventional") {
       return null;
@@ -416,13 +479,32 @@ export class CowWorkspaceEngine {
       await getGitCommonDir(args.sourcePath, { signal: args.signal }),
     );
 
+    const match = await this.selectBase(
+      args,
+      commonDir,
+      selection.selected.kind,
+    );
+
+    return match?.base ?? null;
+  }
+
+  private async selectBase(
+    args: FindCompatibleBaseArgs,
+    commonDir: string,
+    backendKind: CowBackendKind,
+  ): Promise<{
+    base: BaseImageManifest;
+    fingerprints: CommitFingerprints;
+  } | null> {
     const repoHash = hashRepoIdentity(commonDir);
     const { bases } = await this.store.listBases(repoHash);
 
     const sealedBases = bases.filter(
       (base) =>
         base.phase === "sealed" &&
-        base.backendKind === selection.selected.kind &&
+        base.repoHash === repoHash &&
+        base.commonDir === commonDir &&
+        base.backendKind === backendKind &&
         base.platform === process.platform &&
         base.arch === process.arch &&
         base.nodeVersion.split(".")[0] === process.versions.node.split(".")[0],
@@ -443,6 +525,28 @@ export class CowWorkspaceEngine {
       },
     );
 
+    if (args.requirePreparedBase) {
+      const prepared = sealedBases.filter(
+        (base) =>
+          (!base.automaticallyPrepared ||
+            base.sealedCommit === args.targetCommit) &&
+          base.nodeVersion === process.versions.node &&
+          matchesPreparedInputs(base, fingerprints),
+      );
+
+      prepared.sort(
+        (a, b) =>
+          Number(b.sealedCommit === args.targetCommit) -
+          Number(a.sealedCommit === args.targetCommit),
+      );
+
+      for (const base of prepared) {
+        if (await fileExists(base.imagePath)) return { base, fingerprints };
+      }
+
+      return null;
+    }
+
     const exact = sealedBases.find(
       (base) =>
         base.lockfileFingerprint === fingerprints.lockfileFingerprint &&
@@ -455,7 +559,7 @@ export class CowWorkspaceEngine {
     );
 
     if (exact && (await fileExists(exact.imagePath))) {
-      return exact;
+      return { base: exact, fingerprints };
     }
 
     const lockMatch = sealedBases.find(
@@ -465,7 +569,7 @@ export class CowWorkspaceEngine {
     );
 
     if (lockMatch && (await fileExists(lockMatch.imagePath))) {
-      return lockMatch;
+      return { base: lockMatch, fingerprints };
     }
 
     const currentPointer = await this.store.readCurrentBasePointer(repoHash);
@@ -476,13 +580,13 @@ export class CowWorkspaceEngine {
       );
 
       if (pointed && (await fileExists(pointed.imagePath))) {
-        return pointed;
+        return { base: pointed, fingerprints };
       }
     }
 
     for (const candidate of sealedBases) {
       if (await fileExists(candidate.imagePath)) {
-        return candidate;
+        return { base: candidate, fingerprints };
       }
     }
 
@@ -583,6 +687,7 @@ export class CowWorkspaceEngine {
           setupFingerprint: fingerprints.setupFingerprint,
           generatedInputsFingerprint: fingerprints.generatedInputsFingerprint,
           setupScriptSha256: fingerprints.setupScriptSha256,
+          automaticallyPrepared: args.automatic,
           setupRanInBase: false,
           dependenciesPrepared: false,
           presealedIgnoredPaths: [],
@@ -643,6 +748,7 @@ export class CowWorkspaceEngine {
             () =>
               runGit(
                 [
+                  ...gitHookDisabledArgs(args.automatic === true),
                   "worktree",
                   "add",
                   "--detach",
@@ -656,21 +762,24 @@ export class CowWorkspaceEngine {
           );
           stagingRegistered = true;
 
-          const hasSetupScript =
-            (await fileExists(
-              path.join(activeWorktree, ".omnyo-env-setup.sh"),
-            )) ||
-            (await fileExists(path.join(activeWorktree, ".bb-env-setup.sh")));
+          const runSetup = args.runSetupInBase ?? !args.automatic;
 
-          const hasPnpmLock = await fileExists(
-            path.join(activeWorktree, "pnpm-lock.yaml"),
-          );
+          if (args.automatic) {
+            await validateAutomaticCheckout(activeWorktree, runSetup);
+          }
+
+          const [hasSetupScript, hasLegacyScript, hasPnpmLock] =
+            await Promise.all([
+              fileExists(path.join(activeWorktree, ".omnyo-env-setup.sh")),
+              fileExists(path.join(activeWorktree, ".bb-env-setup.sh")),
+              fileExists(path.join(activeWorktree, "pnpm-lock.yaml")),
+            ]);
 
           let setupRanInBase = false;
           let dependenciesPrepared = false;
 
           if (depMode === "always" || depMode === "auto") {
-            if (hasSetupScript && args.runSetupInBase !== false) {
+            if ((hasSetupScript || hasLegacyScript) && runSetup) {
               this.onProgress?.("Running base setup script inside image");
               await this.setupRunner({
                 cwd: activeWorktree,
@@ -719,8 +828,22 @@ export class CowWorkspaceEngine {
             { cwd: activeWorktree, signal: args.signal },
           );
 
-          const presealedIgnoredPaths = parseIgnoredEntries(
+          if (
+            args.automatic &&
+            (parseNonIgnoredEntries(statusResult.stdout).length > 0 ||
+              (await resolveCommitSha(activeWorktree, "HEAD", args.signal)) !==
+                baseCommit)
+          ) {
+            throw new WorkspaceError(
+              "cow_base_dirty",
+              "Automatic setup changed the checked-out revision or left non-ignored changes.",
+            );
+          }
+
+          const ignored = await snapshotIgnoredFiles(
+            activeWorktree,
             statusResult.stdout,
+            args.signal,
           );
 
           manifest = {
@@ -730,7 +853,7 @@ export class CowWorkspaceEngine {
             }),
             setupRanInBase,
             dependenciesPrepared,
-            presealedIgnoredPaths,
+            ...ignored,
             relocation,
             updatedAt: nowIso(),
           };
@@ -751,23 +874,7 @@ export class CowWorkspaceEngine {
           }
 
           await fs.rm(path.join(activeWorktree, ".git"), { force: true });
-          await withWorktreeMetadataLock(
-            commonDir,
-            async () => {
-              const gitWorktreesRoot = path.join(commonDir, "worktrees");
-
-              if (path.dirname(stagingGitDir) === gitWorktreesRoot) {
-                await removeTree(stagingGitDir);
-              }
-
-              await runGit(["worktree", "prune"], {
-                cwd: sourcePath,
-                signal: args.signal,
-                allowFailure: true,
-              });
-            },
-            args.signal,
-          );
+          await unregisterWorktree(commonDir, activeWorktree, stagingGitDir);
           stagingRegistered = false;
 
           const sealMetadata: ImageSealMetadata = {
@@ -783,7 +890,7 @@ export class CowWorkspaceEngine {
             setupScriptSha256: fingerprints.setupScriptSha256,
             setupRanInBase,
             dependenciesPrepared,
-            presealedIgnoredPaths,
+            ...ignored,
             relocation,
             createdAt: manifest.createdAt,
           };
@@ -849,14 +956,9 @@ export class CowWorkspaceEngine {
                 force: true,
               })
               .catch(() => undefined);
-            await withWorktreeMetadataLock(
+            await unregisterWorktree(
               commonDir,
-              () =>
-                runGit(["worktree", "prune"], {
-                  cwd: sourcePath,
-                  allowFailure: true,
-                }),
-              undefined,
+              manifest.stagingWorktreePath,
             ).catch(() => undefined);
           }
 
@@ -1052,12 +1154,19 @@ export class CowWorkspaceEngine {
       );
     }
 
-    let base = await this.findCompatibleBase({
-      sourcePath,
-      targetCommit,
-      prepareDependencies: depMode,
-      signal: args.signal,
-    });
+    const match = await this.selectBase(
+      {
+        sourcePath,
+        targetCommit,
+        prepareDependencies: depMode,
+        requirePreparedBase: args.requirePreparedBase,
+        signal: args.signal,
+      },
+      commonDir,
+      selection.selected.kind,
+    );
+
+    let base = match?.base;
 
     if (!base) {
       if (args.basePolicy === "prepare-if-missing") {
@@ -1076,7 +1185,26 @@ export class CowWorkspaceEngine {
       }
     }
 
-    const backend = await this.getBackendByKind(base.backendKind, args.signal);
+    const backend = selection.selected;
+    const targetFingerprints = match?.fingerprints ?? base;
+
+    const delta = await classifyCommitDelta(
+      sourcePath,
+      base.sealedCommit,
+      targetCommit,
+      args.signal,
+    );
+
+    const setupSatisfied =
+      (delta.kind === "none" || delta.kind === "source-only") &&
+      matchesPreparedInputs(base, targetFingerprints);
+
+    if (args.requirePreparedBase && !setupSatisfied) {
+      throw new WorkspaceError(
+        "cow_base_missing",
+        "The base image does not satisfy the requested commit's setup.",
+      );
+    }
 
     if (!this.storageGuardBypassForTests) {
       await checkBackingStorageAdmission({
@@ -1114,6 +1242,7 @@ export class CowWorkspaceEngine {
       volumeUuid: null,
       gitDir: null,
       presealedIgnoredPaths: base.presealedIgnoredPaths,
+      presealedIgnoredDigest: base.presealedIgnoredDigest,
       setupSatisfied: false,
       sync: null,
       ownership: null,
@@ -1164,7 +1293,19 @@ export class CowWorkspaceEngine {
         imageSealMetadataSchema,
       );
 
-      if (sealRead.status !== "ok" || sealRead.value.baseId !== base.baseId) {
+      if (
+        sealRead.status !== "ok" ||
+        sealRead.value.baseId !== base.baseId ||
+        sealRead.value.repoHash !== repoHash ||
+        sealRead.value.generation !== base.generation ||
+        sealRead.value.sealedCommit !== base.sealedCommit ||
+        sealRead.value.repoDirName !== base.repoDirName ||
+        sealRead.value.presealedIgnoredDigest !== base.presealedIgnoredDigest ||
+        JSON.stringify(sealRead.value.presealedIgnoredPaths) !==
+          JSON.stringify(base.presealedIgnoredPaths) ||
+        (setupSatisfied &&
+          !matchesPreparedInputs(sealRead.value, targetFingerprints))
+      ) {
         throw new WorkspaceError(
           "cow_image_identity_mismatch",
           `Mounted image metadata does not match expected base ${base.baseId}.`,
@@ -1185,7 +1326,7 @@ export class CowWorkspaceEngine {
       };
       await this.store.saveInstance(instance);
 
-      const hookArgs = await gitHookDisabledArgs(args.disableGitHooks ?? false);
+      const hookArgs = gitHookDisabledArgs(args.disableGitHooks ?? false);
       const baseTreePath = path.join(resolvedMount, base.repoDirName);
       const stagingTreePath = path.join(resolvedMount, COW_TREE_STAGING_DIR);
 
@@ -1244,11 +1385,11 @@ export class CowWorkspaceEngine {
               "add",
               "--no-checkout",
               "--no-track",
-              "-B",
+              branchMode === "create" ? "-b" : "-B",
               safeBranch,
               "--",
               resolvedTargetPath,
-              base.sealedCommit,
+              branchMode === "create" ? targetCommit : base.sealedCommit,
             ];
           }
 
@@ -1284,29 +1425,17 @@ export class CowWorkspaceEngine {
         });
       }
 
-      const delta = await classifyCommitDelta(
-        sourcePath,
-        base.sealedCommit,
-        targetCommit,
-        args.signal,
-      );
-
       let ranDependencySync = false;
       let ranGenerate = false;
       let appliedCommitDelta = false;
 
-      if (base.sealedCommit === targetCommit) {
-        await runGit(["update-index", "-q", "--refresh"], {
-          cwd: resolvedTargetPath,
-          signal: args.signal,
-          allowFailure: true,
-        });
-      } else {
-        await runGit(["update-index", "-q", "--refresh"], {
-          cwd: resolvedTargetPath,
-          signal: args.signal,
-          allowFailure: true,
-        });
+      await runGit(["update-index", "-q", "--refresh"], {
+        cwd: resolvedTargetPath,
+        signal: args.signal,
+        allowFailure: true,
+      });
+
+      if (base.sealedCommit !== targetCommit) {
         await runGit(
           ["read-tree", "-m", "-u", base.sealedCommit, targetCommit],
           { cwd: resolvedTargetPath, signal: args.signal },
@@ -1355,28 +1484,23 @@ export class CowWorkspaceEngine {
         }
       }
 
-      const targetFingerprints = await computeCommitFingerprints(
-        sourcePath,
-        targetCommit,
-        {
-          prepareDependencies: depMode !== "never",
-          signal: args.signal,
-        },
-      );
+      const canSkipSetup =
+        setupSatisfied &&
+        !(
+          args.requirePreparedBase &&
+          (await fileExists(path.join(sourcePath, ".worktreeinclude")))
+        );
 
-      const setupSatisfied =
-        base.dependenciesPrepared &&
-        targetFingerprints.lockfileFingerprint === base.lockfileFingerprint &&
-        targetFingerprints.setupScriptSha256 === base.setupScriptSha256 &&
-        (!base.setupScriptSha256 || base.setupRanInBase || ranDependencySync);
-
-      if (setupSatisfied) {
+      if (canSkipSetup) {
         const receipt: SetupSatisfactionReceipt = {
           schemaVersion: COW_SCHEMA_VERSION,
-          worktreePath: resolvedTargetPath,
+          worktreePath: await fs.realpath(resolvedTargetPath),
           head: targetCommit,
           setupScriptSha256: targetFingerprints.setupScriptSha256,
           lockfileFingerprint: targetFingerprints.lockfileFingerprint,
+          setupFingerprint: targetFingerprints.setupFingerprint,
+          generatedInputsFingerprint:
+            targetFingerprints.generatedInputsFingerprint,
           baseId: base.baseId,
           verifiedAt: nowIso(),
         };
@@ -1423,7 +1547,7 @@ export class CowWorkspaceEngine {
           type: "register-complete",
         }),
         gitDir,
-        setupSatisfied,
+        setupSatisfied: canSkipSetup,
         sync,
         ownership,
         updatedAt: nowIso(),
@@ -1436,15 +1560,9 @@ export class CowWorkspaceEngine {
         await fs
           .rm(path.join(instance.worktreePath, ".git"), { force: true })
           .catch(() => undefined);
-        await withWorktreeMetadataLock(
-          commonDir,
-          () =>
-            runGit(["worktree", "prune"], {
-              cwd: sourcePath,
-              allowFailure: true,
-            }),
-          undefined,
-        ).catch(() => undefined);
+        await unregisterWorktree(commonDir, instance.worktreePath).catch(
+          () => undefined,
+        );
       }
 
       if (mounted) {
@@ -1785,16 +1903,17 @@ export class CowWorkspaceEngine {
       );
     }
 
-    const presealed = new Set(instance.presealedIgnoredPaths);
-
-    const newIgnored = parseIgnoredEntries(status.stdout).filter(
-      (entry) => !presealed.has(entry),
-    );
-
-    if (newIgnored.length > 0) {
+    if (
+      await hasUnpreservedIgnoredFiles(
+        instance.worktreePath,
+        status.stdout,
+        instance,
+        signal,
+      )
+    ) {
       throw new WorkspaceError(
         "worktree_unpreserved_files",
-        `Cannot remove ${instance.worktreePath}: preserve newly created ignored files first (${newIgnored.slice(0, 5).join(", ")}).`,
+        `Cannot remove ${instance.worktreePath}: preserve new, changed or unverified ignored files first.`,
       );
     }
 
@@ -1889,29 +2008,26 @@ export class CowWorkspaceEngine {
       throw error;
     }
 
-    await withWorktreeMetadataLock(
+    if (
+      backend.usesDiskImageMount &&
+      (await fileExists(instance.worktreePath))
+    ) {
+      throw new WorkspaceError(
+        "cow_ownership_invalid",
+        "The worktree path is still present after unmount.",
+      );
+    }
+
+    await unregisterWorktree(
       instance.commonDir,
-      async () => {
-        if (instance.gitDir && (await fileExists(instance.gitDir))) {
-          const locked = await fileExists(path.join(instance.gitDir, "locked"));
+      backend.kind === "linux-btrfs"
+        ? path.join(instance.imagePath, instance.repoDirName)
+        : instance.worktreePath,
+      instance.gitDir,
+    );
 
-          if (!locked && !(await fileExists(instance.worktreePath))) {
-            await removeTree(instance.gitDir);
-          }
-        }
-
-        await runGit(["worktree", "prune"], {
-          cwd: instance.sourcePath,
-          signal: args.signal,
-          allowFailure: true,
-        });
-      },
-      args.signal,
-    ).catch(() => undefined);
-
-    await backend
-      .removeImage(instance.imagePath, args.signal)
-      .catch(() => undefined);
+    if (await fileExists(instance.imagePath))
+      await backend.removeImage(instance.imagePath, args.signal);
     await fs.rmdir(instance.mountPoint).catch(() => undefined);
 
     instance = {
@@ -1998,23 +2114,15 @@ export class CowWorkspaceEngine {
           });
 
           if (mountState.mounted && (await fileExists(instance.worktreePath))) {
-            const status = await runGit(
-              ["status", "--porcelain=v1", "--untracked-files=all"],
-              {
-                cwd: instance.worktreePath,
-                signal,
-                allowFailure: true,
-              },
-            );
-
-            if (status.exitCode === 0 && status.stdout.trim().length > 0) {
-              result.held.push({
-                instanceId: instance.instanceId,
-                phase: instance.phase,
-                reason: "Partial workspace has uncommitted changes.",
-              });
-              continue;
-            }
+            await this.assertSafeToRetire(instance, signal);
+          } else if (instance.phase === "registering") {
+            result.held.push({
+              instanceId: instance.instanceId,
+              phase: instance.phase,
+              reason:
+                "The partially registered checkout could not be inspected.",
+            });
+            continue;
           }
 
           await this.retireWorkspace({
