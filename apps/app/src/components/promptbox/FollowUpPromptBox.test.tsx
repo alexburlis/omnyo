@@ -632,8 +632,11 @@ describe("FollowUpPromptBox", () => {
     }
   });
 
-  it("keeps one live status above the Minimalist editor through recovery", () => {
+  it("returns to the breathing border without a visible status row after recovery", ({
+    onTestFinished,
+  }) => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    onTestFinished(() => localStorage.removeItem("omnyo.interfaceDetail"));
 
     const props = createFollowUpPromptBoxProps({
       kind: "queue",
@@ -657,15 +660,36 @@ describe("FollowUpPromptBox", () => {
     );
 
     const editor = screen.getByLabelText("Follow-up prompt");
+    const rim = () => view.container.querySelector("[data-composer-working]");
     expect(screen.getByText("Reconnecting…")).toBeTruthy();
+    expect(screen.getByText(/Host seen .* · Last activity /)).toBeTruthy();
     expect(screen.queryByText("Running tests")).toBeNull();
     view.rerender(<FollowUpPromptBox {...props} working={working} />);
-    expect(
-      screen.getByText("Running tests").closest("[data-composer-live-status]"),
-    ).toBeTruthy();
-    expect(screen.getByText(/Host seen .* · Last activity /)).toBeTruthy();
     expect(screen.queryByText("Reconnecting…")).toBeNull();
+    expect(
+      screen.getByText("Running tests").classList.contains("sr-only"),
+    ).toBe(true);
+    expect(screen.queryByText(/Host seen|Last activity/)).toBeNull();
+    const border = rim();
+    expect(border).toBeTruthy();
+    view.rerender(
+      <FollowUpPromptBox
+        {...props}
+        working={{
+          ...working,
+          kind: "generic",
+          label: "Working",
+          detail: "Working",
+        }}
+      />,
+    );
+    expect(screen.getByText("Working").classList.contains("sr-only")).toBe(
+      true,
+    );
+    expect(rim()).toBe(border);
     view.rerender(<FollowUpPromptBox {...props} />);
+    expect(rim()).toBeNull();
+    expect(screen.queryByText("Working")).toBeNull();
     expect(screen.queryByText("Running tests")).toBeNull();
     expect(screen.getByLabelText("Follow-up prompt")).toBe(editor);
   });
@@ -1520,7 +1544,7 @@ describe("FollowUpPromptBox", () => {
         />,
       );
       expect(sweep()?.getAttribute("aria-hidden")).toBe("true");
-      expect(sweep()?.classList.contains("fade-in-0")).toBe(true);
+      expect(sweep()?.classList.contains("animate-in")).toBe(false);
       expect(screen.getByText("Working").className).toContain("sr-only");
       expect(
         container.querySelector("[data-composer-strip] [role=status]"),

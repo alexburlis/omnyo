@@ -68,6 +68,10 @@ describe("chat style invalidation", () => {
     const workingRule = css.match(/\[data-composer-working\] \{([^}]*)\}/)?.[1];
 
     expect(workingRule).toContain("contain: layout style paint;");
+    expect(workingRule).toContain("border: 1.5px solid");
+    expect(workingRule).toContain(
+      "0 0 12px color-mix(in oklab, var(--timeline-accent)",
+    );
     expect(workingRule).not.toContain("mask-composite: exclude");
 
     const workingMotionRule = css.match(

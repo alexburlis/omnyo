@@ -293,16 +293,28 @@ async function checkResumedRun() {
     await assertStableTransition({
       targets: [
         {
-          name: "Live status",
+          name: "Message editor",
           elements: () =>
-            scroller.querySelectorAll(
-              "[data-composer-live-status] [role=status]",
-            ),
-          from: "Reconnecting…",
-          to: "Running pnpm test",
+            scroller.querySelectorAll('input[aria-label="Message"]'),
+          from: "",
+          to: "",
         },
       ],
       forbiddenStates: {
+        "missing or stale live announcement": () => {
+          const statuses = scroller.querySelectorAll(
+            "[data-composer-live-status] [role=status]",
+          );
+
+          const resumed = scroller.textContent.includes(progress.text);
+
+          return (
+            statuses.length !== 1 ||
+            statuses[0].textContent !==
+              (resumed ? "Running pnpm test" : "Reconnecting…") ||
+            statuses[0].classList.contains("sr-only") !== resumed
+          );
+        },
         "wrong interface preset": () =>
           !scroller.querySelector("[data-minimalist-activity]"),
         "stale retry": () =>
@@ -341,7 +353,6 @@ async function checkResumedRun() {
                               disconnected,
                               hostLastSeenAt: Date.now(),
                             })}
-                            showWorkingTime
                           />
                           <input aria-label="Message" />
                         </>

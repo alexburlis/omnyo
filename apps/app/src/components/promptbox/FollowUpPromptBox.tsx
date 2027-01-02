@@ -54,11 +54,7 @@ import {
   resolveComposerCommandScope,
 } from "@/lib/composer-command-ownership";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
-import {
-  MOTION_DURATION_MS,
-  REVEALED_CONTENT_MOTION,
-  useChangedSinceMount,
-} from "@omnyo/shared-ui/motion";
+import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import { glidePromptBoxHeight } from "./prompt-box-height-glide";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
@@ -1461,8 +1457,6 @@ const DefaultFollowUpComposer = memo(function DefaultFollowUpComposer({
   const workingActivity =
     !timelineActivity && activity && activity !== "timeline" ? activity : null;
 
-  const workStarted = useChangedSinceMount(Boolean(activity));
-
   const hasDockSurface = showsPrompt || mobileActionRow !== null;
 
   const hasRichWorkingDetail =
@@ -1570,10 +1564,7 @@ const DefaultFollowUpComposer = memo(function DefaultFollowUpComposer({
             timelineActivity &&
             activity &&
             activity !== "timeline" ? (
-              <ComposerLiveStatus
-                activity={activity}
-                showWorkingTime={showWorkingTime}
-              />
+              <ComposerLiveStatus activity={activity} />
             ) : null}
           </>
         }
@@ -1589,15 +1580,7 @@ const DefaultFollowUpComposer = memo(function DefaultFollowUpComposer({
             )}
             {composerElement}
             {showsPrompt && activity ? (
-              <span
-                aria-hidden="true"
-                data-composer-working=""
-                className={cn(
-                  "omnyo-swell-colors",
-                  workStarted && REVEALED_CONTENT_MOTION,
-                  "motion-reduce:animate-none",
-                )}
-              />
+              <span aria-hidden="true" data-composer-working="" />
             ) : null}
             {showsPrompt && announceActivity && workingActivity ? (
               <span role="status" className="sr-only">

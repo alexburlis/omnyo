@@ -1794,7 +1794,12 @@ html[data-window-vibrancy]
   border-radius: inherit;
   pointer-events: none;
   contain: layout style paint;
-  border: 1px solid color-mix(in oklab, var(--timeline-accent) 52%, transparent);
+  border: 1.5px solid
+    color-mix(in oklab, var(--timeline-accent) 72%, transparent);
+  box-shadow:
+    inset 0 0 0 0.5px
+      color-mix(in oklab, var(--timeline-accent) 28%, transparent),
+    0 0 12px color-mix(in oklab, var(--timeline-accent) 24%, transparent);
   opacity: 0.72;
 }
 
