@@ -221,6 +221,16 @@ describe("required suggestion", () => {
     },
   );
 
+  it("favors a useful reply even when the user has a decision to make", () => {
+    for (const prompt of [optional, required]) {
+      expect(prompt).toContain("Default to one useful draft");
+      expect(prompt).toContain("Lead with a concrete instruction");
+      expect(prompt).toContain("recommendation");
+      expect(prompt).toContain("last verified result");
+      expect(prompt).toContain("retry limit");
+    }
+  });
+
   it("allows silence for owned work and for a goal with no useful follow-up", () => {
     expect(optional).toContain("already owns the next step");
     expect(optional).toContain("no meaningful next step");

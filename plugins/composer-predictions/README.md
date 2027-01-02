@@ -18,11 +18,13 @@ is recorded once. Server logs use the `Prediction skipped:` prefix with this rec
 
 Bundled into Omnyo as `omnyo--composer-predictions`. In the plugin settings,
 choose **Same chat** (the default), **Fixed Codex via Account Pooler**, or turn
-Composer predictions off. Both modes favor a concrete next step with a way to
-check the result. After a diagnosis, for example, the draft can ask the agent to
-fix the cause and verify the original failure is gone. Questions are for answers
-that would change the next action. When no useful work remains, Omnyo can
-leave the composer empty. A draft never starts work on its own.
+Composer predictions off. Both modes ask for one useful reply by default.
+If you need to choose between options, the draft can ask the agent to recommend
+one based on the tradeoff that matters to you. You still make the decision.
+If work stalls, the draft should relate the last verified result to the original
+goal and help identify the cause. Once the cause is known, it can ask for a fix
+and a check that the original failure is gone. The composer can stay empty when
+no message would help. A draft never starts work on its own.
 
 Same chat asks the current agent for up to two drafts during its normal turn.
 Omnyo shows the first available draft after completion. **Suggest another reply**
