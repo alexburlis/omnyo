@@ -125,6 +125,7 @@ class AssetInliner {
   constructor(
     private readonly read: ReadLocalAsset,
     maxBytes: number,
+    private readonly visit?: (file: string, asset: LocalAsset) => Promise<void>,
   ) {
     this.remainingBytes = maxBytes;
   }
@@ -154,13 +155,22 @@ class AssetInliner {
   ): Promise<string | null> {
     if (this.remainingAssets <= 0) return null;
     this.remainingAssets -= 1;
-    const asset = await this.read(file).catch(() => null);
+    const asset = await this.read(file);
 
     if (asset === null || asset.bytes.length > this.remainingBytes) {
       return null;
     }
 
     this.remainingBytes -= asset.bytes.length;
+
+    if (this.visit) {
+      await this.visit(file, asset);
+
+      if (kind === "stylesheet" && depth < MAX_STYLESHEET_DEPTH)
+        await this.css(asset.bytes.toString("utf8"), file, depth + 1);
+
+      return null;
+    }
 
     if (kind === "stylesheet") {
       const css =
@@ -324,6 +334,20 @@ class AssetInliner {
 
     return output + body.slice(at);
   }
+}
+
+/** Walk the same references and limits as the renderer, propagating transfer failures. */
+export async function visitLocalAssets(
+  html: string,
+  file: string,
+  read: ReadLocalAsset,
+  visit: (file: string, asset: LocalAsset) => Promise<void>,
+) {
+  await rewriteMarkup(
+    html,
+    file,
+    new AssetInliner(read, MAX_INLINED_ASSET_BYTES, visit),
+  );
 }
 
 function readingAhead(
