@@ -388,6 +388,33 @@ describe("Thread recovery banner", () => {
     );
   });
 
+  it("does not offer a retry while recovery is unknown or after resuming", () => {
+    mocks.state.data = undefined;
+
+    const view = render(
+      <ThreadContinueControl threadId="thr-recovery" errored />,
+    );
+
+    expect(screen.getByText("Checking recovery…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
+
+    recovery({
+      available: false,
+      pending: true,
+      canRetryNow: false,
+      action: "retry-queued",
+    });
+    view.rerender(<ThreadContinueControl threadId="thr-recovery" errored />);
+    expect(screen.getByText("Retrying automatically")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
+
+    recovery();
+    view.rerender(
+      <ThreadContinueControl threadId="thr-recovery" errored={false} />,
+    );
+    expect(view.container.textContent).toBe("");
+  });
+
   it("removes the pause banner after the thread resumes", () => {
     recovery();
 

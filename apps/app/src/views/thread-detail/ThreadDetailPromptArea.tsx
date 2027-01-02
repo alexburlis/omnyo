@@ -222,6 +222,8 @@ import {
   useComposerChildThreads,
   type ComposerChildThread,
 } from "@/components/promptbox/child-thread-activity";
+import { useAtomValue } from "jotai";
+import { minimalistLiveActivityAtom } from "@/lib/interface-detail";
 import type { ComposerWorkingState } from "@/components/promptbox/composer-activity";
 import type { SendMessageMutationLike } from "./threadDetailMutationTypes";
 import {
@@ -237,6 +239,7 @@ import {
   buildFollowUpShortcutRequest,
   canCompactBeforeSend,
   canSubmitFollowUpShortcut,
+  isRunningThreadRuntimeDisplayStatus,
   resolveDefaultExecutionOptionsState,
   shouldQueueFollowUpMessage,
   type FollowUpExecutionSelection,
@@ -2511,6 +2514,13 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
   const queuedMessagesAwaitingCompaction =
     useQueuedMessagesAwaitingCompaction();
 
+  const dockedActivity = useAtomValue(minimalistLiveActivityAtom);
+
+  const failed =
+    thread.status === "error" &&
+    thread.archivedAt === null &&
+    thread.deletedAt === null;
+
   const composerWorking =
     queuedMessagesAwaitingCompaction.length === 0 ? working : null;
 
@@ -2529,6 +2539,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
 
   const foregroundActivity =
     hasChildActivity &&
+    !dockedActivity &&
     composerWorking !== "timeline" &&
     composerWorking?.kind === "detail"
       ? composerWorking
@@ -3205,15 +3216,21 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
         }
         attention={
           <>
-            <HostConnectionErrorRegistrar notice={hostConnectionNotice} />
+            {dockedActivity && hostConnectionNotice ? (
+              <div
+                role="status"
+                data-host-connection-notice=""
+                className="px-1 text-sm text-muted-foreground"
+              >
+                Reconnecting… {hostConnectionNotice.label}
+              </div>
+            ) : (
+              <HostConnectionErrorRegistrar notice={hostConnectionNotice} />
+            )}
             <ThreadWorkErrorRegistrar
               threadId={thread.id}
               work={thread.work}
-              suppressSelfFailure={
-                thread.status === "error" &&
-                thread.archivedAt === null &&
-                thread.deletedAt === null
-              }
+              suppressSelfFailure={failed}
             />
             <ThreadContinueControl
               key={thread.id}
@@ -3230,9 +3247,9 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
                 />
               }
               errored={
-                thread.status === "error" &&
-                thread.archivedAt === null &&
-                thread.deletedAt === null
+                failed &&
+                !isRunningThreadRuntimeDisplayStatus(runtimeDisplayStatus) &&
+                runtimeDisplayStatus !== "waiting-for-host"
               }
             />
             {hasNativeAttention &&

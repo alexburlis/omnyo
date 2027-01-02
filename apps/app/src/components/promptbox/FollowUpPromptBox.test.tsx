@@ -632,6 +632,44 @@ describe("FollowUpPromptBox", () => {
     }
   });
 
+  it("keeps one live status above the Minimalist editor through recovery", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    const props = createFollowUpPromptBoxProps({
+      kind: "queue",
+      onStop: vi.fn(),
+    });
+
+    const working = {
+      label: "Running tests",
+      detail: "Tests",
+      kind: "detail" as const,
+      startedAt: Date.now(),
+      hostLastSeenAt: Date.now(),
+      lastActivityAt: Date.now() - 600000,
+    };
+
+    const view = render(
+      <FollowUpPromptBox
+        {...props}
+        working={{ ...working, reconnecting: true }}
+      />,
+    );
+
+    const editor = screen.getByLabelText("Follow-up prompt");
+    expect(screen.getByText("Reconnecting…")).toBeTruthy();
+    expect(screen.queryByText("Running tests")).toBeNull();
+    view.rerender(<FollowUpPromptBox {...props} working={working} />);
+    expect(
+      screen.getByText("Running tests").closest("[data-composer-live-status]"),
+    ).toBeTruthy();
+    expect(screen.getByText(/Host seen .* · Last activity /)).toBeTruthy();
+    expect(screen.queryByText("Reconnecting…")).toBeNull();
+    view.rerender(<FollowUpPromptBox {...props} />);
+    expect(screen.queryByText("Running tests")).toBeNull();
+    expect(screen.getByLabelText("Follow-up prompt")).toBe(editor);
+  });
+
   it("keeps the expanded Minimalist toolbar and queue in place across focus and blur", async () => {
     const props = createFollowUpPromptBoxProps({
       kind: "queue",

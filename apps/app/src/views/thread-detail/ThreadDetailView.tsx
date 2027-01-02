@@ -203,6 +203,7 @@ import {
   type WorkspaceChangedFileSelection,
 } from "@/components/workspace/workspace-change-summary";
 import { ThreadGoal } from "@/components/promptbox/banner/ThreadGoalCard";
+import { useServerConnectionState } from "@/hooks/useServerConnectionState";
 import { resolveComposerWorkingState } from "@/components/promptbox/composer-activity";
 import {
   ThreadCompanionHost,
@@ -1305,6 +1306,8 @@ function ThreadDetailViewContent(
   )
     ? resolvedThreadEnvironmentHost
     : null;
+
+  const connectionState = useServerConnectionState();
 
   const hostConnectionNotice = useMemo(
     () =>
@@ -3516,6 +3519,10 @@ function ThreadDetailViewContent(
     ? resolveComposerWorkingState({
         activeThinking,
         rows: timelineRowProps.timelineRows,
+        hostLastSeenAt: resolvedThreadEnvironmentHost?.lastSeenAt,
+        disconnected:
+          connectionState !== "connected" ||
+          resolvedThreadEnvironmentHost?.status === "disconnected",
         // INVARIANT: The composer owns its own checklist, including when a turn is paused.
         pendingTodos: hasComposer ? null : timelineTodos,
       })
@@ -3967,9 +3974,7 @@ function ThreadDetailViewContent(
                 showOngoingIndicator,
                 ongoingIndicatorPlacement: hasComposer
                   ? "composer"
-                  : composerWorking === "timeline"
-                    ? "timeline"
-                    : "composer",
+                  : "timeline",
                 pendingTodos: timelineTodos,
                 ...timelineRowProps,
                 isStopping: thread.status === "stopping",

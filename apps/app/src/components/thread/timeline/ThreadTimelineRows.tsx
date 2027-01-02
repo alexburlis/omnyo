@@ -53,6 +53,9 @@ import {
   isFoldedTurnRow,
   isUpdatePauseRow,
   latestSuccessfulReply,
+  interruptionHistory,
+  type InterruptionHistory,
+  legacyRetryDetail,
 } from "./timeline-turn-activity";
 import {
   groupUnattendedTurns,
@@ -358,6 +361,7 @@ interface TimelineRendererStaticContextValue {
 
 interface TimelineTurnStateContextValue {
   latestReply: ReturnType<typeof latestSuccessfulReply>;
+  interruptions: InterruptionHistory;
   initialAutoExpandedRowIds: ReadonlySet<string>;
   liveAutoExpandedRowIds: ReadonlySet<string>;
 }
@@ -1622,7 +1626,13 @@ function TimelineExpandableBodyContent({
       }
 
       if (row.systemKind === "error") {
-        if (!row.detail && !row.errorCode) return null;
+        const state = use(TimelineTurnStateContext);
+
+        // INVARIANT: An old retry instruction must stay hidden even in expanded history.
+        const hideRetry =
+          row.detail === legacyRetryDetail && state?.interruptions.has(row.id);
+
+        if ((!row.detail || hideRetry) && !row.errorCode) return null;
 
         return (
           <div className="space-y-1.5">
@@ -1634,7 +1644,7 @@ function TimelineExpandableBodyContent({
                 </code>
               </div>
             ) : null}
-            {row.detail ? (
+            {row.detail && !hideRetry ? (
               <TimelineSystemDetailBlock
                 detail={row.detail}
                 streaming={row.status === "pending"}
@@ -2477,7 +2487,8 @@ function MinimalistActivity({
   const { initialAutoExpandedRowIds } = useTimelineTurnStateContext();
   const todos = live ? activity?.pendingTodos?.items : undefined;
   const details = live ? activity?.details : undefined;
-  const label = live ? (activity?.label ?? "Working") : "Activity";
+  const showStatus = live && !activity?.docked;
+  const label = showStatus ? (activity?.label ?? "Working") : "Activity";
 
   const title: TimelineTitle = {
     plain: label,
@@ -2489,13 +2500,17 @@ function MinimalistActivity({
 
   const progress = row.progress?.text.trim();
 
-  const preview = progress
-    ? (sentences?.segment(progress)[Symbol.iterator]().next().value?.segment ??
-      progress)
-    : null;
+  const preview = activity?.docked
+    ? progress
+    : progress
+      ? (sentences?.segment(progress)[Symbol.iterator]().next().value
+          ?.segment ?? progress)
+      : null;
 
   const startedAt = activity?.startedAt ?? row.startedAt;
   const canOpen = row.children.length > 0 || !!details || !!todos?.length;
+
+  if (!canOpen && !showStatus) return null;
 
   return (
     <div
@@ -2524,7 +2539,7 @@ function MinimalistActivity({
         }
         forceExpanded={search.has(row.id)}
         titleContent={
-          live ? (
+          showStatus ? (
             <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
               <TimelineWorkingDot />
               <span className="truncate">{label}</span>
@@ -2783,14 +2798,18 @@ function TimelineRowView({
     (row.kind === "system" && row.systemKind === "error") ||
     (row.kind === "turn" && row.status === "error");
 
-  const reply = failure
-    ? use(TimelineTurnStateContext)?.latestReply
-    : undefined;
+  const state =
+    failure || (row.kind === "turn" && row.status === "interrupted")
+      ? use(TimelineTurnStateContext)
+      : null;
+
+  const reply = failure ? state?.latestReply : undefined;
 
   const recovered =
-    reply !== undefined &&
-    reply.threadId === row.threadId &&
-    reply.sourceSeqStart > row.sourceSeqEnd;
+    state?.interruptions.get(row.id) === "resumed" ||
+    (reply !== undefined &&
+      reply.threadId === row.threadId &&
+      reply.sourceSeqStart > row.sourceSeqEnd);
 
   const startup = insideActivity ? startupActivity(row) : null;
 
@@ -3647,7 +3666,9 @@ function TimelineRowsList({
   const minimalistLiveActivity = useAtomValue(minimalistLiveActivityAtom);
 
   const insideActivity = useContext(InsideActivityContext);
-  const showLive = useContext(ActivityContext) !== undefined;
+  const activity = useContext(ActivityContext);
+  const showLive = activity !== undefined;
+  const { interruptions } = useTimelineTurnStateContext();
   const minimalist = useMinimalist();
 
   const displayRows = useMemo(() => {
@@ -3659,6 +3680,7 @@ function TimelineRowsList({
         scopeActive || showLive,
         unreadCutoffAt,
         showLive,
+        interruptions,
       );
 
     if (minimalist) return rows;
@@ -3671,6 +3693,7 @@ function TimelineRowsList({
     minimalistLiveActivity,
     minimalist,
     showLive,
+    interruptions,
     scopeActive,
     isTopLevelList,
     rows,
@@ -4430,13 +4453,24 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
     [recoveryRows, scopeActive],
   );
 
+  const interruptions = useMemo(
+    () => interruptionHistory(recoveryRows, scopeActive),
+    [recoveryRows, scopeActive],
+  );
+
   const turnStateContextValue = useMemo<TimelineTurnStateContextValue>(
     () => ({
       latestReply,
+      interruptions,
       initialAutoExpandedRowIds,
       liveAutoExpandedRowIds,
     }),
-    [initialAutoExpandedRowIds, liveAutoExpandedRowIds, latestReply],
+    [
+      initialAutoExpandedRowIds,
+      liveAutoExpandedRowIds,
+      latestReply,
+      interruptions,
+    ],
   );
 
   return (

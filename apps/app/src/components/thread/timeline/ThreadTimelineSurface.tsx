@@ -409,6 +409,7 @@ export const ThreadTimelineSurface = memo(function ThreadTimelineSurface({
                     messagesAwaitingCompaction.length === 0 &&
                     !timelineError
                       ? {
+                          docked: ongoingIndicatorPlacement === "composer",
                           label: ongoingIndicatorLabel,
                           details: activeThinkingDetails,
                           pendingTodos,
