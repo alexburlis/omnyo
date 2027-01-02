@@ -30,8 +30,14 @@ Required questions from agent-launched sub-chats go to their parent. Each
 child shows “Waiting for parent” until the parent replies. The parent shows
 how many children it is helping, even when folded. An idle parent with active
 children shows “Waiting on 2 sub-chats” for two children and has no spinner.
-Working chats show a spinner around their project icon or beside their title.
-The small spinner counts nested chats and live subagents, including on Shelf.
+In the Chats, Inbox and Bots sidebar, a ring spins around the leading icon
+while a chat works. A thin bar under the title tracks completed plan steps.
+If the agent has no step count, the bar shows activity. Working rows omit the
+summary. Unread chats have a bold title and a soft green glow on the left.
+Collapse an Inbox section to see its total and how many chats are unread.
+
+In the older grouped list, the small spinner counts nested chats and live
+subagents, including on Shelf.
 A rise in background commands, agents or
 workflows speeds up the round spinner from 90% to 105%. Another advance
 within four seconds raises it to 120%. Four quiet seconds restore the normal
@@ -90,7 +96,7 @@ Hover over the Task Manager icon in the sidebar footer, or focus it with the key
 
 On touchscreens, hold the icon to open the overview. Click or tap the icon to toggle CPU and RAM beneath chat titles in Projects and Inbox, including expanded sub-chats. This preference starts off and is remembered locally. Running chats show when a reading is pending or unavailable. Idle chats show CPU and RAM when Task Manager measures their processes. The sidebar and popover share samples from the Task Manager plugin (`leftover-processes`). Collection stops when both views are closed.
 
-## The list
+## The grouped list
 
 The list follows Omnyo's project switcher. A project shows only its chats, without
 repeating its name, because the switcher above the list names it. Each chat takes
@@ -99,7 +105,7 @@ the trailing edge. A long title fades out at its trailing edge instead of ending
 in an ellipsis. The mark shows a chat that needs attention, works or waits; every
 other row shows its age instead.
 
-In Projects and Inbox, a green dot and a bold title mark an unread reply, including
+In this layout, a green dot and a bold title mark an unread reply, including
 on the Shelf and in expanded sub-chats. The marker stays hidden while the chat
 works. A Working chat shows one small bolt in the same spot for Fast mode or two
 for Ultrafast. When work stops, the dot appears if the reply is still unread.

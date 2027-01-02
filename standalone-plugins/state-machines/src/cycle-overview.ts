@@ -238,7 +238,9 @@ export function projectSidebarInstance(input: {
 
   const attentionByCycle = new Map<string, AttentionItem[]>();
 
-  for (const item of attentionItems) {
+  const decisions = attentionItems.filter((item) => item.kind !== "uncertain");
+
+  for (const item of decisions) {
     const key = matchAttentionCycleKey(item, rawCycles, activeSubject.key);
 
     if (!key) continue;
@@ -263,7 +265,10 @@ export function projectSidebarInstance(input: {
     const cycleAttention = attentionByCycle.get(cycle.key) ?? [];
     const hasCheckoff = cycleAttention.some((item) => isCheckoffAttention(item));
     const hasBlockedAttention = cycleAttention.some((item) => !isCheckoffAttention(item));
-    const problems = unrecoveredProblemSteps(cycle.steps, currentEntryInvocationIds);
+
+    const problems = unrecoveredProblemSteps(cycle.steps, currentEntryInvocationIds).filter(
+      (step) => step.status !== "uncertain",
+    );
 
     const attentionKind: "checkoff" | "needs-input" | null =
       hasBlockedAttention || problems.length > 0 ? "needs-input" : hasCheckoff ? "checkoff" : null;
@@ -280,8 +285,8 @@ export function projectSidebarInstance(input: {
     };
   });
 
-  const checkoffCount = attentionItems.filter((item) => isCheckoffAttention(item)).length;
-  const blockedAttention = attentionItems.filter((item) => !isCheckoffAttention(item));
+  const checkoffCount = decisions.filter((item) => isCheckoffAttention(item)).length;
+  const blockedAttention = decisions.filter((item) => !isCheckoffAttention(item));
 
   const coveredInvocationIds = new Set(
     blockedAttention.flatMap((item) =>
@@ -557,32 +562,51 @@ export function buildCycleOverview(input: {
   const unrecoveredProblems = unrecoveredProblemSteps(steps, currentEntryInvocationIds);
   const hasCheckoff = pendingAttention.some((item) => isCheckoffAttention(item));
 
-  const hasBlocked =
-    pendingAttention.some((item) => !isCheckoffAttention(item)) || unrecoveredProblems.length > 0;
+  const needsInput =
+    pendingAttention.some((item) => item.kind !== "uncertain" && !isCheckoffAttention(item)) ||
+    unrecoveredProblems.some((step) => step.status !== "uncertain");
+
+  const checkingWorker =
+    pendingAttention.some((item) => item.kind === "uncertain") ||
+    unrecoveredProblems.some((step) => step.status === "uncertain");
 
   const hasRunningStep = steps.some((step) => ACTIVE_STEP_STATUSES.has(step.status));
 
-  const rowState: RpcCycleOverview["rowState"] = hasBlocked
+  const queued =
+    instance.lifecycle === "running" && instance.phase === "queued"
+      ? matchingInvocations.find(
+          (step) =>
+            step.entryId === instance.entryId && step.status === "pending" && step.admissionReason,
+        )
+      : undefined;
+
+  const activeCycle =
+    isCurrentInstanceCycle &&
+    (instance.lifecycle === "running" ||
+      instance.lifecycle === "paused" ||
+      instance.lifecycle === "stopping") &&
+    instance.phase !== "waiting";
+
+  const rowState: RpcCycleOverview["rowState"] = needsInput
     ? "needs-input"
     : hasCheckoff
       ? "checkoff"
-      : hasRunningStep ||
-          (isCurrentInstanceCycle &&
-            (instance.lifecycle === "running" ||
-              instance.lifecycle === "paused" ||
-              instance.lifecycle === "stopping") &&
-            instance.phase !== "waiting")
-        ? "running"
-        : "done";
+      : checkingWorker
+        ? "blocked"
+        : hasRunningStep || activeCycle
+          ? "running"
+          : "done";
 
   const statusLabel =
     rowState === "checkoff"
       ? "Ready to check off"
       : rowState === "needs-input"
         ? (pendingAttention[0]?.title ?? "Needs input")
-        : rowState === "running"
-          ? instance.summary
-          : "Completed";
+        : rowState === "blocked"
+          ? "Blocked"
+          : rowState === "running"
+            ? instance.summary
+            : "Completed";
 
   const latestInvocation = matchingInvocations.at(-1);
 
@@ -675,7 +699,10 @@ export function buildCycleOverview(input: {
     title,
     verdict,
     rowState,
-    statusLabel,
+    statusLabel: queued ? `Waiting · ${instance.summary}` : statusLabel,
+    admissionWait: queued?.admissionReason
+      ? { reason: queued.admissionReason, since: queued.dueAt }
+      : null,
     regressionCount: Math.max(0, history.filter((item) => item.cycleKey !== cycleKey).length),
     updatedAt,
     completedAt: rowState === "done" ? updatedAt : null,

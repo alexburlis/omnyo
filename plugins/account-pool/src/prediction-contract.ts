@@ -1,6 +1,6 @@
 import { defineRpcContract } from "@omnyo/plugin-sdk";
 import { z } from "zod";
-import { suggestionPolicy } from "./suggestion-policy";
+import { omitSuggestionWhen, suggestionPolicy } from "./suggestion-policy";
 
 export const PREDICTION_TIMEOUT_MS = 150_000;
 
@@ -251,8 +251,7 @@ const glanceInstruction = [
 const suggestionSource =
   'For the suggestion, predict only a message the user would type next. Messages the user did not type are not examples of the user\'s next message: in an Omnyo transcript, role "automation" comes from a scheduled loop, plugin or script, role "agent" comes from another Omnyo chat and role "omnyo" is an Omnyo notification.';
 
-const optionalRule =
-  "Set suggestion to null if no meaningful next step remains, a loop, callback, job or another chat already owns the next step, or the chat only waits for an event that no message can speed up. A pending decision can still warrant a reply.";
+const optionalRule = `Set suggestion to null only if ${omitSuggestionWhen}.`;
 
 const requiredRule =
   "Always return the single most useful message the user could send now, even when the work is complete, nothing requires a reply, or a loop, callback, job or other chat owns the next step. Never set suggestion to null. This does not change how you assess archive readiness.";

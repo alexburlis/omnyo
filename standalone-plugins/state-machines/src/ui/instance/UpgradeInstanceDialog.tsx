@@ -217,7 +217,7 @@ export function UpgradeInstanceDialog({
           startRequestId,
           error: new SmError(
             "INVOCATION_UNCERTAIN",
-            "Resolve the unknown outcome before starting the new version.",
+            "Omnyo is checking whether the previous step stopped before switching versions.",
           ),
         });
 
@@ -250,7 +250,7 @@ export function UpgradeInstanceDialog({
           startRequestId,
           error: new SmError(
             "INVOCATION_UNCERTAIN",
-            "Resolve the unknown outcome first — it still locks this workspace.",
+            "Omnyo is still checking whether the previous step stopped.",
           ),
         });
 
@@ -306,7 +306,7 @@ export function UpgradeInstanceDialog({
             <Button
               variant="primary"
               disabled={blockedByUnknown}
-              disabledReason="Resolve the unknown outcome first."
+              disabledReason="Waiting for confirmation that the previous step stopped."
               pending={busy}
               onClick={() => void confirmSwitch()}
             >
@@ -322,9 +322,9 @@ export function UpgradeInstanceDialog({
     >
       <div data-stm-upgrade-dialog="" className="flex flex-col gap-3">
         {blockedByUnknown ? (
-          <Alert tone="warning" title="Resolve the unknown outcome first.">
-            It still locks this workspace. Run Check outcome on the attention card before switching
-            to v{latestVersionNumber}.
+          <Alert tone="warning" title="Waiting for the previous step">
+            Omnyo is checking whether the step stopped. Switching to v{latestVersionNumber} now
+            could run it twice.
           </Alert>
         ) : null}
         {awaitingStop ? (

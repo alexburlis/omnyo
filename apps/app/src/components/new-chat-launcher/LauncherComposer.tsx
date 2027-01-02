@@ -70,7 +70,7 @@ function LauncherSurface({
   const { dialog, ...surfaceOptions } = useNewThreadSurfaceOptions(composer);
 
   return (
-    <div data-new-chat-launcher="" className="min-w-0 px-3 pb-3">
+    <div data-new-chat-launcher="" className="min-w-0 p-3">
       {composer.renderPromptBox({
         ...surfaceOptions,
         id: "new-chat-launcher-prompt",
