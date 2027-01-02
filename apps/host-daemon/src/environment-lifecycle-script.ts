@@ -1,3 +1,4 @@
+import { lstat, realpath } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import {
   DEFAULT_ENV_SETUP_SCRIPT_NAME,
@@ -188,6 +189,46 @@ async function resolveLifecycleScriptPath(
   return canonicalExists ? scriptPath : legacyExists ? legacyScriptPath : null;
 }
 
+async function setupAlreadySatisfied(
+  args: RunLifecycleScriptArgs,
+  scriptPath: string,
+): Promise<boolean> {
+  const receipt = await readSetupSatisfactionReceipt(args.workspacePath);
+
+  if (!receipt?.setupScriptSha256) return false;
+
+  const [workspacePath, script] = await Promise.all([
+    realpath(args.workspacePath),
+    lstat(scriptPath),
+  ]);
+
+  if (receipt.worktreePath !== workspacePath || !script.isFile()) return false;
+
+  const gitOptions = { cwd: workspacePath, signal: args.signal };
+
+  const [head, scriptBlob, fingerprints] = await Promise.all([
+    runGit(["rev-parse", "HEAD"], gitOptions),
+    runGit(
+      ["hash-object", "--no-filters", "--", path.basename(scriptPath)],
+      gitOptions,
+    ),
+    computeCommitFingerprints(workspacePath, receipt.head, {
+      prepareDependencies: true,
+      signal: args.signal,
+    }),
+  ]);
+
+  return (
+    head.stdout.trim() === receipt.head &&
+    scriptBlob.stdout.trim() === receipt.setupScriptSha256 &&
+    fingerprints.setupScriptSha256 === receipt.setupScriptSha256 &&
+    fingerprints.lockfileFingerprint === receipt.lockfileFingerprint &&
+    fingerprints.setupFingerprint === receipt.setupFingerprint &&
+    fingerprints.generatedInputsFingerprint ===
+      receipt.generatedInputsFingerprint
+  );
+}
+
 async function runLifecycleScript(
   args: RunLifecycleScriptArgs,
 ): Promise<{ ran: boolean }> {
@@ -209,43 +250,23 @@ async function runLifecycleScript(
   const { timeoutMs } = args;
 
   if (args.kind === "setup") {
-    const receipt = await readSetupSatisfactionReceipt(
-      args.workspacePath,
-    ).catch(() => null);
+    const satisfied = await setupAlreadySatisfied(args, scriptPath).catch(
+      () => false,
+    );
 
-    if (receipt !== null) {
-      const headResult = await runGit(["rev-parse", "HEAD"], {
-        cwd: args.workspacePath,
-        signal: args.signal,
-        allowFailure: true,
-      }).catch(() => null);
+    throwIfProvisionAborted(args.signal);
 
-      const head = headResult?.exitCode === 0 ? headResult.stdout.trim() : null;
+    if (satisfied) {
+      emitStep({
+        onProgress: args.onProgress,
+        key: "setup-skipped-cow-base",
+        text: `Skipped ${scriptName} (already satisfied by copy-on-write base image)`,
+        status: "completed",
+        startedAt: Date.now(),
+        metadata: { durationMs: 0 },
+      });
 
-      if (head !== null && head === receipt.head) {
-        const fingerprints = await computeCommitFingerprints(
-          args.workspacePath,
-          head,
-          { prepareDependencies: true, signal: args.signal },
-        ).catch(() => null);
-
-        if (
-          fingerprints !== null &&
-          fingerprints.setupScriptSha256 === receipt.setupScriptSha256 &&
-          fingerprints.lockfileFingerprint === receipt.lockfileFingerprint
-        ) {
-          emitStep({
-            onProgress: args.onProgress,
-            key: "setup-skipped-cow-base",
-            text: `Skipped ${scriptName} (already satisfied by copy-on-write base image)`,
-            status: "completed",
-            startedAt: Date.now(),
-            metadata: { durationMs: 0 },
-          });
-
-          return { ran: false };
-        }
-      }
+      return { ran: false };
     }
   }
 

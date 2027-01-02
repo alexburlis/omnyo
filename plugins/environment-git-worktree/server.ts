@@ -412,9 +412,16 @@ export default async function worktreePlugin(api: PluginApi): Promise<void> {
     inputs: worktreeInputsSchema,
     policy: { pathKeys: "per-attempt" },
     async experimental_repository({ hostId, request, signal }) {
+      const input = repositoryRequestSchema.parse(request);
+
       const result = await host.call(
         "repository",
-        repositoryRequestSchema.parse(request),
+        input.kind === "prepare" && input.member.ownership === "create"
+          ? {
+              ...input,
+              cowImageWorktrees: (await settings.get()).cowImageWorktrees,
+            }
+          : input,
         { hostId, signal, timeoutMs: CREATE_TIMEOUT_MS },
       );
 

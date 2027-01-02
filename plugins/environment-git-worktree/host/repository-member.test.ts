@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
+import { CowWorkspaceEngine } from "omnyo-environment-provider-host/cow-workspace";
 import { runGit } from "omnyo-environment-provider-host/git";
 import type { RepositoryRequest } from "@omnyo/plugin-sdk/environment-provider";
 import { repositoryOperation } from "./repository-member.js";
@@ -66,6 +67,46 @@ describe("coordinated repository checkout ownership", () => {
 
     return preview.members;
   }
+
+  it("only looks for an existing prepared image on enabled, newly created members", async () => {
+    const [a, c, d] = await plan();
+
+    if (!a || !c || !d) throw new Error("Missing member");
+
+    const engine = new CowWorkspaceEngine({
+      cowRoot: path.join(root, "store"),
+    });
+
+    const lookup = vi
+      .spyOn(engine, "findCompatibleBase")
+      .mockResolvedValue(null);
+
+    const status = vi
+      .spyOn(engine, "status")
+      .mockRejectedValue(new Error("Member attempted image preparation"));
+
+    for (const member of [a, c, d]) {
+      const result = await repositoryOperation(
+        { kind: "prepare", member },
+        root,
+        new AbortController().signal,
+        { cowEngine: engine, cowImageWorktrees: member !== c },
+      );
+
+      expect(result.kind).toBe("ready");
+      expect(await git(member.path, "rev-parse", "HEAD")).toBe(member.pin);
+    }
+
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourcePath: a.source,
+        targetCommit: a.pin,
+        requirePreparedBase: true,
+      }),
+    );
+    expect(status).not.toHaveBeenCalled();
+  });
 
   it("retains dirty, borrowed and unproven paths, then retires only an owned clean tree", async () => {
     const [a, c, d] = await plan();

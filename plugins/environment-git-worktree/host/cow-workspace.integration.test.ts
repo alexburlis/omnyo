@@ -11,7 +11,11 @@ import {
   COW_SETUP_SATISFIED_FILE,
   readSetupSatisfactionReceipt,
 } from "omnyo-environment-provider-host/cow-workspace";
-import { createWorktree, removeWorktree } from "./worktree.js";
+import {
+  createWorktree,
+  removeWorktree,
+  repositoryOperation,
+} from "./worktree.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -273,7 +277,7 @@ echo "setup-ok" > "$ROOT/node_modules/.setup-marker"
 
       const wtTarget = path.join(mountsRoot, "plugin-wt", "demo-repo");
 
-      const pluginCreated = await createWorktree({
+      const createArgs = {
         sourcePath,
         targetPath: wtTarget,
         completionPath: `${wtTarget}.completed`,
@@ -283,9 +287,21 @@ echo "setup-ok" > "$ROOT/node_modules/.setup-marker"
         branchMode: "reset",
         cowEngine: engine,
         cowImageWorktrees: true,
-      });
+      } as const;
+
+      const pluginCreated = await createWorktree(createArgs);
+      const pluginId = pluginCreated.cowWorkspace?.instanceId;
+
+      if (!pluginId) throw new Error("Missing worktree image");
+      createdIds.push(pluginId);
 
       expect(pluginCreated.cowWorkspace?.backendKind).toBe("macos-asif");
+
+      expect(await readSetupSatisfactionReceipt(wtTarget)).toBeNull();
+
+      await execFileAsync("diskutil", ["unmount", path.dirname(wtTarget)]);
+      const retried = await createWorktree(createArgs);
+      expect(retried.cowWorkspace?.instanceId).toBe(pluginId);
       expect(await fs.readFile(path.join(wtTarget, "local.txt"), "utf8")).toBe(
         "from-include\n",
       );
@@ -304,6 +320,78 @@ echo "setup-ok" > "$ROOT/node_modules/.setup-marker"
         stopWorkspaceProcesses: false,
         cowEngine: engine,
       });
+
+      createdIds.pop();
+      expect(await engine.findInstanceByWorktreePath(wtTarget)).toBeNull();
+
+      const signal = new AbortController().signal;
+      const memberOptions = { cowEngine: engine, cowImageWorktrees: true };
+
+      const preview = await repositoryOperation(
+        {
+          kind: "preview",
+          members: [
+            {
+              id: "14a3df14-cc27-450c-97a3-4f3d9d2b3a5f",
+              label: "Member",
+              source: sourcePath,
+              base: "main",
+              branch: "feat/member",
+              ownership: "create",
+              remote: "local",
+            },
+            {
+              id: "c73d6f46-558c-44d0-9088-f61e001e688d",
+              label: "Existing checkout",
+              source: clone2.worktreePath,
+              base: "main",
+              branch: "feat/clone-2",
+              ownership: "adopt",
+              remote: "local",
+            },
+          ],
+        },
+        root,
+        signal,
+        memberOptions,
+      );
+
+      if (preview.kind !== "preview") throw new Error("Cannot preview member");
+      const member = preview.members[0]!;
+
+      const ready = await repositoryOperation(
+        { kind: "prepare", member },
+        root,
+        signal,
+        memberOptions,
+      );
+
+      if (ready.kind !== "ready") throw new Error("Cannot create member");
+      const memberImage = await engine.findInstanceByWorktreePath(member.path);
+
+      if (!memberImage) throw new Error("Missing member image");
+      createdIds.push(memberImage.instanceId);
+
+      const operation = (kind: "inspect" | "remove") =>
+        repositoryOperation(
+          { kind, member, receipt: ready.receipt, expectedHead: member.pin },
+          root,
+          signal,
+          memberOptions,
+        );
+
+      expect(await operation("inspect")).toMatchObject({
+        kind: "inspected",
+        dirty: false,
+      });
+      const extra = path.join(member.path, "local.txt");
+      await fs.writeFile(extra, "retain");
+      expect((await operation("remove")).kind).toBe("failed");
+      expect(await fs.readFile(extra, "utf8")).toBe("retain");
+      await fs.rm(extra);
+      expect((await operation("remove")).kind).toBe("removed");
+      createdIds.pop();
+      expect(await engine.findInstanceByWorktreePath(member.path)).toBeNull();
 
       for (const id of createdIds.splice(0).reverse()) {
         await engine.retireWorkspace({ targetOrId: id, force: false });

@@ -141,6 +141,43 @@ function restoreContext(
 }
 
 describe("worktree resource operations", () => {
+  it("honors the current image setting for a repository member", async () => {
+    const { provider, harness, signal } = await setup(() => ({
+      kind: "ready",
+      receipt: "1".repeat(64),
+    }));
+
+    if (!provider.experimental_repository)
+      throw new Error("No repository handler");
+
+    const member = {
+      id: "14a3df14-cc27-450c-97a3-4f3d9d2b3a5f",
+      label: "Project",
+      source: SOURCE_PATH,
+      remote: "local",
+      base: "main",
+      branch: "feature",
+      ownership: "create" as const,
+      path: WORKTREE_PATH,
+      pin: "a".repeat(40),
+      sourceIdentity: "0".repeat(64),
+    };
+
+    for (const enabled of [true, false]) {
+      await harness.setSettings({ cowImageWorktrees: enabled });
+      await provider.experimental_repository({
+        hostId: HOST_ID,
+        signal,
+        request: { kind: "prepare", member },
+      });
+      expect(harness.experimental_hostRpcCalls.at(-1)?.input).toEqual({
+        kind: "prepare",
+        member,
+        cowImageWorktrees: enabled,
+      });
+    }
+  });
+
   it("consumes the Storage Retention review through the provider lifecycle only once", async () => {
     const environmentId = "env-broken";
 

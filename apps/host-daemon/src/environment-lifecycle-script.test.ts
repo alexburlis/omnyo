@@ -291,7 +291,7 @@ describe("core environment scripts", () => {
     ).resolves.toEqual({ ran: false });
   });
 
-  it("skips setup when a matching CoW setup satisfaction receipt exists and reruns when the script changes", async () => {
+  it("skips setup only for the same CoW worktree, inputs and script bytes", async () => {
     const parent = await mkdtemp(join(tmpdir(), "omnyo-cow-receipt-"));
     directories.push(parent);
     const workspacePath = join(parent, "repo");
@@ -326,15 +326,18 @@ describe("core environment scripts", () => {
       prepareDependencies: true,
     });
 
-    await atomicWriteJson(join(parent, COW_SETUP_SATISFIED_FILE), {
+    const receiptPath = join(parent, COW_SETUP_SATISFIED_FILE);
+
+    const receipt = {
       schemaVersion: COW_SCHEMA_VERSION,
       worktreePath: await realpath(workspacePath),
       head,
-      setupScriptSha256: fingerprints.setupScriptSha256,
-      lockfileFingerprint: fingerprints.lockfileFingerprint,
+      ...fingerprints,
       baseId: "base-test",
       verifiedAt: new Date().toISOString(),
-    });
+    };
+
+    await atomicWriteJson(receiptPath, receipt);
 
     const skippedOutput: string[] = [];
     await expect(
@@ -350,10 +353,26 @@ describe("core environment scripts", () => {
       ),
     ).toBe(true);
 
+    for (const mismatch of [
+      { worktreePath: join(parent, "another-repo") },
+      { generatedInputsFingerprint: "0".repeat(64) },
+      { setupFingerprint: "0".repeat(64) },
+    ]) {
+      await atomicWriteJson(receiptPath, { ...receipt, ...mismatch });
+      await expect(
+        runSetupScript({ workspacePath, timeoutMs: 5000 }),
+      ).resolves.toEqual({ ran: true });
+    }
+
+    await atomicWriteJson(receiptPath, receipt);
     await writeFile(
       join(workspacePath, ".omnyo-env-setup.sh"),
       "printf rerun > marker\n",
     );
+    await expect(
+      runSetupScript({ workspacePath, timeoutMs: 5000 }),
+    ).resolves.toEqual({ ran: true });
+    expect(await readFile(join(workspacePath, "marker"), "utf8")).toBe("rerun");
     await execFileAsync("git", ["add", ".omnyo-env-setup.sh"], {
       cwd: workspacePath,
     });
