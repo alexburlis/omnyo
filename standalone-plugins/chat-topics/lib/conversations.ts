@@ -1,7 +1,14 @@
 import { experimental_inboxClassification } from "@omnyo/plugin-sdk";
 import type { PluginThreadListProps } from "@omnyo/plugin-sdk/app";
 import { buildTree, newestFirst, type ChatNode, type GroupThread } from "./grouping.ts";
-import { failureSubtitle, needsYouSubtitle, type InboxEntry, type InboxSnapshot } from "./inbox.ts";
+import {
+  failureSubtitle,
+  needsYouSubtitle,
+  runningProgress,
+  type InboxEntry,
+  type InboxSnapshot,
+  type RunningProgress,
+} from "./inbox.ts";
 import { sidebarSubtitle } from "./subtitle.ts";
 
 export type ConversationSpace = NonNullable<
@@ -16,6 +23,7 @@ export interface Conversation {
   node: ChatNode;
   bot: boolean;
   group: ConversationGroup | null;
+  run: { progress: RunningProgress | null } | null;
   summary: string | null;
   failed: boolean;
 }
@@ -135,8 +143,13 @@ export function conversationModel(
     const failed = entry ? entry.state === "failed" : node.state === "failed";
     const group = archived ? null : groupFor(node, bot, entry);
 
+    const run =
+      !archived && group !== "Needs you" && (node.state === "run" || entry?.state === "working")
+        ? { progress: entry ? runningProgress(entry) : null }
+        : null;
+
     const summary =
-      !entry || bot
+      !entry || bot || run
         ? null
         : sidebarSubtitle(
             failed
@@ -145,7 +158,7 @@ export function conversationModel(
             t.displayTitle,
           );
 
-    rows.set(t.id, { node, bot, group, summary, failed });
+    rows.set(t.id, { node, bot, group, run, summary, failed });
   }
 
   return { tree, rows, ordered: [...rows.values()].sort((a, b) => newestFirst(a.node, b.node)) };
