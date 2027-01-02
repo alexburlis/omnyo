@@ -1,33 +1,3 @@
-[data-follow-up-composer-anchor][data-composer-prompt-visible]:has(
-    [data-composer-strip]
-  ) {
-  & > [data-composer-banner-band] {
-    background: transparent;
-    box-shadow: none;
-  }
-
-  &
-    [data-promptbox]:not(
-      [data-promptbox-compact],
-      [data-queued-message-inline-editor] *
-    ) {
-    border-radius: var(--composer-radius);
-    background-color: color-mix(in oklab, var(--ink) 3%, transparent);
-    box-shadow: inset 0 0 0 var(--hairline) var(--material-line);
-    transition: box-shadow var(--motion-duration-fast)
-      var(--motion-ease-standard);
-  }
-
-  &
-    [data-promptbox]:focus-within:not(
-      [data-promptbox-compact],
-      [data-queued-message-inline-editor] *
-    ) {
-    box-shadow: inset 0 0 0 var(--hairline)
-      color-mix(in oklab, var(--ink) 22%, transparent);
-  }
-}
-
 [data-composer-panels] {
   display: flex;
   flex: 1 1 auto;

@@ -27,6 +27,10 @@ import { ComposerChromeProvider } from "../src/components/promptbox/chrome/compo
 import { ComposerUnifiedStrip } from "../src/components/promptbox/chrome/ComposerUnifiedStrip";
 import { MobileTwoTapArchiveButton } from "../src/components/promptbox/chrome/MobileTwoTapArchiveButton";
 import { ComposerBannerBand } from "../src/components/promptbox/ComposerBannerStack";
+import {
+  DOCKED_PROMPT_SURFACE,
+  promptBoxFrameClass,
+} from "../src/components/promptbox/prompt-box-surface";
 import { ComposerRailExtras } from "../src/components/promptbox/ComposerRailExtras";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
@@ -777,7 +781,11 @@ async function checkProgressSummaries(root, node) {
 
 async function checkComposerStrip(root, node) {
   root.render(
-    <div style={{ position: "fixed", right: 12, bottom: 12, overflow: "clip" }}>
+    <div
+      data-follow-up-composer-anchor=""
+      data-composer-prompt-visible=""
+      style={{ position: "fixed", right: 12, bottom: 12, overflow: "clip" }}
+    >
       <TooltipProvider>
         <ComposerPanelsProvider>
           <ComposerChromeProvider>
@@ -797,18 +805,49 @@ async function checkComposerStrip(root, node) {
                 onDismiss() {},
               }}
             />
-            <ComposerUnifiedStrip
-              showPanelsSlot
-              trailingAction={
-                <MobileTwoTapArchiveButton onArchive={() => {}} />
-              }
-            />
+            <ComposerBannerBand>
+              <ComposerUnifiedStrip
+                showPanelsSlot
+                trailingAction={
+                  <MobileTwoTapArchiveButton onArchive={() => {}} />
+                }
+              />
+            </ComposerBannerBand>
           </ComposerChromeProvider>
         </ComposerPanelsProvider>
       </TooltipProvider>
+      <form
+        data-promptbox=""
+        className={promptBoxFrameClass(DOCKED_PROMPT_SURFACE)}
+      >
+        <input aria-label="Chat message" />
+      </form>
     </div>,
   );
   await settle();
+  const dock = node.querySelector("[data-follow-up-composer-anchor]");
+  const prompt = dock.querySelector("[data-promptbox]");
+
+  function assertFlatPrompt() {
+    const style = getComputedStyle(prompt);
+
+    if (
+      style.boxShadow !== "none" ||
+      style.backgroundColor !== "rgba(0, 0, 0, 0)"
+    )
+      throw new Error(
+        "The editor painted a second frame below the composer strip",
+      );
+  }
+
+  assertFlatPrompt();
+  prompt.querySelector("input").focus();
+  await settle();
+
+  if (!prompt.matches(":focus-within"))
+    throw new Error("Chat input did not receive focus");
+
+  assertFlatPrompt();
   const strip = node.querySelector("[data-composer-strip]");
   const main = strip.querySelector("[data-composer-strip-main]");
   const archive = strip.querySelector("[data-mobile-archive-button]");
@@ -817,7 +856,7 @@ async function checkComposerStrip(root, node) {
   const label = action.querySelector("[data-suggestion-action-label]");
 
   for (const width of [416, 296, 260]) {
-    strip.parentElement.style.width = `min(${width}px, 100vw - 24px)`;
+    dock.style.width = `min(${width}px, 100vw - 24px)`;
 
     if (width === 260) archive.click();
     await settle();
