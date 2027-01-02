@@ -224,10 +224,20 @@ describe("required suggestion", () => {
   it("favors a useful reply even when the user has a decision to make", () => {
     for (const prompt of [optional, required]) {
       expect(prompt).toContain("Default to one useful draft");
-      expect(prompt).toContain("Lead with a concrete instruction");
       expect(prompt).toContain("recommendation");
       expect(prompt).toContain("last verified result");
       expect(prompt).toContain("retry limit");
+    }
+  });
+
+  it("keeps a useful question and its follow-through in one draft", () => {
+    for (const prompt of [optional, required]) {
+      expect(prompt).toContain(
+        "Keep a question when its answer changes what to do",
+      );
+      expect(prompt).toContain("In the same draft");
+      expect(prompt).toContain("use the result");
+      expect(prompt).not.toContain("only when a direct instruction cannot");
     }
   });
 
@@ -238,7 +248,6 @@ describe("required suggestion", () => {
     for (const prompt of [optional, required]) {
       expect(prompt).toContain("fix the root cause");
       expect(prompt).toContain("verify");
-      expect(prompt).toContain("Ask a question only");
       expect(prompt).toContain("Never draft a choice on their behalf");
     }
 

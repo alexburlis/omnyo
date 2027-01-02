@@ -196,9 +196,9 @@ export const reportSubmissionSchema = z.strictObject({
 const toolName = "report_chat_outcome";
 
 const draftInstructions = [
-  "Put suggestedReply and alternateReply beside report. These are drafts only.",
+  "Put both draft fields beside report.",
   suggestionPolicy,
-  `Put the primary draft in suggestedReply. Set alternateReply to null unless a distinct second direction is useful. Set both to null only if ${omitSuggestionWhen}.`,
+  `Put the full next step in suggestedReply. Keep any question and its action together. Use alternateReply only for a distinct, standalone alternative, otherwise null. Set both to null only if ${omitSuggestionWhen}.`,
 ].join(" ");
 
 const CLI_FALLBACK_INSTRUCTION =

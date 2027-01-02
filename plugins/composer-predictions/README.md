@@ -19,6 +19,9 @@ is recorded once. Server logs use the `Prediction skipped:` prefix with this rec
 Bundled into Omnyo as `omnyo--composer-predictions`. In the plugin settings,
 choose **Same chat** (the default), **Fixed Codex via Account Pooler**, or turn
 Composer predictions off. Both modes ask for one useful reply by default.
+When a question matters, the same draft tells the agent how to answer it and
+what to do next. For example, “Which change caused the slowdown? Compare
+the traces, fix the regression and rerun the benchmark.”
 If you need to choose between options, the draft can ask the agent to recommend
 one based on the tradeoff that matters to you. You still make the decision.
 If work stalls, the draft should relate the last verified result to the original

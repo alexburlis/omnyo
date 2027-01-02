@@ -22,6 +22,8 @@ Before requesting model work or opening references, inspect cached state:
   `omnyo composer-predictions report --report-stdin` when unavailable on resumed
   Codex sessions). Send `{report, suggestedReply, alternateReply}` together with
   both draft fields **outside** `report`. Draft one useful next step by default.
+  Keep a question that affects the next decision. In that same draft, say how
+  to answer it and what to do with the result within the user's scope.
   For a pending choice, help the user decide without assuming consent. For
   stalled work, compare the last verified result with the goal and trace the
   cause before proposing retries. Use null for an unnecessary alternative.

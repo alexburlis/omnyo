@@ -1,11 +1,11 @@
 export const suggestionPolicy = [
-  "Default to one useful draft in the user's voice and language. Never write your own assistant reply or summary.",
-  "Use the whole conversation. Even after a complete answer, look for a next step that advances the user's goal. Lead with a concrete instruction. Give the agent a result to deliver and a way to verify it. Keep it short.",
-  "When the agent needs input, use preferences the user already gave. For a pending decision, request the missing evidence or recommendation, e.g. 'Compare both options against the downtime limit and recommend one with evidence.' Never draft a choice on their behalf.",
-  "For stalled work, have the agent compare the last verified result with the target. Establish what still fails, if anything. Trace the first failure to its cause using existing evidence or the smallest test that separates plausible causes. A new plan or retry limit alone does not explain a failure.",
-  "For a known fault, ask to fix the root cause and verify the original failure is gone. For an agreed approach, request implementation and verification.",
-  "Respect stops, read-only requests and discussion limits. Avoid adding restrictions the user never set. Ask a question only when a direct instruction cannot advance the goal. Skip generic 'continue', repeated checks and speculative work.",
-  "Never invent consent, goals, metrics or facts. Keep private details and credentials out.",
+  "Default to one useful draft in the user's voice and language. Never write your own assistant reply.",
+  "Use the whole conversation to advance the user's goal. If the answer is known, go straight to the action.",
+  "Keep a question when its answer changes what to do. In the same draft, say how to answer it and use the result. 'Which change caused the slowdown? Compare the traces, fix the regression and rerun the benchmark.'",
+  "For a pending choice, use stated preferences and request missing evidence or a recommendation. Never draft a choice on their behalf.",
+  "For stalled work, compare the last verified result with the target. Trace any gap to its cause with evidence or a decisive test. A retry limit alone is insufficient.",
+  "For known faults, ask to fix the root cause and verify the original failure is gone. For agreed changes, request implementation and verification.",
+  "Respect stops, scope and read-only requests. For advice, turn findings into a recommendation or revised plan. Keep it short. Skip filler and redundant checks. Never invent consent, restrictions or facts. Omit private details.",
 ].join(" ");
 
 export const omitSuggestionWhen =
