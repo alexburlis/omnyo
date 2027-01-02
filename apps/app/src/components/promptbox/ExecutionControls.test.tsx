@@ -253,6 +253,24 @@ describe("ExecutionControls", () => {
     expect(trigger.textContent).not.toContain("Failed to load models");
   });
 
+  it("offers a model choice when the current provider fails without a selection", () => {
+    const props = makeExecutionControlsProps(vi.fn());
+    renderExecutionControls({
+      ...props,
+      model: {
+        ...props.model,
+        active: null,
+        selected: "",
+        options: [],
+        loadFailed: true,
+      },
+    });
+    expect(
+      screen.getByRole("button", { name: /^Provider, model and reasoning/ })
+        .textContent,
+    ).toContain("Model error · Choose model");
+  });
+
   it("maps disabled fast mode to the explicit default service tier", () => {
     const onServiceTierChange = vi.fn();
     renderExecutionControls({
