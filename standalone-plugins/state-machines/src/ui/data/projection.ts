@@ -78,8 +78,15 @@ export function stepStatusText(step: StepView, now: number, frozen: boolean): st
   const prefix = frozen ? "≥ " : "";
 
   switch (display) {
-    case "queued":
-      return step.admissionReason === null ? "Queued" : `Queued · ${step.admissionReason}`;
+    case "queued": {
+      const age =
+        step.queuedAt === null || step.queuedAt === undefined
+          ? ""
+          : ` ${prefix}${formatRelativeDuration(now - step.queuedAt)}`;
+
+      return step.admissionReason === null ? "Queued" : `Waiting${age} · ${step.admissionReason}`;
+    }
+
     case "retry-wait":
       return step.nextRetryAt === null
         ? `Retry ${step.attempt}/${step.maxAttempts}`
@@ -126,6 +133,8 @@ export function lifecyclePresentation(
       if (phase === "needs-person") {
         return { label: "Waiting for you", tone: "attention" };
       }
+
+      if (phase === "queued") return { label: "Waiting", tone: "muted" };
 
       if (phase === "waiting") {
         return { label: "Watching", tone: "success" };

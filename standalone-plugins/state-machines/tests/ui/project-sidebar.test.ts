@@ -156,6 +156,50 @@ function makeMachine(
 }
 
 describe("state machine sidebar groups", () => {
+  test("keeps a worker check visible without a needs-input badge", () => {
+    const groups = buildStateMachineSidebarGroups({
+      projects: [makeProject()],
+      pluginId: "state-machines",
+      openMachine: vi.fn(),
+      openThread: vi.fn(),
+      threads: [],
+      machines: [
+        makeMachine({
+          machineId: "mch_sentry",
+          instances: [
+            {
+              instanceId: "ins_s",
+              phase: "uncertain",
+              cycles: [
+                {
+                  key: "run_s",
+                  label: "OMNYO-2V",
+                  steps: [
+                    {
+                      invocationId: "inv_r",
+                      threadId: "thr_r",
+                      stateId: "reproduce",
+                      stateTitle: "Replicate bug",
+                      status: "uncertain",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+
+    const machine = groups[0]!.items[0]!;
+    expect(machine.experimental_summaryBadges).toBeUndefined();
+    expect(machine.children?.[0]).toMatchObject({
+      label: "OMNYO-2V",
+      experimental_subtitle: "Checking worker status",
+      indicator: "runtime",
+    });
+  });
+
   test.each([
     ["timed-out", null, "Replication timed out"],
     [

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { createStateMachineService } from "../src/service.js";
 import { parseDraft } from "../src/definition/draft.js";
-import { setup, publish, signal, agentGraph } from "./runtime-fixtures.js";
+import { setup, publish, signal, agentGraph, startSentryMachine } from "./runtime-fixtures.js";
 
 const fixtures: ReturnType<typeof setup>[] = [];
 
@@ -135,6 +135,228 @@ describe("idle dispatcher", () => {
     await f.service.tick();
     await f.service.tick();
     expect(f.adapter.starts).toHaveLength(1);
+  });
+});
+
+describe("machine capacity", () => {
+  const reason = "Release Mac is busy. Work will start automatically when capacity returns.";
+
+  test("queued agents leave both slots free and stop without running or asking for input", async () => {
+    const f = fixture();
+
+    const { machine, version, instance } = await publish(f, agentGraph, {
+      kind: "new",
+      title: "Home",
+    });
+
+    const second = await f.service.startInstance({
+      machineId: machine.machineId,
+      versionId: version.versionId,
+      environmentId: "environment",
+      home: { kind: "none" },
+      requestId: "second",
+    });
+
+    f.adapter.agentAdmission = async () => reason;
+    signal(f.service, instance.instanceId);
+    signal(f.service, second.instanceId);
+    await f.service.tick();
+    const writes = f.database.prepare("SELECT total_changes() AS writes");
+    const before = writes.get();
+    await advanceTick(f, 32 * 60 * 60 * 1000);
+    expect(writes.get()).toEqual(before);
+    expect(f.adapter.starts).toEqual([]);
+    expect(f.service.listAttention()).toEqual([]);
+    expect(f.service.listHomeAttention()).toEqual([]);
+
+    for (const run of [instance, second]) {
+      const { instanceId } = run;
+      expect(f.service.inspectInstance({ instanceId })).toMatchObject({
+        phase: "queued",
+        steps: [
+          { status: "pending", admissionReason: reason, deadlineAt: null, dispatchedAt: null },
+        ],
+        unknownOutcomes: [],
+      });
+      expect(f.service.listStateHistory({ instanceId, stateId: "check" }).items[0]?.attempts).toBe(
+        0,
+      );
+    }
+
+    for (const environmentId of ["one", "two"]) {
+      await startSentryMachine(f, {
+        name: environmentId,
+        requestSuffix: environmentId,
+        environmentId,
+      });
+    }
+
+    await f.service.tick();
+    expect(f.adapter.starts.map((step) => step.environmentId).sort()).toEqual(["one", "two"]);
+
+    for (const run of [instance, second]) {
+      expect(
+        f.service.controlInstance({
+          instanceId: run.instanceId,
+          expectedControlRevision: run.controlRevision,
+          operation: "stop",
+          requestId: "stop",
+        }).lifecycle,
+      ).toBe("stopped");
+    }
+
+    f.adapter.agentAdmission = async () => null;
+
+    for (const step of f.adapter.starts) f.adapter.settle(step);
+    await advanceTick(f);
+    expect(f.adapter.starts.filter((step) => step.environmentId === "environment")).toEqual([]);
+    expect(f.adapter.cancellations).toEqual([]);
+  });
+
+  test("a busy spawn refunds the attempt and repair reservation, then resumes once across restarts", async () => {
+    const f = fixture();
+
+    const { instance } = await publish(f, (definition) => {
+      const graph = agentGraph(definition);
+
+      return {
+        ...graph,
+        limits: { ...graph.limits, actionStartsPerFiveMinutes: 1, repairAttemptsPerSubject: 1 },
+        transitions: [
+          ...graph.transitions,
+          {
+            id: "tr_check_budget",
+            from: "check",
+            to: "needs-person",
+            trigger: { kind: "budget-exhausted" },
+            guard: null,
+            contextPatch: [],
+            priority: 9,
+          },
+        ],
+      };
+    });
+
+    const { instanceId } = instance;
+    let busy = false;
+    const start = f.adapter.start.bind(f.adapter);
+    f.adapter.agentAdmission = async () => (busy ? reason : null);
+    f.adapter.start = async () => {
+      busy = true;
+
+      return { status: "machine-busy", reason };
+    };
+
+    signal(f.service, instanceId);
+    await f.service.tick();
+    const queued = f.service.inspectInstance({ instanceId });
+    expect(queued).toMatchObject({
+      phase: "queued",
+      steps: [
+        {
+          admissionReason: reason,
+          status: "pending",
+          attempt: 1,
+          nextRetryAt: null,
+          deadlineAt: null,
+        },
+      ],
+      budgets: [],
+      unknownOutcomes: [],
+    });
+    expect(f.service.listStateHistory({ instanceId, stateId: "check" }).items[0]?.attempts).toBe(0);
+    expect(f.service.listAttention({ instanceId })).toEqual([]);
+    f.adapter.start = start;
+
+    for (let i = 0; i < 2; i++) {
+      trackChanges(f);
+      await advanceTick(f, 31_000);
+      expect(f.adapter.starts).toHaveLength(0);
+    }
+
+    busy = false;
+    await advanceTick(f);
+    const step = f.adapter.starts[0]!;
+    expect(step).toMatchObject({
+      attemptId: queued.steps[0]!.attemptId,
+      attempt: 1,
+      environmentId: "environment",
+      deadlineAt: f.time() + 30_000,
+    });
+    expect(f.service.inspectInstance({ instanceId }).budgets).toMatchObject([{ used: 1 }]);
+    f.service.submitResult(workerResult(step), {
+      kind: "worker",
+      threadId: `thread-${step.attemptId}`,
+    });
+    f.adapter.settle(step, { status: "quiescent", confirmedLive: false });
+    await advanceTick(f);
+    await advanceTick(f);
+    expect(f.service.inspectInstance({ instanceId })).toMatchObject({
+      stateId: instance.stateId,
+      cyclesCompleted: 1,
+    });
+    expect(f.service.listStateHistory({ instanceId, stateId: "check" }).items[0]?.attempts).toBe(1);
+    expect(f.adapter.starts).toHaveLength(1);
+    expect(f.service.listAttention({ instanceId })).toEqual([]);
+  });
+
+  test("cancelling during a refused launch follows the cancellation route exactly once", async () => {
+    const f = fixture();
+    const { instance } = await publish(f, agentGraph);
+    const { instanceId } = instance;
+    let submissions = 0;
+    f.adapter.start = async (step) => {
+      submissions++;
+      f.service.controlInstance({
+        instanceId,
+        entryId: step.entryId,
+        invocationId: step.invocationId,
+        expectedControlRevision: instance.controlRevision,
+        operation: "cancel-step",
+        requestId: "cancel",
+      });
+
+      return { status: "machine-busy", reason };
+    };
+
+    signal(f.service, instanceId);
+    await f.service.tick();
+    trackChanges(f);
+    await advanceTick(f);
+    await advanceTick(f);
+    expect(submissions).toBe(1);
+    expect(f.service.inspectInstance({ instanceId })).toMatchObject({
+      stateId: "needs-person",
+      unknownOutcomes: [],
+    });
+    expect(f.service.listAttention()).toMatchObject([{ cause: { outcome: "cancelled" } }]);
+    expect(f.service.listStateHistory({ instanceId, stateId: "check" }).items[0]?.attempts).toBe(0);
+  });
+
+  test("stop during a refused spawn cannot resurrect the step", async () => {
+    const f = fixture();
+    const { instance } = await publish(f, agentGraph);
+    const { instanceId } = instance;
+    f.adapter.start = async () => {
+      f.service.controlInstance({
+        instanceId,
+        expectedControlRevision: instance.controlRevision,
+        operation: "stop",
+        requestId: "stop",
+      });
+
+      return { status: "machine-busy", reason };
+    };
+
+    signal(f.service, instanceId);
+    await f.service.tick();
+    await advanceTick(f);
+    expect(f.service.inspectInstance({ instanceId })).toMatchObject({
+      lifecycle: "stopped",
+      steps: [{ status: "cancelled" }],
+      unknownOutcomes: [],
+    });
+    expect(f.service.listAttention({ instanceId })).toEqual([]);
   });
 });
 
@@ -860,9 +1082,10 @@ test("only an exact legacy model rejection with no worker can be reconciled as n
 
 test("a lost agent spawn response still owns its environment after a worker lookup misses", async () => {
   const f = fixture();
-  const { instance } = await publish(f, agentGraph);
-  f.adapter.start = async () => {
-    throw new Error("Lost spawn response");
+  const { instance } = await publish(f, agentGraph, { kind: "new", title: "Home" });
+  f.adapter.start = async (step) => {
+    f.adapter.starts.push(step);
+    throw new Error("Sustained CPU saturation. Wait for load to drop or choose another machine.");
   };
 
   signal(f.service, instance.instanceId);
@@ -883,6 +1106,53 @@ test("a lost agent spawn response still owns its environment after a worker look
   expect(
     f.service.inspectInstance({ instanceId: instance.instanceId }).unknownOutcomes,
   ).toHaveLength(1);
+  expect(f.service.listHomeAttention()).toEqual([]);
+  expect(f.service.listAttention()).toEqual([]);
+
+  const step = f.adapter.starts[0]!;
+  f.adapter.cancel = f.adapter.inspect;
+
+  for (let i = 0; i < 2; i++) {
+    trackChanges(f);
+    await advanceTick(f, 30_000);
+    expect(f.service.inspectInstance({ instanceId: instance.instanceId }).phase).toBe("uncertain");
+  }
+
+  expect(f.adapter.starts).toHaveLength(1);
+  f.adapter.cancel = async () => ({ status: "quiescent", confirmedLive: false, threadId: "found" });
+  await advanceTick(f, 30_000);
+  expect(f.service.inspectInstance({ instanceId: step.instanceId }).unknownOutcomes).toEqual([]);
+  expect(f.adapter.starts).toHaveLength(1);
+});
+
+test("rediscovering the same live worker clears the warning and preserves its result", async () => {
+  const { f, instance, invocation } = await startAgent((definition) => ({
+    ...definition,
+    states: definition.states.map((state) =>
+      state.kind === "agent" ? { ...state, deadlineMs: 120_000 } : state,
+    ),
+  }));
+
+  const { instanceId } = instance;
+  const threadId = `thread-${invocation.attemptId}`;
+  f.adapter.settle(invocation, { status: "uncertain", confirmedLive: false });
+  await advanceTick(f);
+  expect(f.service.inspectInstance({ instanceId }).phase).toBe("uncertain");
+  expect(f.service.listAttention({ instanceId })).toHaveLength(1);
+  f.adapter.settle(invocation, { status: "running", threadId, confirmedLive: true });
+  await advanceTick(f, 30_000);
+  expect(f.service.inspectInstance({ instanceId })).toMatchObject({
+    phase: "executing",
+    unknownOutcomes: [],
+    steps: [{ status: "running", threadId }],
+  });
+  expect(f.service.listAttention({ instanceId })).toEqual([]);
+  f.service.submitResult(workerResult(invocation), { kind: "worker", threadId });
+  f.adapter.settle(invocation, { status: "quiescent", confirmedLive: false, threadId });
+  await advanceTick(f);
+  await advanceTick(f);
+  expect(f.service.inspectInstance({ instanceId }).cyclesCompleted).toBe(1);
+  expect(f.adapter.starts).toHaveLength(1);
 });
 
 test("authorize RPC errors and non-external-write denials fail closed without authority-required", async () => {
