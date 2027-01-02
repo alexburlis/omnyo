@@ -66,7 +66,8 @@ const needsYouOnly = process.argv.includes("--needs-you-only");
 const runningTitleOnly = process.argv.includes("--running-title-only");
 
 const conversationsOnly =
-  process.argv.includes("--conversations-only") || process.argv.includes("--conversation-rows-only");
+  process.argv.includes("--conversations-only") ||
+  process.argv.includes("--conversation-rows-only");
 
 if (runningTitleOnly || conversationsOnly) {
   const reactDom = dirname(createRequire(import.meta.url).resolve("react-dom/package.json"));
@@ -1387,8 +1388,10 @@ try {
     await results.click();
     await working.click();
     assert.equal(await working.locator(".op-group-count").count(), 0);
+
     const rowOpacity = (link) =>
       link.evaluate((el) => getComputedStyle(el.closest(".op-thread")).opacity);
+
     assert.equal(await working.evaluate((el) => getComputedStyle(el).opacity), "1");
     assert.equal(await rowOpacity(pinned), "1");
     assert.equal(await rowOpacity(active), "0.5");
@@ -1506,7 +1509,9 @@ try {
     await page.evaluate(
       (snapshot) => globalThis.__rowInteractions.publish({ snapshot }),
       inboxSnapshot({
-        running: [inboxEntry("pinned", { view: "running", recap: "Checking the update" })],
+        running: [
+          inboxEntry("pinned", { view: "running", card: null, recap: "Checking the update" }),
+        ],
       }),
     );
     await pinned.getByRole("progressbar").waitFor();
