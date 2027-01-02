@@ -20,6 +20,7 @@ import { DEFAULT_ENVIRONMENT_PROVIDER_ID as providers } from "../environments/en
 import { requireWorkspaceCommandTarget } from "../environments/workspace-command-target.js";
 import { callEnvironmentWorkspaceStatusForWork } from "../environments/workspace-status.js";
 import { requireAvailableWorkspaceStatus } from "../environments/workspace-rpc-results.js";
+import { hasDesktopBrowserTabOnHost } from "../desktop-browsers.js";
 import { getExplicitClaim } from "../inbox/explicit-dispatch.js";
 import {
   overflowRoute,
@@ -186,8 +187,15 @@ export function existingCandidate(
     return null;
   const seq = getLatestThreadSequence(deps.db, { threadId: thread.id });
 
+  const hasOriginBrowser = hasDesktopBrowserTabOnHost(
+    deps.db,
+    thread.id,
+    source.origin,
+  );
+
   const key = JSON.stringify([
     thread.id,
+    hasOriginBrowser,
     thread.status,
     thread.environmentId,
     thread.providerId,
@@ -207,7 +215,7 @@ export function existingCandidate(
     seq,
   ]);
 
-  return { ...source, key, row, seq };
+  return { ...source, hasOriginBrowser, key, row, seq };
 }
 
 export type ExistingCandidate = NonNullable<

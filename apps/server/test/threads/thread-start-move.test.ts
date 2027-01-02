@@ -18,6 +18,7 @@ import {
   getThread,
   hosts,
   releaseQueuedThreadMessageEditHold,
+  replaceStoredThreadTabs,
   queuedThreadMessages,
   listEvents,
   setPluginKvValue,
@@ -1663,6 +1664,73 @@ describe("moveWaitingThreadStart", () => {
         expect(
           existingCandidate(h.deps, { ...thread, ...props }, TARGET),
         ).toBeNull();
+    });
+  });
+
+  it("rechecks the browser owner during a move and allows overflow after the tab closes", async () => {
+    await withTestHarness(async (h) => {
+      const { thread, row, args } = followUp(h);
+
+      const tab = {
+        id: "console",
+        kind: "browser",
+        environmentId: null,
+        title: null,
+        url: "https://example.test/",
+      };
+
+      const save = (expectedRevision: number, tabs: unknown[]) =>
+        replaceStoredThreadTabs(h.db, {
+          threadId: thread.id,
+          expectedRevision,
+          tabsJson: JSON.stringify(tabs),
+        });
+
+      save(0, [tab]);
+      expect(existingCandidate(h.deps, thread, TARGET)).not.toBeNull();
+
+      const result = await moveWaitingThreadStart(h.deps, args, {
+        ...readyProbe,
+        modelOffered: async () => {
+          save(1, [
+            {
+              ...tab,
+              desktopTarget: {
+                hostId: ORIGIN,
+                instanceId: "desktop",
+                generation: "one",
+              },
+            },
+          ]);
+
+          return true;
+        },
+      });
+
+      expect(result.kind).toBe("refused");
+
+      const canMove = async (initiator: typeof PLUGIN | { kind: "person" }) => {
+        const listing = await listWaitingStartMachines(
+          h.deps,
+          { threadId: thread.id, initiator },
+          readyProbe,
+        );
+
+        return listing.machines.find((machine) => machine.hostId === TARGET)
+          ?.eligible;
+      };
+
+      expect(await canMove(PLUGIN)).toBe(false);
+      expect(await canMove({ kind: "person" })).toBe(true);
+      expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+        { id: row.id, content: row.content, claimedAt: null },
+      ]);
+      expect(getThread(h.db, thread.id)?.environmentId).toBe(
+        thread.environmentId,
+      );
+
+      save(2, []);
+      expect(await canMove(PLUGIN)).toBe(true);
     });
   });
 

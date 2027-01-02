@@ -372,6 +372,31 @@ describe("explicit routes", () => {
       }),
     ).toBeNull();
   });
+  it.each([
+    "logged in in omnyo browser https://example.test/console",
+    "I'm signed in on the browser now",
+    "Use the signed-in browser tab",
+    "Continue in my existing browser session",
+    "The Omnyo browser is logged in",
+    "Use the Omnyo browser",
+    "Do not use the test server, but resume in my browser",
+  ])("keeps a browser handoff on its owner for %s", (message) => {
+    const intent = executionIntent(message);
+    expect(intent.keepLocal).toBe(true);
+    expect(chooseOverflowTarget({ ...input, intent })).toBeNull();
+    expect(homeMachineWord(message)).not.toBeNull();
+  });
+
+  it.each([
+    "Run the headless browser tests",
+    "Review the Omnyo browser documentation",
+    "Test the signed-in state in a new browser",
+    "Do not use my browser. Run the tests on Linux",
+  ])("does not infer a browser handoff from %s", (message) => {
+    expect(executionIntent(message).keepLocal).toBe(false);
+    expect(homeMachineWord(message)).toBeNull();
+  });
+
   it("distinguishes actual execution requests from mentions", () => {
     expect(
       executionIntent("Refactor Swift code and iOS simulator documentation")

@@ -109,6 +109,16 @@ function readStoredTabs(db: WorkSessionDeps["db"], threadId: string) {
   };
 }
 
+export function hasDesktopBrowserTabOnHost(
+  db: WorkSessionDeps["db"],
+  threadId: string,
+  hostId: string,
+): boolean {
+  return readStoredTabs(db, threadId).tabs.some(
+    (tab) => tab.kind === "browser" && tab.desktopTarget?.hostId === hostId,
+  );
+}
+
 function toStoredBrowserTab(
   scope: ExperimentalDesktopBrowserScope,
   tab: DesktopBrowserTab,
