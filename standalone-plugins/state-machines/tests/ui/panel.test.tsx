@@ -14,7 +14,7 @@ import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-comp
 import { stateMachinesRpc } from "../../src/contracts/rpc.js";
 import { attentionView } from "../../src/rpc.js";
 import { createLocalCheckLoop, createReleaseLoopDraft } from "../../templates/index.js";
-import { machineWithDraft, publish, setup, signal } from "../runtime-fixtures.js";
+import { agentGraph, machineWithDraft, publish, setup, signal } from "../runtime-fixtures.js";
 
 type Fixture = ReturnType<typeof setup>;
 
@@ -405,6 +405,23 @@ describe("live instance", () => {
 });
 
 describe("machine hub", () => {
+  test("shows the capacity wait, elapsed time and run controls without an inbox decision", async () => {
+    const f = fixture();
+    const { machine, instance } = await publish(f, agentGraph);
+    f.adapter.agentAdmission = async () =>
+      "Release Mac is busy. Work will start automatically when capacity returns.";
+    f.advance(Date.now() - f.time() - 32 * 60 * 60 * 1000);
+    signal(f.service, instance.instanceId);
+    await f.service.tick();
+    f.advance(32 * 60 * 60 * 1000);
+    const slot = await mount(`m/${machine.machineId}`, f);
+    const summary = await slot.findByRole("region", { name: "Status summary" });
+    expect(await within(summary).findByText(/Waiting 32h 0m · Release Mac is busy/)).toBeTruthy();
+    expect(within(summary).getByRole("button", { name: "More run controls" })).toBeTruthy();
+    expect(slot.queryByRole("button", { name: "Check outcome" })).toBeNull();
+    expect(f.service.listAttention()).toEqual([]);
+  });
+
   test("a machine opens on its activity: runs with their chats and latest events", async () => {
     const f = fixture();
     const { machine, instance } = await publish(f);

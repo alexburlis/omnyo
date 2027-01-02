@@ -54,7 +54,7 @@ Lifecycle is running, paused, stopping, stopped, completed or failed. Phase desc
 1. Read persisted status and current attention items.
 2. Read bounded history and invocation output. Retain IDs, timestamps and non-secret evidence.
 3. Inspect the exact owned worker/process receipt. A deadline or disconnected host is not quiescence.
-4. Choose only a server-listed reconciliation decision. Confirmed live work cannot be marked unknown or replaced.
+4. Let Omnyo check the worker automatically. A missing worker alone cannot establish that the launch failed. Confirmed live work cannot be marked unknown or replaced.
 5. If authority, credentials or a human-only action is missing, report the exact gate and finish independent authorized work.
 6. Re-read the instance before resuming. Inspect deadlines that passed during pause and use the current returned revision.
 
@@ -64,7 +64,7 @@ Never clear ownership, delete journals, modify SQLite, replay a lost submit, kil
 
 `start` gives every run one visible home chat in the machine's project: a new chat named after the machine, or the existing chat passed as `--home-thread` (RPC `home: { kind: "thread", threadId }`; omit it or pass `{ kind: "new", title? }` for a new one). Start fails with `HOME_THREAD_INVALID` for a missing, archived, hidden or other-project chat and `HOME_THREAD_UNAVAILABLE` when a new chat can't be created; no instance starts in either case. Runs started before home chats existed keep `homeThreadId: null` and stay panel-only.
 
-Agent steps of a run with a home chat run in visible chats nested under it, titled `<step> · try <n>`, and are not archived when the step ends; archiving the home chat archives them. Each open attention item except `agent-input` opens once as a form in the home chat. The form shows the attention item's `cause` (the step, how it ended and its reason) and its decisions with their target state titles. Submitting resolves the item through the same `resolve` path; resolving it elsewhere withdraws the form. A rejected answer reopens the form with the error.
+Agent steps of a run with a home chat run in visible chats nested under it, titled `<step> · try <n>`, and are not archived when the step ends; archiving the home chat archives them. Each open attention item except `agent-input` and `uncertain` opens once as a form in the home chat. The form shows the attention item's `cause` (the step, how it ended and its reason) and its decisions with their target state titles. Submitting resolves the item through the same `resolve` path; resolving it elsewhere withdraws the form. A rejected answer reopens the form with the error.
 
 ## Expected errors
 

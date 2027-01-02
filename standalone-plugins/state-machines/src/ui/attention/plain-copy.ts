@@ -43,6 +43,16 @@ export function explainFailureText(
   const cleaned = cleanText(raw);
   const uncertain = context.kind === "uncertain" || context.outcome === "uncertain";
 
+  if (uncertain) {
+    return {
+      headline: "Couldn't confirm whether this step ran",
+      summary:
+        "Omnyo is checking the worker automatically. Starting another copy could repeat the work.",
+      nextStep: null,
+      technicalDetail: cleaned || null,
+    };
+  }
+
   if (/CAPABILITY_UNAVAILABLE/i.test(cleaned)) {
     const modelIssue = /model|reasoning/i.test(cleaned);
 
@@ -54,9 +64,7 @@ export function explainFailureText(
       ? "This step couldn't launch with its configured model or reasoning level."
       : "This step couldn't launch because a required provider or capability is unavailable.";
 
-    const nextStep = uncertain
-      ? "Click Check outcome to clear the lock, or switch to a version using an available model."
-      : "Choose an available model in Edit draft and publish a new version.";
+    const nextStep = "Choose an available model in Edit draft and publish a new version.";
 
     return {
       headline,
@@ -117,28 +125,6 @@ export function explainFailureText(
     };
   }
 
-  if (uncertain && cleaned.length === 0) {
-    return {
-      headline: "Couldn't confirm whether this step ran",
-      summary:
-        "Omnyo paused this run so it doesn't duplicate work. Check outcome verifies whether a worker started and clears the lock if none ran.",
-      nextStep: null,
-      technicalDetail: null,
-    };
-  }
-
-  if (uncertain) {
-    const nextStep =
-      "Check outcome verifies whether a worker started and clears the lock if none ran.";
-
-    return {
-      headline: "Couldn't confirm whether this step ran",
-      summary: cleaned,
-      nextStep,
-      technicalDetail: null,
-    };
-  }
-
   if (cleaned.length > 0) {
     return {
       headline: context.stateTitle ? `${context.stateTitle} stopped` : "Step stopped",
@@ -160,9 +146,7 @@ export function decisionHint(
   decision: Pick<AttentionDecision, "name" | "targetTitle">,
   kind?: AttentionKind,
 ): string | null {
-  if (decision.name === "reconcile" || kind === "uncertain") {
-    return "Verifies whether a worker started and clears the lock if none ran.";
-  }
+  if (decision.name === "reconcile" || kind === "uncertain") return null;
 
   if (decision.targetTitle !== null && decision.targetTitle.length > 0) {
     return `Moves to ${decision.targetTitle}`;

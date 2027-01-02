@@ -72,6 +72,7 @@ import type {
   HomeThreadRequest,
   InvocationObservation,
   InvocationResult,
+  StartOutcome,
   StateMachineAdapter,
   StartHome,
 } from "./runtime/adapter.js";
@@ -1698,7 +1699,7 @@ export class StateMachineService {
               [
                 {
                   name: "reconcile",
-                  label: "Check outcome",
+                  label: "Reconcile worker",
                   targetStateId: null,
                   evidenceRequired: false,
                   disabledReason: null,
@@ -1740,7 +1741,7 @@ export class StateMachineService {
 
     return countRowSchema.parse(
       this.query(
-        "SELECT COUNT(*) AS count FROM sm_attention a JOIN sm_instances i ON i.id=a.instance_id WHERE i.machine_id=? AND a.resolved_at IS NULL",
+        "SELECT COUNT(*) AS count FROM sm_attention a JOIN sm_instances i ON i.id=a.instance_id WHERE i.machine_id=? AND a.resolved_at IS NULL AND json_extract(a.document,'$.kind')!='uncertain'",
       ).get(input.machineId),
     ).count;
   }
@@ -1762,6 +1763,10 @@ export class StateMachineService {
     if (input.instanceId) {
       clauses.push("a.instance_id=?");
       parameters.push(input.instanceId);
+    } else {
+      // Unknown launches are operational evidence in the individual run.
+      // Exclude them before limiting inbox and home-chat decisions.
+      clauses.push("json_extract(a.document,'$.kind')!='uncertain'");
     }
 
     if (input.machineId) {
@@ -2055,6 +2060,10 @@ export class StateMachineService {
           kind: invocation.state.kind,
           status: invocation.status,
           admissionReason: invocation.admissionReason,
+          queuedAt:
+            invocation.status === "pending" && invocation.nextRetryAt === null
+              ? invocation.dueAt
+              : null,
           attempt: invocation.attempt,
           maxAttempts: invocation.maxAttempts,
           dispatchedAt: invocation.dispatchedAt || null,
@@ -3078,6 +3087,7 @@ export class StateMachineService {
       return;
     let authority: AuthorityDecision = { allowed: original.state.effect !== "external-write" };
     let authorizeError: string | null = null;
+    let capacityWait: string | null = null;
 
     try {
       this.ownedMachine(instance.machineId, { kind: "client", principal: original.principal });
@@ -3094,6 +3104,9 @@ export class StateMachineService {
           generation: this.generation,
           deadlineAt: this.clock() + original.state.deadlineMs,
         });
+
+      if (authority.allowed && original.state.kind === "agent" && this.adapter.agentAdmission)
+        capacityWait = await this.adapter.agentAdmission(original);
     } catch (error) {
       authority = { allowed: false };
       authorizeError =
@@ -3102,7 +3115,7 @@ export class StateMachineService {
           : "Authorization check failed before start.";
     }
 
-    const invocation = this.tx(() => {
+    const reservation = this.tx(() => {
       const latest = this.instance(instance.instanceId);
 
       const current = row(
@@ -3172,7 +3185,7 @@ export class StateMachineService {
             ? "Environment is busy"
             : latest.starts.length >= this.definition(latest).limits.actionStartsPerFiveMinutes
               ? "Action start rate limit"
-              : null;
+              : capacityWait;
 
       if (reason) {
         if (
@@ -3192,6 +3205,8 @@ export class StateMachineService {
 
         return null;
       }
+
+      let repairSubject: string | null = null;
 
       const repairProfile =
         current.state.kind === "agent" &&
@@ -3246,21 +3261,11 @@ export class StateMachineService {
           return null;
         }
 
+        repairSubject = subject;
         latest.budget[subject] = used + 1;
       }
 
-      const entry = row(
-        entrySchema,
-        this.query("SELECT document FROM sm_entries WHERE id=?").get(current.entryId),
-      );
-
-      if (entry) {
-        entry.attempts++;
-        this.query("UPDATE sm_entries SET document=? WHERE id=?").run(
-          JSON.stringify(entry),
-          entry.entryId,
-        );
-      }
+      this.adjustAttempts(current.entryId, 1);
 
       const admitted = this.stepInvocation(current, {
         kind: "admit",
@@ -3274,22 +3279,16 @@ export class StateMachineService {
             : null,
       });
 
-      latest.starts.push(this.clock());
+      latest.starts.push(admitted.dispatchedAt);
       this.transitionRun(latest, { kind: "set-phase", phase: "executing" });
       latest.revision++;
       this.saveInvocation(admitted);
       this.saveInstance(latest);
-      this.history(latest, "dispatch", {
-        invocationId: admitted.invocationId,
-        attemptId: admitted.attemptId,
-        deadlineAt: admitted.deadlineAt,
-        generation: this.generation,
-      });
 
-      return admitted;
+      return { admitted, pending: current, repairSubject };
     });
 
-    if (!invocation) {
+    if (!reservation) {
       const latest = this.instance(instance.instanceId);
 
       if (latest.revision !== instance.revision)
@@ -3298,7 +3297,8 @@ export class StateMachineService {
       return;
     }
 
-    let observation: InvocationObservation;
+    const { admitted: invocation, pending, repairSubject } = reservation;
+    let observation: StartOutcome;
 
     try {
       observation = await this.adapter.start(invocation);
@@ -3318,11 +3318,102 @@ export class StateMachineService {
         this.query("SELECT document FROM sm_invocations WHERE id=?").get(invocation.invocationId),
       );
 
-      if (current?.attemptId === invocation.attemptId)
+      if (!current?.owned || current.attemptId !== invocation.attemptId) return;
+
+      if (observation.status === "machine-busy") {
+        this.releaseBusyStart(latest, current, pending, repairSubject, observation.reason);
+      } else {
+        this.history(latest, "dispatch", {
+          invocationId: invocation.invocationId,
+          attemptId: invocation.attemptId,
+          deadlineAt: invocation.deadlineAt,
+          generation: this.generation,
+        });
         this.applyObservation(latest, current, observation);
+      }
+
       this.saveInstance(latest);
     });
     this.changed("instance", invocation.instanceId, this.instance(invocation.instanceId).revision);
+  }
+  private adjustAttempts(entryId: string, delta: 1 | -1): void {
+    const entry = row(
+      entrySchema,
+      this.query("SELECT document FROM sm_entries WHERE id=?").get(entryId),
+    );
+
+    if (!entry) return;
+    entry.attempts += delta;
+    this.query("UPDATE sm_entries SET document=? WHERE id=?").run(JSON.stringify(entry), entryId);
+  }
+  private releaseBusyStart(
+    instance: Instance,
+    current: Invocation,
+    pending: Invocation,
+    repairSubject: string | null,
+    reason: string,
+  ): void {
+    // The intent was committed before spawn so a crash must still reconcile it.
+    // Only the matching refused start may give its reservation back.
+    if (
+      current.state.kind !== "agent" ||
+      current.threadId !== null ||
+      current.confirmedLive ||
+      current.candidate !== null ||
+      instance.entryId !== current.entryId
+    ) {
+      this.makeUncertain(instance, current, "Conflicting evidence about the worker launch.");
+
+      return;
+    }
+
+    const index = instance.starts.lastIndexOf(current.dispatchedAt);
+
+    if (index >= 0) instance.starts.splice(index, 1);
+    this.adjustAttempts(current.entryId, -1);
+
+    if (repairSubject !== null) {
+      const used = instance.budget[repairSubject]!;
+
+      if (used === 1) delete instance.budget[repairSubject];
+      else instance.budget[repairSubject] = used - 1;
+    }
+
+    instance.revision++;
+
+    // A control may have arrived while spawn was in flight. Never revive stopped work.
+    if (
+      current.cancelReason !== null ||
+      instance.lifecycle === "stopping" ||
+      instance.lifecycle === "stopped"
+    ) {
+      const stopping = instance.lifecycle === "stopping" || instance.lifecycle === "stopped";
+      this.saveInvocation(
+        this.stepInvocation(pending, {
+          kind: "request-cancel",
+          reason: stopping ? "stop" : "cancel",
+          at: this.clock(),
+          setQuiescent: true,
+        }),
+      );
+
+      if (stopping) {
+        this.transitionRun(instance, {
+          kind: "owned-work-quiescent",
+          remainingOwned: this.invocations(instance.instanceId).some((item) => item.owned),
+        });
+        this.closeUncertainty(instance, current);
+        this.resolveStoppedGates(instance);
+      } else this.enqueue(instance, "cancelled", {}, current.invocationId);
+
+      return;
+    }
+
+    this.saveInvocation(this.stepInvocation(pending, { kind: "defer-admission", reason }));
+    this.transitionRun(instance, { kind: "set-phase", phase: "queued" });
+
+    if (instance.pauseAfterStep)
+      this.transitionRun(instance, { kind: "complete-pause-after-step" });
   }
   private async reconcile(original: Invocation): Promise<void> {
     let observation: InvocationObservation;
@@ -3447,6 +3538,18 @@ export class StateMachineService {
       at: invocation.quiescentAt ?? this.clock(),
     };
   }
+  private closeUncertainty(instance: Instance, invocation: Invocation): void {
+    const now = this.clock();
+
+    const resolved = this.query(
+      "UPDATE sm_attention SET resolved_at=?,document=json_set(document,'$.resolvedAt',?) WHERE instance_id=? AND entry_id=? AND resolved_at IS NULL AND json_extract(document,'$.kind')='uncertain' AND json_extract(document,'$.invocationId')=?",
+    ).run(now, now, instance.instanceId, invocation.entryId, invocation.invocationId);
+
+    if (resolved.changes && instance.phase === "uncertain") {
+      this.transitionRun(instance, { kind: "set-phase", phase: "executing" });
+      instance.revision++;
+    }
+  }
   private makeUncertain(instance: Instance, invocation: Invocation, reason: string): Invocation {
     const uncertain = this.stepInvocation(invocation, {
       kind: "mark-unknown",
@@ -3464,7 +3567,7 @@ export class StateMachineService {
       [
         {
           name: "reconcile",
-          label: "Check outcome",
+          label: "Reconcile worker",
           targetStateId: null,
           evidenceRequired: false,
           disabledReason: uncertain.confirmedLive ? "The step is confirmed running." : null,
@@ -3593,6 +3696,13 @@ export class StateMachineService {
         observation.reason ?? "The submission may have started. It will not be submitted again.",
       );
     }
+
+    if (
+      invocation.status === "uncertain" &&
+      (observation.status === "quiescent" ||
+        (confirmedLive && threadId !== null && invocation.receivedAt === null))
+    )
+      this.closeUncertainty(instance, invocation);
 
     const inputCheck = this.updateAgentInput(instance, invocation, observation, threadId);
 

@@ -20,7 +20,7 @@ import type {
   SidebarCycle,
 } from "../data/contract.js";
 import { useDraft, useInstance, useInstances, useSidebarMachines } from "../data/hooks.js";
-import { lifecyclePresentation, phaseText } from "../data/projection.js";
+import { lifecyclePresentation, phaseText, stepStatusText } from "../data/projection.js";
 import { StartInstanceDialog } from "../instance/StartInstanceDialog.js";
 import { UpgradeInstanceDialog } from "../instance/UpgradeInstanceDialog.js";
 import { InstanceLog } from "../log/InstanceLog.js";
@@ -146,6 +146,7 @@ function MachineActivity({ machine }: { machine: MachineSummary }) {
       {published ? (
         <ActivityHero
           machine={machine}
+          now={now}
           primaryActive={primaryActive}
           modelSummary={modelSummary}
           configSummary={configSummary}
@@ -205,11 +206,13 @@ function MachineActivity({ machine }: { machine: MachineSummary }) {
 
 function ActivityHero({
   machine,
+  now,
   primaryActive,
   modelSummary,
   configSummary,
 }: {
   machine: MachineSummary;
+  now: number;
   primaryActive: InstanceSummary | null;
   modelSummary: string | null;
   configSummary: string | null;
@@ -277,6 +280,11 @@ function ActivityHero({
   const shortIssue = activeQuery.data?.context.find((entry) => entry.path === "shortId");
   const rawShortId = shortIssue?.display.replace(/^"|"$/g, "") ?? "";
 
+  const queuedStep =
+    primaryActive.lifecycle === "running" && primaryActive.phase === "queued"
+      ? activeQuery.data?.steps.find((step) => step.status === "pending" && step.admissionReason)
+      : undefined;
+
   const headline =
     primaryActive.phase === "uncertain"
       ? `Blocked · ${primaryActive.stateTitle}${rawShortId ? ` (${rawShortId})` : ""}`
@@ -286,7 +294,7 @@ function ActivityHero({
           ? `Watching · ${primaryActive.stateTitle}`
           : primaryActive.lifecycle === "paused"
             ? `Paused · ${primaryActive.stateTitle}`
-            : `Working · ${primaryActive.stateTitle}${rawShortId ? ` (${rawShortId})` : ""}`;
+            : `${primaryActive.phase === "queued" ? "" : "Working · "}${primaryActive.stateTitle}${rawShortId ? ` (${rawShortId})` : ""}`;
 
   const older =
     machine.latestVersionNumber !== null &&
@@ -299,6 +307,9 @@ function ActivityHero({
           <Pill tone={presentation.tone}>{presentation.label}</Pill>
           <span className="stm-hero-headline">{headline}</span>
         </div>
+        {queuedStep ? (
+          <p className="stm-hero-meta">{stepStatusText(queuedStep, now, false)}</p>
+        ) : null}
         {summaryParts.length > 0 ? (
           <p className="stm-hero-meta">{summaryParts.join(" · ")}</p>
         ) : null}

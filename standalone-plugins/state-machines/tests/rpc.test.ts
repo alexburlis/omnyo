@@ -694,7 +694,23 @@ describe("public RPC boundary", () => {
       await f.service.tick();
       expect(await f.handlers.sm_cycle_inspect(cycle, ownerRpcContext)).toMatchObject({
         ok: true,
-        value: { rowState: "needs-input", pendingAttention: [{ kind: "uncertain" }] },
+        value: {
+          rowState: "blocked",
+          pendingAttention: [{ kind: "uncertain", decisions: [] }],
+        },
+      });
+
+      expect(
+        await f.handlers.sm_sidebar_list({ projectId: "project" }, ownerRpcContext),
+      ).toMatchObject({
+        ok: true,
+        value: [
+          {
+            openAttentionCount: 0,
+            openBlockedCount: 0,
+            instances: [{ openBlockedCount: 0, cycles: [{ attentionKind: null }] }],
+          },
+        ],
       });
 
       f.adapter.settle(step);
