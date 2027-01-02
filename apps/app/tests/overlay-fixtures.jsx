@@ -72,6 +72,8 @@ import { FolderPicker } from "../../../standalone-plugins/self-improvement/folde
 import { MachinePermissionPicker } from "../src/components/machines/MachineRowControls";
 import { PreviewMenu } from "../../../plugins/inline-vis/preview-menu";
 import { ServiceRestartActions } from "../src/components/permissions/ServiceRestartActions";
+import { MarkdownPreview } from "../src/components/ui/markdown-preview";
+import { MessageReferences } from "../src/components/ui/message-reference-menu";
 import { OptionPicker } from "../src/components/pickers/OptionPicker";
 import {
   AutomationsStep,
@@ -1365,6 +1367,23 @@ export function ServiceRestart() {
         }}
       />
     </div>
+  );
+}
+
+export function ReferenceDetails() {
+  const [client] = useState(() => new QueryClient());
+
+  return (
+    <QueryClientProvider client={client}>
+      <div style={{ ...strip, width: 220, height: 48 }}>
+        <MessageReferences>
+          <MarkdownPreview
+            content="`feature/preview-links`"
+            threadMentions={{ mentions: [], preserveSoftBreaks: false }}
+          />
+        </MessageReferences>
+      </div>
+    </QueryClientProvider>
   );
 }
 

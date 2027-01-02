@@ -63,6 +63,7 @@ export const interfaceGroups = {
     turnTime: "Show turn duration instead of a short summary",
     changes: "Show lines added and removed",
     completedAt: "Show completion time",
+    referenceDetails: "Show full paths and expand reference lists",
   },
 } as const;
 

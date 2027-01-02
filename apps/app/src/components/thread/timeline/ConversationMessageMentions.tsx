@@ -1,4 +1,5 @@
-import type { KeyboardEvent, MouseEvent } from "react";
+import { useContext, type KeyboardEvent, type MouseEvent } from "react";
+import { ReferenceContext } from "@/components/ui/message-reference-menu";
 import { Link } from "react-router-dom";
 import type { PromptMentionResource, PromptTextMention } from "@omnyo/domain";
 import { RouteAnchor } from "@/components/ui/app-route-anchor.js";
@@ -104,6 +105,39 @@ function mentionPillClassName(
     : cn(PROMPT_MENTION_PILL_CLASS, ...sharedExtras);
 }
 
+function useChatReference(
+  resource: PromptMentionResource,
+  messageSeq: number | null,
+  messageThreadId?: string,
+) {
+  const threadRoutePath = useThreadRoutePath();
+  const scope = useContext(ReferenceContext);
+
+  if (resource.kind !== "thread") return null;
+
+  const threadId = messageThreadId ?? resource.threadId;
+  const href = threadRoutePath(threadId, resource.projectId, messageSeq);
+
+  const label =
+    scope &&
+    (!resource.label.trim() ||
+      resource.label === threadId ||
+      resource.label === "Thread " + threadId.slice(0, 8))
+      ? "Untitled chat"
+      : resource.label;
+
+  return {
+    href,
+    label,
+    props: scope?.trigger({
+      kind: "thread",
+      value: threadId + (messageSeq === null ? "" : "#msg=" + messageSeq),
+      detail: label,
+      beside: scope.split ? () => scope.split!(href) : undefined,
+    }),
+  };
+}
+
 interface MessageMentionPillProps {
   interactive?: boolean;
   messageSeq: number;
@@ -117,8 +151,7 @@ export function MessageMentionPill({
   resource,
   threadId,
 }: MessageMentionPillProps) {
-  const threadRoutePath = useThreadRoutePath();
-  const projectId = resource.kind === "thread" ? resource.projectId : undefined;
+  const chat = useChatReference(resource, messageSeq, threadId);
   const title = `${promptMentionTooltipLabel(resource)} · message`;
 
   const labelNode = (
@@ -127,7 +160,7 @@ export function MessageMentionPill({
         resource={resource}
         className="size-3.5 shrink-0 self-center text-muted-foreground"
       />
-      <span className="truncate">{resource.label}</span>
+      <span className="truncate">{chat?.label ?? resource.label}</span>
       <span className="shrink-0 text-muted-foreground">· message</span>
     </>
   );
@@ -143,8 +176,9 @@ export function MessageMentionPill({
   return (
     <RouteAnchor
       className={mentionPillClassName(true, resource)}
-      href={threadRoutePath(threadId, projectId, messageSeq)}
-      title={title}
+      {...chat?.props}
+      href={chat?.href}
+      title={chat?.props ? undefined : title}
     >
       {labelNode}
     </RouteAnchor>
@@ -158,7 +192,7 @@ export function PromptMentionPill({
   serializedText,
   onActivate,
 }: PromptMentionPillProps) {
-  const threadRoutePath = useThreadRoutePath();
+  const chat = useChatReference(resource, null);
   const title = promptMentionTooltipLabel(resource);
   const variant = promptMentionPillVariant(resource);
   const parts = promptMentionPillParts(resource);
@@ -179,7 +213,9 @@ export function PromptMentionPill({
       {parts.trigger !== null ? (
         <span className="prompt-mention-pill__trigger">{parts.trigger}</span>
       ) : null}
-      <span className="prompt-mention-pill__label truncate">{parts.label}</span>
+      <span className="prompt-mention-pill__label truncate">
+        {chat?.label ?? parts.label}
+      </span>
       {parts.kindTag !== null ? (
         <span className="prompt-mention-pill__kind" aria-hidden="true">
           {parts.kindTag}
@@ -233,8 +269,9 @@ export function PromptMentionPill({
         className={mentionPillClassName(true, resource)}
         {...clipboardAttributes}
         data-prompt-mention-kind={variant}
-        href={threadRoutePath(resource.threadId, resource.projectId, null)}
-        title={title}
+        {...chat?.props}
+        href={chat?.href}
+        title={chat?.props ? undefined : title}
       >
         {labelNode}
       </RouteAnchor>

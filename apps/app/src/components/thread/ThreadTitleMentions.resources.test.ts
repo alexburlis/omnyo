@@ -84,6 +84,33 @@ describe("buildThreadTitleMentionResources", () => {
     expect(retitled.projectNamesById).toBe(renamedProject.projectNamesById);
   });
 
+  it("retains the remote index across thread updates, clears changed or invalid remotes", () => {
+    function load(remote: string, previous = EMPTY_TITLE_MENTION_RESOURCES) {
+      const source = navigation();
+
+      return buildThreadTitleMentionResources(
+        {
+          ...source,
+          projects: source.projects.map((project) => ({
+            ...project,
+            gitRemoteUrl: remote,
+          })),
+        },
+        previous,
+      );
+    }
+
+    const original = load("git@github.com:demo/portal.git");
+    expect(original.repositoryByProjectId?.get("proj_app")).toBe("demo/portal");
+    expect(load("https://github.com/demo/portal", original)).toBe(original);
+    const changed = load("https://github.com/demo/client", original);
+    expect(changed.repositoryByProjectId?.get("proj_app")).toBe("demo/client");
+    expect(
+      load("https://example.test/demo/portal", changed).repositoryByProjectId
+        ?.size,
+    ).toBe(0);
+  });
+
   it("drops to the shared empty resources when the payload disappears", () => {
     const first = buildThreadTitleMentionResources(
       navigation(),

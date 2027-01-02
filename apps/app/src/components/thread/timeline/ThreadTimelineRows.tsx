@@ -5,6 +5,7 @@ import {
 import type { ThreadWorkSummary } from "@omnyo/domain";
 import { removeCompletionReportFromDisplay } from "../completion-report";
 import { selectCompletionMessageId } from "./completion-message";
+import { MessageReferences } from "@/components/ui/message-reference-menu";
 import { MarkdownTablesContainedContext } from "@/components/ui/markdown-preview";
 import { formatLocalTimestamp } from "@/lib/local-time";
 import { markStartupChatRendered } from "@/lib/startup-settled";
@@ -4121,7 +4122,9 @@ function ThreadTimelineRowsComponent(props: ThreadTimelineRowsProps) {
 
   return (
     <TimelineImageGallery key={ownerKey}>
-      <ThreadTimelineRowsForTimelineView {...props} />
+      <MessageReferences projectId={props.projectId}>
+        <ThreadTimelineRowsForTimelineView {...props} />
+      </MessageReferences>
     </TimelineImageGallery>
   );
 }

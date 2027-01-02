@@ -178,6 +178,18 @@ export const overlayRegistry = [
     trigger: '[aria-label="Force restart on Mac Pro"]',
   },
   {
+    id: "ReferenceDetails",
+    kind: "surface",
+    sites: [
+      components +
+        "/ui/message-reference-menu.tsx#MessageReferences PopoverContent",
+    ],
+    selector: '[aria-label="Reference details"]',
+    text: "feature/preview-links",
+    minActions: 1,
+    trigger: '[data-message-reference="branch"]',
+  },
+  {
     id: "Picker",
     kind: "surface",
     sites: [

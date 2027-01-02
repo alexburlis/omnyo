@@ -1,3 +1,4 @@
+import { FolderPreview } from "@/components/secondary-panel/FolderPreview";
 import { useThreadAttentionFlags } from "@/hooks/queries/thread-attention";
 import { ComposerPanelsProvider } from "@/components/promptbox/ComposerPanels";
 import { pendingSideChatTab, usePendingSideChat } from "./usePendingSideChat";
@@ -2574,6 +2575,12 @@ function ThreadDetailViewContent(
       }
 
       if (resolution.kind === "open-directory") {
+        if (options?.viewer === "builtin") {
+          openHostFile({ path: resolution.path, lineRange: null }, options);
+
+          return true;
+        }
+
         void openPathInPreferredDirectoryTarget({
           path: resolution.path,
           lineNumber: null,
@@ -3645,6 +3652,37 @@ function ThreadDetailViewContent(
           }
 
           case "host-file-preview": {
+            if (fileTab.path.endsWith("/")) {
+              const path = fileTab.path.slice(0, -1);
+
+              if (
+                !environmentHostId ||
+                !workspacePreviewRootPath ||
+                thread.environmentId !== fileTab.environmentId ||
+                thread.id !== fileTab.threadId ||
+                !isAbsoluteFilePathWithinRoot({
+                  rootPath: workspacePreviewRootPath,
+                  candidatePath: path,
+                })
+              ) {
+                return (
+                  <div className="p-3 text-sm">
+                    This folder isn’t available in the current workspace.
+                  </div>
+                );
+              }
+
+              return (
+                <FolderPreview
+                  key={fileTab.id}
+                  hostId={environmentHostId}
+                  rootPath={workspacePreviewRootPath}
+                  path={path}
+                  onOpen={handleOpenTimelineLocalFileLink}
+                />
+              );
+            }
+
             const baseDir = getAbsoluteDirname({ path: fileTab.path });
 
             return (

@@ -119,6 +119,19 @@ export function buildSecondaryPanelRenderableTabs({
           statusLabel: tab.statusLabel,
         };
       case "host-file-preview":
+        if (tab.path.endsWith("/"))
+          return {
+            ...shared,
+            label: filenameOf(tab.path.slice(0, -1)),
+            leadingVisual: (
+              <Icon
+                name="FolderOpen"
+                className={COARSE_POINTER_COMPACT_ICON_SIZE_CLASS}
+                aria-hidden
+              />
+            ),
+          };
+
         return {
           ...shared,
           label: filenameOf(tab.path),

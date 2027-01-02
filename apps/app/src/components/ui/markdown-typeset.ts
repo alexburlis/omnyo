@@ -43,7 +43,7 @@ function childElements(parent: HastParent, tagName: string): HastElement[] {
   );
 }
 
-function rowCells(row: HastElement): HastElement[] {
+export function rowCells(row: HastElement): HastElement[] {
   return row.children.filter(
     (child): child is HastElement =>
       isHastElement(child) &&
@@ -51,7 +51,7 @@ function rowCells(row: HastElement): HastElement[] {
   );
 }
 
-function hastText(node: HastContent): string {
+export function hastText(node: HastContent): string {
   if (node.type === "text") return node.value;
 
   if (!isHastElement(node)) return "";
@@ -59,7 +59,7 @@ function hastText(node: HastContent): string {
   return node.children.map(hastText).join("");
 }
 
-function collectTableRows(table: HastElement): MarkdownTableRows {
+export function collectTableRows(table: HastElement): MarkdownTableRows {
   const header = childElements(table, "thead").flatMap((section) =>
     childElements(section, "tr"),
   );
