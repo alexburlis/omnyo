@@ -105,6 +105,14 @@ function mentionPillClassName(
     : cn(PROMPT_MENTION_PILL_CLASS, ...sharedExtras);
 }
 
+export function chatReferenceLabel(threadId: string, title: string | null) {
+  return !title?.trim() ||
+    title === threadId ||
+    title === "Thread " + threadId.slice(0, 8)
+    ? "Untitled chat"
+    : title;
+}
+
 function useChatReference(
   resource: PromptMentionResource,
   messageSeq: number | null,
@@ -118,13 +126,9 @@ function useChatReference(
   const threadId = messageThreadId ?? resource.threadId;
   const href = threadRoutePath(threadId, resource.projectId, messageSeq);
 
-  const label =
-    scope &&
-    (!resource.label.trim() ||
-      resource.label === threadId ||
-      resource.label === "Thread " + threadId.slice(0, 8))
-      ? "Untitled chat"
-      : resource.label;
+  const label = scope
+    ? chatReferenceLabel(threadId, resource.label)
+    : resource.label;
 
   return {
     href,

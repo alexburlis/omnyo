@@ -23,6 +23,8 @@ const MARKDOWN_HTML_REHYPE_PLUGINS: MarkdownRehypePlugins = [
         ...defaultSchema.protocols,
         href: [
           ...(defaultSchema.protocols?.href ?? []),
+          // SAFETY: The Markdown URL transform validates local targets against the active file routing.
+          "file",
           ...EDITOR_FILE_URL_SCHEMES,
         ],
         poster: ["http", "https"],

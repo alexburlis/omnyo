@@ -43,6 +43,7 @@ import {
   generatedConversationBodySlice,
 } from "./GeneratedConversationMessage.js";
 import {
+  chatReferenceLabel,
   clipMentionTextToVisibleRange,
   shiftMentionsToTextRange,
 } from "./ConversationMessageMentions.js";
@@ -498,7 +499,9 @@ function UserConversationMessage({
     senderThreadId !== null || initiator === "agent"
       ? {
           sourceKind: "agent" as const,
-          sourceName: senderThreadTitle ?? senderThreadId ?? "Agent",
+          sourceName: senderThreadId
+            ? chatReferenceLabel(senderThreadId, senderThreadTitle)
+            : (senderThreadTitle ?? "Agent"),
           sourceProjectId: senderThreadProjectId,
           sourceThreadId: senderThreadId,
           sourceIsPluginSideChat: senderIsPluginSideChat,
