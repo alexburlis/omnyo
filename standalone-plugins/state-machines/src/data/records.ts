@@ -266,6 +266,7 @@ export const instanceViewSchema = instanceSchema
         kind: z.enum(["agent", "command"]),
         status: attemptStatusSchema,
         admissionReason: z.string().nullable(),
+        queuedAt: z.number().nullish(),
         attempt: z.int(),
         maxAttempts: z.int(),
         dispatchedAt: z.number().nullable(),

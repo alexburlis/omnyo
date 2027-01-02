@@ -147,6 +147,85 @@ function agentInvocation(): ActionInvocation {
 }
 
 describe("Omnyo action adapter boundaries", () => {
+  it("uses only the selected machine's start guard, not general utilization", async () => {
+    let startPressure: string | null = null;
+
+    const { host, adapter } = makeAdapter({
+      hosts: {
+        health: () => ({
+          hosts: [
+            { hostId: "other", startPressure: "Sustained CPU saturation" },
+            { hostId: target.hostId, status: "busy", startPressure },
+          ],
+        }),
+        get: () => ({ name: "Release Mac" }),
+      },
+    });
+
+    expect(await adapter.agentAdmission!(agentInvocation())).toBeNull();
+    startPressure = "Sustained CPU saturation";
+    expect(await adapter.agentAdmission!(agentInvocation())).toContain("Release Mac is busy");
+    expect(host.harness.sdk.callsTo("hosts.get")).toEqual([[{ hostId: target.hostId }]]);
+    expect(host.harness.sdk.callsTo("threads.spawn")).toEqual([]);
+  });
+
+  it.each([false, true])(
+    "returns a refused launch even after reopening a home chat (%s)",
+    async (archived) => {
+      const request = { ...agentInvocation(), threadId: null, homeThreadId: "thr_home" };
+      let first = archived;
+
+      const { host, adapter } = makeAdapter({
+        providers: codexProviders(),
+        threads: {
+          get: () => makeThreadResponse({ id: "thr_home", projectId: request.projectId }),
+          unarchive: () => ({ ok: true }),
+          spawn: () => {
+            if (first) {
+              first = false;
+              throw Object.assign(new Error("Archived"), { code: "parent_thread_archived" });
+            }
+
+            throw Object.assign(new Error("Localized message"), {
+              status: 503,
+              code: "machine_busy",
+              body: { code: "machine_busy", retryable: true },
+            });
+          },
+        },
+      });
+
+      expect(await adapter.start(request)).toMatchObject({ status: "machine-busy" });
+      expect(host.harness.sdk.callsTo("threads.spawn")).toHaveLength(archived ? 2 : 1);
+      expect(
+        host.api.storage
+          .database()
+          .prepare("SELECT 1 FROM sm_action_bindings WHERE attempt_id=?")
+          .get(request.attemptId),
+      ).toBeUndefined();
+    },
+  );
+
+  it.each([
+    {},
+    { status: 503, code: "other", body: { code: "other", retryable: true } },
+    { status: 503, code: "machine_busy", body: { code: "machine_busy", retryable: false } },
+    { status: 409, code: "machine_busy", body: { code: "machine_busy", retryable: true } },
+  ])("does not infer non-execution from an ambiguous spawn (%o)", async (details) => {
+    const error = Object.assign(new Error("machine_busy: Sustained CPU saturation"), details);
+
+    const { adapter } = makeAdapter({
+      providers: codexProviders(),
+      threads: {
+        spawn: () => {
+          throw error;
+        },
+      },
+    });
+
+    await expect(adapter.start({ ...agentInvocation(), threadId: null })).rejects.toBe(error);
+  });
+
   it("rejects team invocation principals before owner SDK, host or standing integration use", async () => {
     const { host, adapter } = makeAdapter();
 

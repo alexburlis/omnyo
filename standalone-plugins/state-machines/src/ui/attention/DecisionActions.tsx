@@ -47,6 +47,9 @@ export function DecisionActions({
   const flowRef = useRef(flow);
   const mountedRef = useMountedRef();
 
+  // An interaction cached by an older client can still carry the retired button.
+  if (attentionKind === "uncertain") return null;
+
   const updateFlow = (next: DecisionFlowState) => {
     flowRef.current = next;
     setFlow(next);

@@ -59,6 +59,7 @@ function classify(
   row: Observation,
   lastWorkerAt: number | null,
   now: number,
+  startPressure: string | null,
 ): Pick<MachineHealth, "status" | "reason"> {
   const pingFresh =
     row.lastPingAt !== null && now - row.lastPingAt < MACHINE_STALE_MS;
@@ -91,9 +92,8 @@ function classify(
     (last.cpuPercent === null && last.memoryUsedBytes === null)
   )
     return { status: "degraded", reason: "Metrics unavailable" };
-  const reason = pressure(row, now);
 
-  if (reason) return { status: "busy", reason };
+  if (startPressure) return { status: "busy", reason: startPressure };
 
   if (last.memoryPressureLevel === "critical")
     return { status: "busy", reason: "High memory pressure" };
@@ -200,14 +200,16 @@ export class MachineHealthStore {
   ): MachineHealth {
     const row = this.row(hostId, now);
     const { samples, lastPingAt, lastCommandAt } = row;
+    const startPressure = this.startPressure(hostId, now);
 
     return {
       hostId,
+      startPressure,
       lastWorkerAt: lastWorkerAt ?? row.disconnectedWorkerAt,
       lastPingAt,
       lastCommandAt,
       samples: samples.slice(),
-      ...classify(row, lastWorkerAt, now),
+      ...classify(row, lastWorkerAt, now, startPressure),
     };
   }
 

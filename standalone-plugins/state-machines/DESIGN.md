@@ -134,7 +134,7 @@ contract or runtime change.
   hairline, floating close button. Order: header (large glyph, title, kind,
   Start and id chips), attention, a "Now" card for the current state, "What
   it does" in plain words, "Next" as clickable rows (`trigger → glyph
-target`, error exits grouped under "If something goes wrong"), then
+  target`, error exits grouped under "If something goes wrong"), then
   collapsed "Comes from", "Recent visits" and "Execution details" (working
   dir, runs in, exit codes, attempts, deadline). Draft editing keeps the same
   order with Basics, the kind section, Next, Retries and deadline, and
@@ -160,7 +160,7 @@ D2's "attention lives inside the panel" and §17's deferred Inbox, sidebar and
   report received" replies are gone. Quiet takes effect once the server
   supports it; until then an idle run chat still receives core's step notices.
 - **A gate is a question in that chat.** Each open attention item except
-  `agent-input` opens once as an `api.ui.requestInput` form (renderer
+  `agent-input` and `uncertain` opens once as an `api.ui.requestInput` form (renderer
   `run-decision`) in the home chat, which puts the chat in the Inbox,
   notifications and the sidebar's needs-you state. The panel lists the same
   item; resolving it anywhere withdraws the form.
@@ -236,7 +236,7 @@ Contract labels used throughout:
 | D4  | Three status axes rendered separately: **lifecycle** (instance), **phase** (instance execution), **stateId** (named machine state).                                                                        | Parent direction (msg 2). Mixing them produces "green stopped with live process" lies.                                                                                                                                                   |
 | D5  | Draft and live are visually and spatially distinct: different route, recessed dotted canvas, a persistent "Draft" pill, and edits are impossible on the live route.                                        | Prevents editing what is running; published versions are immutable.                                                                                                                                                                      |
 | D6  | Human gates resolve only by an explicit choice that maps to a named outgoing transition. No "clear", no default success.                                                                                   | Parent direction (msg 1); reference "clear-attention" becomes a named choice, never an implicit success.                                                                                                                                 |
-| D7  | Uncertain outcomes are first-class: dashed attention styling, "Outcome unknown", always routed to a person. The UI never says "ran once" or "delivered".                                                   | Parent direction (msg 2): no exact-once implication for external effects.                                                                                                                                                                |
+| D7  | The run shows unresolved work while Omnyo checks the worker automatically. Keep ownership and block duplicates. Only decisions interrupt the owner.                                                        | Parent direction (msg 2): no exact-once implication for external effects.                                                                                                                                                                |
 | D8  | Model and permission choices use host components `experimental_ProviderModelPicker` and `experimental_PermissionModePicker`; the plugin stores the emitted value verbatim and never ships a default model. | Host owns provider catalog and machine ceilings (`app-contract.ts:3148-3262`); avoids default billable API use.                                                                                                                          |
 | D9  | An **Outline** view (structured list of states and transitions) is a peer of the Graph view, the default on compact widths and the primary screen-reader path.                                             | A spatial canvas is not an accessible primary interface; the outline is the same data.                                                                                                                                                   |
 | D10 | Plugin CSS uses a `stm-` class prefix, host color tokens only, sanctioned type tokens only, no `@scope`, no achromatic `oklch(L 0 0)` literals.                                                            | `omnyo/AGENTS.md` UI rules; `apps/app/src/components/ui/theme.css`.                                                                                                                                                                      |
@@ -473,7 +473,7 @@ Lower cards (two columns ≥ 1024px, stacked otherwise), mirroring the
 reference's "Active work" and "Release state":
 
 - **Active work** — one row per owned invocation in `queued | executing |
-retry-wait | uncertain | cancelling`: kind glyph, step title, attempt `1/3`,
+  retry-wait | uncertain | cancelling`: kind glyph, step title, attempt `1/3`,
   elapsed, deadline countdown ("deadline in 14m", absolute on hover), target
   (environment name), and links: **Open thread** (agent steps → `toThread(…, {split:true})`), **Output** (command steps → log entry). Per-row ⋯: **Cancel step** (§8.4). Empty: "No work running." (text-sm muted).
 - **Context** — key/value list of the instance's declared context variables
@@ -555,7 +555,7 @@ Row anatomy (one line collapsed, expandable with registry `collapsible`):
 13:59:17  ▶  Gate · pnpm check          started on env "release-mac"
 13:59:17  ⟶  Waiting for new commits → Gate   on commit.pushed (a1b2c3d)
 13:20:44  ✋  Needs a person → Waiting  "Infra fixed, resume" · Omnyo client
-13:02:09  ⚠  Land fix · CI + runner gate  outcome unknown · moved to Needs a person
+13:02:09  ⚠  Land fix · CI + runner gate  outcome unknown · checking worker automatically
 ```
 
 - Time: `HH:MM:SS` local, date separators ("Today", "Yesterday", "12 Oct") as sticky sub-headers. Absolute ISO in `title`.
@@ -646,7 +646,7 @@ radius 8px · border 1px --color-border · bg --color-card
 - **Label** centered on the longest segment (or `labelAt`), text-xs, `--color-muted-foreground` text, background = canvas color with 4px horizontal padding to "cut" the line (as in the reference: `— new commit on main →`). Label text = event label + guard summary joined by " · " (reference: `green · dispatch`, `promote · manual`).
 - Parallel edges between the same pair are offset by 12px.
 - Self-loop: rounded rectangle loop on the node's right side (e.g. Wait "every 5m" ticks), label above.
-- Implicit system edges (not authored; e.g. any step → Needs you on `uncertain` when the author did not route it): dashed 4/4, `--color-attention` at 70%, label "outcome unknown", visible only when "Show system routes" is on (default on in live view, off in editor; editor shows them as a problem-free info list in the Draft overview).
+- Implicit system edges (not authored; e.g. any step → Outcome unknown on `uncertain` when the author did not route it): dashed 4/4, `--color-attention` at 70%, label "outcome unknown", visible only when "Show system routes" is on (default on in live view, off in editor; editor shows them as a problem-free info list in the Draft overview).
 
 Router (own, deterministic, `ui/graph/route.ts`):
 
@@ -701,7 +701,7 @@ Not in MVP (graphs ≤ 40 nodes fit). Later item.
 - Click node / edge → select; inspector shows live details (§7.5). Click empty → clear selection.
 - Double-click node → no-op (editing never happens on live route). Toolbar shows **Edit draft** instead.
 - Hover node → tooltip after 400ms: title, kind, last visited time, visits count (if provided).
-- Context menu (registry `context-menu`) on the current node: **Open active step**, **View in log**, and, if phase is `needs-person`/`uncertain`, **Resolve…** (opens the gate card in the inspector).
+- Context menu (registry `context-menu`) on the current node: **Open active step**, **View in log**, and, if phase is `needs-person`, **Resolve…** (opens the gate card in the inspector).
 - Follow mode: when the current state changes and the user hasn't panned in the last 10s, the canvas moves the current node into view (no zoom change). Toggle "Follow current" in ⋯ (default on).
 
 ### 6.2 Edit mode (draft)
@@ -854,6 +854,10 @@ count within retained history (labeled "in retained history").
 | Max attempts | number stepper | 3                                                                                                        | 1–3 ("attempts in total") |
 | Backoff      | read-only      | 5s, then 30s                                                                                             | runtime                   |
 | Applies to   | read-only text | "Rejections before the step started. After it may have started, only adapter-verified safe steps retry." | runtime                   |
+
+A busy machine leaves the step in the admission queue. Show the wait time,
+the reason and that the step will start automatically. No execution slot,
+attempt, deadline or repair budget is consumed while waiting.
 
 Unknown outcomes, timeouts after dispatch and missing results never retry
 automatically; the inspector says so in one line.
@@ -1384,7 +1388,8 @@ type GuardExpression =
   | { in: [Path, Literal[]] };
 type Path = { root: "context" | "event" | "result"; segments: string[] };
 type PatchOperation =
-  { op: "set"; path: string[]; value: Literal | Path } | { op: "remove"; path: string[] };
+  | { op: "set"; path: string[]; value: Literal | Path }
+  | { op: "remove"; path: string[] };
 interface GraphLayout {
   initial: Point;
   nodes: Record<string, Point>;

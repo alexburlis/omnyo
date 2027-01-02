@@ -21,8 +21,8 @@ describe("plain-copy helpers", () => {
       { kind: "uncertain" },
     );
 
-    expect(modelErr.headline).toBe("Selected AI model isn't available");
-    expect(modelErr.nextStep).toContain("Check outcome");
+    expect(modelErr.headline).toBe("Couldn't confirm whether this step ran");
+    expect(modelErr.nextStep).toBeNull();
     expect(modelErr.technicalDetail).toContain("CAPABILITY_UNAVAILABLE");
 
     const capErr = explainFailureText("CAPABILITY_UNAVAILABLE: missing provider binary");
@@ -52,17 +52,16 @@ describe("plain-copy helpers", () => {
     expect(emptyUncertain.headline).toBe("Couldn't confirm whether this step ran");
 
     const detailUncertain = explainFailureText("Lost spawn reply", { kind: "uncertain" });
-    expect(detailUncertain.summary).toBe("Lost spawn reply");
-    expect(detailUncertain.nextStep).toContain("Check outcome");
+    expect(detailUncertain.summary).toContain("checking the worker automatically");
+    expect(detailUncertain.technicalDetail).toBe("Lost spawn reply");
+    expect(detailUncertain.nextStep).toBeNull();
 
     const emptyGeneric = explainFailureText("", { stateTitle: "Replicate bug" });
     expect(emptyGeneric.headline).toBe("Replicate bug stopped");
   });
 
   it("formats decision hints, config values, runtime filtering, and delegated write owners", () => {
-    expect(decisionHint({ name: "reconcile", targetTitle: null }, "uncertain")).toContain(
-      "clears the lock",
-    );
+    expect(decisionHint({ name: "reconcile", targetTitle: null }, "uncertain")).toBeNull();
     expect(decisionHint({ name: "retry", targetTitle: "Replicate bug" })).toBe(
       "Moves to Replicate bug",
     );

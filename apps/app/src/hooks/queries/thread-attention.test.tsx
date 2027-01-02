@@ -14,6 +14,7 @@ import { threadAttentionQueryKey } from "../cache-owners/thread-attention-cache-
 
 const listeners = vi.hoisted(() => ({
   changed: [] as Array<(message: unknown) => void>,
+  connected: [] as Array<(event: { reconnected: boolean }) => void>,
 }));
 
 vi.mock("@/lib/sdk", () => ({
@@ -27,7 +28,11 @@ vi.mock("@/lib/ws", () => ({
 
       return () => {};
     },
-    onConnected: () => () => {},
+    onConnected: (callback: (event: { reconnected: boolean }) => void) => {
+      listeners.connected.push(callback);
+
+      return () => {};
+    },
     onResumed: () => () => {},
   },
 }));
@@ -81,10 +86,11 @@ function renderAttentionCache(client: QueryClient) {
 afterEach(() => {
   cleanup();
   listeners.changed.length = 0;
+  listeners.connected.length = 0;
   vi.clearAllMocks();
 });
 
-it("refetches native attention only when a change cannot be applied from its message", async () => {
+it("refreshes link eligibility on interactions and archive changes without fetching for routine events", async () => {
   const snapshot = vi.mocked(sdk.experimental_attention.snapshot);
   snapshot.mockResolvedValue({ questions: [], callbacks: [] });
 
@@ -97,13 +103,11 @@ it("refetches native attention only when a change cannot be applied from its mes
   send(["events-appended"]);
   send(["status-changed"]);
   send(["title-changed", "queue-changed", "read-state-changed"]);
-  send(["interactions-changed"]);
-  send(["thread-deleted"]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
   expect(snapshot).toHaveBeenCalledTimes(1);
-
-  send(["events-appended", "archived-changed"]);
+  send(["interactions-changed"]);
   await waitFor(() => expect(snapshot).toHaveBeenCalledTimes(2));
+  send(["events-appended", "archived-changed"]);
+  await waitFor(() => expect(snapshot).toHaveBeenCalledTimes(3));
 });
 
 it("applies a thread's attention items from the realtime message", async () => {
@@ -121,6 +125,7 @@ it("applies a thread's attention items from the realtime message", async () => {
   await waitFor(() =>
     expect(client.getQueryData(threadAttentionQueryKey)).toBeDefined(),
   );
+  snapshot.mockImplementation(() => new Promise(() => {}));
 
   send(["interactions-changed"], {
     attentionItems: {
@@ -142,5 +147,56 @@ it("applies a thread's attention items from the realtime message", async () => {
       .getQueryData<ThreadAttentionSnapshot>(threadAttentionQueryKey)
       ?.callbacks.map((callback) => callback.id),
   ).toEqual(["kept"]);
-  expect(snapshot).toHaveBeenCalledTimes(1);
+  expect(snapshot).toHaveBeenCalledTimes(3);
 });
+
+it.each(["sourceThreadId", "threadId"] as const)(
+  "preserves links during refresh but immediately removes a revoked %s",
+  async (endpoint) => {
+    const link = {
+      kind: "provider" as const,
+      threadId: "destination",
+      sourceThreadId: "source",
+      projectId: "proj",
+      questionId: "ask",
+      requestId: "request",
+      revision: 1,
+      title: "Tools",
+      [endpoint]: "thr_one",
+    };
+
+    const current = { questions: [], callbacks: [], linkedQuestions: [link] };
+    const client = new QueryClient();
+    client.setQueryData(threadAttentionQueryKey, current);
+
+    const snapshot = vi
+      .mocked(sdk.experimental_attention.snapshot)
+      .mockImplementation(() => new Promise(() => {}));
+
+    renderAttentionCache(client);
+    send(["interactions-changed"], {
+      attentionItems: { questions: [], callbacks: [], linkedQuestions: [] },
+    });
+    expect(client.getQueryData(threadAttentionQueryKey)).toEqual(current);
+    send(["thread-deleted"]);
+    expect(client.getQueryData(threadAttentionQueryKey)).toEqual({
+      ...current,
+      linkedQuestions: [],
+    });
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    snapshot.mockResolvedValue({
+      questions: [],
+      callbacks: [],
+      linkedQuestions: [{ ...link, title: "Updated tools" }],
+    });
+
+    for (const connected of listeners.connected)
+      connected({ reconnected: true });
+    await waitFor(() =>
+      expect(
+        client.getQueryData<ThreadAttentionSnapshot>(threadAttentionQueryKey)
+          ?.linkedQuestions?.[0]?.title,
+      ).toBe("Updated tools"),
+    );
+  },
+);

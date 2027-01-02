@@ -99,6 +99,7 @@ function KeyHint({ children }: { children: ReactNode }) {
 function useDecisionFormController(
   request: QuestionDecisionRequest,
   threadId: string,
+  onLater?: () => void,
 ) {
   return useAppQuestionFormController({
     threadId,
@@ -109,10 +110,16 @@ function useDecisionFormController(
     submissionPending: request.busy,
     onSubmit: request.submit,
     onCancel: request.cancel,
+    onLater: request.source === "provider" ? onLater : undefined,
   });
 }
 
-function pendingStatus(pendingAction: "submit" | "cancel" | null): ReactNode {
+function pendingStatus(
+  pendingAction: "submit" | "cancel" | null,
+  resolving?: boolean,
+): ReactNode {
+  if (resolving) return <QuestionPendingStatus action="resolving" />;
+
   return pendingAction === null ? undefined : (
     <QuestionPendingStatus action={pendingAction} />
   );
@@ -233,6 +240,7 @@ export function DecisionView({
     case "question":
       return (
         <QuestionDecisionScreen
+          key={request.draftKey + request.key}
           request={request}
           threadId={threadId}
           providerName={providerName}
@@ -662,6 +670,7 @@ function QuestionDecisionScreen({
   const { controller, pendingAction } = useDecisionFormController(
     request,
     threadId,
+    onMinimize,
   );
 
   const { ref: rootRef, width } = useElementWidth();
@@ -729,7 +738,7 @@ function QuestionDecisionScreen({
         providerName={providerName}
         context={context}
         narrow={narrow}
-        status={pendingStatus(pendingAction)}
+        status={pendingStatus(pendingAction, request.resolving)}
       />
     </div>
   );
@@ -1446,15 +1455,18 @@ export const DEFAULT_PROVIDER_NAME = "The agent";
 export function DecisionDrawerBody({
   request,
   threadId,
+  onLater,
   providerName = DEFAULT_PROVIDER_NAME,
 }: {
   request: QuestionDecisionRequest;
   threadId: string;
   providerName?: string;
+  onLater?: () => void;
 }) {
   const { controller, pendingAction } = useDecisionFormController(
     request,
     threadId,
+    onLater,
   );
 
   const context = useDecisionContextSource(request);
@@ -1469,7 +1481,7 @@ export function DecisionDrawerBody({
       providerName={providerName}
       context={context}
       narrow
-      status={pendingStatus(pendingAction)}
+      status={pendingStatus(pendingAction, request.resolving)}
       embedded
     />
   );
