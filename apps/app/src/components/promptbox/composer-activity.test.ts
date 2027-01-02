@@ -39,9 +39,35 @@ describe("activeTurnStartedAt", () => {
 });
 
 describe("resolveComposerWorkingState", () => {
-  it("uses the border alone for generic work and defers steps to the timeline", () => {
+  it("keeps a host heartbeat separate from the last activity and user input", () => {
+    const activity = {
+      activeThinking: null,
+      pendingTodos: null,
+      hostLastSeenAt: 9000,
+      rows: [
+        commandRow({
+          command: "pnpm test",
+          status: "pending",
+          createdAt: 1200,
+        }),
+        conversationRow({ role: "user", text: "Any news?", createdAt: 8500 }),
+      ],
+    };
+
+    expect(resolveComposerWorkingState(activity)).toMatchObject({
+      hostLastSeenAt: 9000,
+      lastActivityAt: 1200,
+      reconnecting: false,
+    });
+    expect(
+      resolveComposerWorkingState({ ...activity, disconnected: true }),
+    ).toMatchObject({
+      reconnecting: true,
+    });
+  });
+  it("describes generic work and retains the checklist", () => {
     const activity = { activeThinking: null, rows: [], pendingTodos: null };
-    expect(resolveComposerWorkingState(activity)).toEqual({
+    expect(resolveComposerWorkingState(activity)).toMatchObject({
       kind: "generic",
       label: "Working",
       detail: "Working",
@@ -56,9 +82,9 @@ describe("resolveComposerWorkingState", () => {
           items: [{ id: "s1", text: "Verify", status: "completed" }],
         },
       }),
-    ).toBe("timeline");
+    ).toMatchObject({ pendingTodos: { items: [{ text: "Verify" }] } });
   });
-  it("yields to visible thinking details but distinguishes empty reasoning from running commands", () => {
+  it("retains reasoning details and distinguishes empty reasoning from running commands", () => {
     const activeThinking = {
       id: "r1",
       text: "Checking",
@@ -67,7 +93,11 @@ describe("resolveComposerWorkingState", () => {
     };
 
     const activity = { activeThinking, rows: [], pendingTodos: null };
-    expect(resolveComposerWorkingState(activity)).toBe("timeline");
+    expect(resolveComposerWorkingState(activity)).toMatchObject({
+      label: "Thinking",
+      thinkingDetails: "Checking",
+      lastActivityAt: 1000,
+    });
     expect(
       resolveComposerWorkingState({
         ...activity,

@@ -75,6 +75,7 @@ import {
   ComposerUnifiedStrip,
   useRegisterComposerStripItem,
 } from "./chrome";
+import { ComposerLiveStatus } from "./ComposerLiveStatus";
 import type { ComposerWorkingState } from "./composer-activity";
 import {
   PluginComposerHostProvider,
@@ -1525,6 +1526,15 @@ const DefaultFollowUpComposer = memo(function DefaultFollowUpComposer({
               <div data-composer-queue="" className="contents">
                 {queue}
               </div>
+            ) : null}
+            {showsPrompt &&
+            timelineActivity &&
+            activity &&
+            activity !== "timeline" ? (
+              <ComposerLiveStatus
+                activity={activity}
+                showWorkingTime={showWorkingTime}
+              />
             ) : null}
           </>
         }
