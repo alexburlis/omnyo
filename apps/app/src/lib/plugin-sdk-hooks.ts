@@ -386,7 +386,11 @@ async function sendPluginRpc(
 
     Reflect.set(error, "status", response.status);
     Reflect.set(error, "stage", response.ok ? "response" : "http");
-    Reflect.set(error, "code", "invalid_json");
+    Reflect.set(
+      error,
+      "code",
+      cause instanceof SyntaxError ? "invalid_json" : "body_read_failed",
+    );
 
     throw error;
   })) as {

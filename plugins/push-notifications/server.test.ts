@@ -3582,6 +3582,30 @@ describe("phone only when away", () => {
     });
   });
 
+  it("keeps a held alert after a temporary read failure and sends exactly once on recovery", async () => {
+    const host = await setup();
+    await host.addSubscription();
+    const thread = host.setThread();
+    await host.reportPresence(0);
+    await finishTurn(host, thread);
+    await vi.waitFor(async () =>
+      expect(await host.status()).toMatchObject({ heldMobileCount: 1 }),
+    );
+    host.getThread.mockRejectedValueOnce(new Error("temporarily unavailable"));
+    await host.reportPresence(0, true);
+    await vi.waitFor(async () => {
+      expect(await host.status()).toMatchObject({ heldMobileCount: 1 });
+      expect(host.expo.requests).toEqual([]);
+    });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1), {
+      timeout: 3_000,
+    });
+    expect(await host.status()).toMatchObject({ heldMobileCount: 0 });
+    await host.reportPresence(0, true);
+    await waitForCoalesce();
+    expect(host.expo.requests).toHaveLength(1);
+  });
+
   it("drops the held phone push when the chat was read on the computer", async () => {
     const host = await setup();
     await host.addSubscription();

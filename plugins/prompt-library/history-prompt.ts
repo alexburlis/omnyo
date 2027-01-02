@@ -33,7 +33,9 @@ function composerMention({
 }
 
 function fileName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
+  return path.slice(
+    Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1,
+  );
 }
 
 export function promptFromHistory(
@@ -61,21 +63,21 @@ export function promptFromHistory(
 
       segments.push(chunk.text);
       offset += chunk.text.length;
-    } else if (chunk.type === "localImage") {
+    } else if (chunk.type === "localFile" || chunk.type === "localImage") {
       attachments.push(
-        attachmentSchema.parse({
-          name: fileName(chunk.path),
-          sizeBytes: 0,
-          ...chunk,
-        }),
-      );
-    } else if (chunk.type === "localFile") {
-      attachments.push(
-        attachmentSchema.parse({
-          ...chunk,
-          name: chunk.name ?? fileName(chunk.path),
-          sizeBytes: chunk.sizeBytes ?? 0,
-        }),
+        attachmentSchema.parse(
+          chunk.type === "localImage"
+            ? {
+                name: fileName(chunk.path),
+                sizeBytes: 0,
+                ...chunk,
+              }
+            : {
+                ...chunk,
+                name: chunk.name ?? fileName(chunk.path),
+                sizeBytes: chunk.sizeBytes ?? 0,
+              },
+        ),
       );
     }
   }

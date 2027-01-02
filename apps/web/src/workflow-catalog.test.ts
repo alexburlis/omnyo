@@ -254,6 +254,11 @@ describe("public workflow catalog", () => {
     expect(detail?.listing.workflowKind).toBe("state-machine");
     expect(detail?.listing.stateMachineTemplate).toBe(autoSolveSlug);
     expect(detail?.release.sha256).toBe(sentryAutoSolveRelease.sha256);
+    expect(detail?.listing.defaultDailyLimit).toBe(5);
+    expect(detail?.release.candidateBudget.limit).toBe(10);
+    expect(JSON.parse(sentryAutoSolveBytes)).toMatchObject({
+      initialContext: { dailyLimit: detail?.listing.defaultDailyLimit },
+    });
     expect(sha256(encode(sentryAutoSolveBytes))).toBe(
       sentryAutoSolveRelease.sha256,
     );

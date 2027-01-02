@@ -38,7 +38,10 @@ export interface OutboxChatAlias {
   threadId: string;
 }
 
-type OutboxListener = (locallyStaged?: OutboxEntry) => void;
+type OutboxListener = (
+  locallyStaged?: OutboxEntry,
+  remoteAcceptance?: string,
+) => void;
 
 export interface SendOutboxStore {
   authHeld?(storeId: string): Promise<boolean>;
@@ -173,12 +176,18 @@ export function createIndexedDbSendOutboxStore(): SendOutboxStore {
       ? null
       : new BroadcastChannel(CHANGE_CHANNEL);
 
-  const notifyLocal = (locallyStaged?: OutboxEntry): void => {
-    for (const listener of listeners) listener(locallyStaged);
+  const notifyLocal: OutboxListener = (locallyStaged, remoteAcceptance) => {
+    for (const listener of listeners) listener(locallyStaged, remoteAcceptance);
   };
 
   if (channel !== null) {
-    channel.onmessage = () => notifyLocal();
+    channel.onmessage = ({ data }) =>
+      notifyLocal(
+        undefined,
+        typeof data?.acceptedSubmissionId === "string"
+          ? data.acceptedSubmissionId
+          : undefined,
+      );
   }
 
   const announce = (staged?: OutboxEntry): void => {
@@ -291,7 +300,8 @@ export function createIndexedDbSendOutboxStore(): SendOutboxStore {
       }
 
       await done;
-      announce();
+      notifyLocal();
+      channel?.postMessage({ acceptedSubmissionId: args.submissionId });
     },
     async readAlias(pendingChatId) {
       const transaction = (await open()).transaction(ALIASES_STORE, "readonly");

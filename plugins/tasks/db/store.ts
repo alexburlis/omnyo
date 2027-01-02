@@ -1303,9 +1303,35 @@ export function createTasksStore(
       );
   }
 
+  const removingAttachments = new Map<
+    string,
+    { taskId: string; conflicts: (description: string) => boolean }
+  >();
+
+  function guardAttachmentRemoval(
+    taskId: string,
+    url: string,
+    conflicts: (description: string) => boolean,
+  ) {
+    if (removingAttachments.has(url)) return null;
+    removingAttachments.set(url, { taskId, conflicts });
+
+    return () => removingAttachments.delete(url);
+  }
+
   const updateTaskTransaction = db.transaction(
     (id: string, input: UpdateTaskInput): Task => {
       const current = requireTask(id);
+
+      if (input.description !== undefined) {
+        for (const { taskId, conflicts } of removingAttachments.values()) {
+          if (taskId === id && conflicts(input.description))
+            throw new Error(
+              "An attachment in this description is being removed. Check the link and save again.",
+            );
+        }
+      }
+
       const status = input.status ?? current.status;
       guardClosure(current, status);
 
@@ -2568,6 +2594,7 @@ export function createTasksStore(
 
   return {
     ...access,
+    guardAttachmentRemoval,
     createFolder,
     getFolder,
     listFolders,

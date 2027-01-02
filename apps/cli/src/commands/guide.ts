@@ -8,7 +8,7 @@ interface GuideCommandOptions {
   json?: boolean;
 }
 
-export interface GuideCommandIndexEntry {
+interface GuideCommandIndexEntry {
   aliases: string[];
   arguments: string;
   description: string;
@@ -56,7 +56,7 @@ function collectCommandIndex(
   });
 }
 
-export async function buildCommandIndex(
+async function buildCommandIndex(
   group: string | undefined,
 ): Promise<GuideCommandIndexEntry[]> {
   const program = new Command();

@@ -403,6 +403,18 @@ export function useComposerTypeaheadMenu({
 
   const syncTriggerStateRef = useLatestRef(syncTriggerState);
 
+  const commandChars = commandTriggerChars.join("");
+  const previousCommandChars = useRef(commandChars);
+
+  useEffect(() => {
+    if (previousCommandChars.current === commandChars) return;
+    previousCommandChars.current = commandChars;
+    const editor = editorRef.current;
+
+    if (editor && !editor.isDestroyed && editor.isFocused)
+      syncTriggerStateRef.current(editor);
+  }, [commandChars, editorRef, syncTriggerStateRef]);
+
   const activeTriggerKind = activeTrigger?.kind ?? null;
 
   const canLoadMoreCommands =

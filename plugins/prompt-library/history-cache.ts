@@ -31,7 +31,6 @@ export function createHistoryCache(list: ListHistory) {
   let candidates: HistoryCandidate[] = [];
   const knownIds = new Set<string>();
   let loaded = false;
-  let pending: Promise<unknown> = Promise.resolve();
 
   async function loadUnknown(limit: string): Promise<HistoryCandidate[]> {
     const entries: HistoryCandidate[] = [];
@@ -59,24 +58,16 @@ export function createHistoryCache(list: ListHistory) {
   }
 
   return {
-    refresh(): Promise<readonly HistoryCandidate[]> {
-      const next = pending
-        .catch(() => {})
-        .then(async () => {
-          const entries = await loadUnknown(
-            loaded ? NEWER_PAGE_LIMIT : FULL_PAGE_LIMIT,
-          );
+    async refresh(): Promise<readonly HistoryCandidate[]> {
+      const entries = await loadUnknown(
+        loaded ? NEWER_PAGE_LIMIT : FULL_PAGE_LIMIT,
+      );
 
-          for (const entry of entries) knownIds.add(entry.id);
-          candidates = [...entries, ...candidates];
-          loaded = true;
+      for (const entry of entries) knownIds.add(entry.id);
+      candidates = [...entries, ...candidates];
+      loaded = true;
 
-          return candidates;
-        });
-
-      pending = next;
-
-      return next;
+      return candidates;
     },
   };
 }

@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
 import {
+  cloneElement,
+  isValidElement,
+  useState,
+  type ReactElement,
+} from "react";
+import {
   act,
   cleanup,
   fireEvent,
@@ -163,6 +169,50 @@ function render(
 
 type UsageLimits = experimental_PluginBrowserSdk["system"]["usageLimits"];
 
+function FakeSignIn({
+  machines,
+  trigger,
+  onOpenChange,
+  onSignedIn,
+}: {
+  machines: readonly { id: string }[];
+  trigger: ReactElement;
+  onOpenChange: (open: boolean) => void;
+  onSignedIn: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  const change = (next: boolean) => {
+    setOpen(next);
+    onOpenChange(next);
+  };
+
+  if (!isValidElement<{ onClick: () => void }>(trigger))
+    throw new Error("Missing sign-in button");
+
+  return (
+    <>
+      {cloneElement(trigger, { onClick: () => change(true) })}
+      {open ? (
+        <>
+          {machines.map(({ id }) => (
+            <button
+              key={id}
+              onClick={() => {
+                onSignedIn(id);
+                change(false);
+              }}
+            >
+              Approve {id}
+            </button>
+          ))}
+          <button onClick={() => change(false)}>Cancel approval</button>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 function renderAntigravity(
   usageLimits: UsageLimits,
   list = vi.fn().mockResolvedValue([machine("Mac"), machine("Linux")]),
@@ -170,20 +220,7 @@ function renderAntigravity(
   return renderSlot(
     app.settingsSections[0]!,
     {
-      experimental_AntigravitySignIn: ({
-        hostId,
-        onSuccess,
-        onCancel,
-      }: {
-        hostId: string;
-        onSuccess: () => void;
-        onCancel: () => void;
-      }) => (
-        <>
-          <button onClick={onSuccess}>Approve {hostId}</button>
-          <button onClick={onCancel}>Cancel approval</button>
-        </>
-      ),
+      experimental_AntigravityAccountDialog: FakeSignIn,
     },
     {
       rpc: { "status.get": () => status([]), "config.get": () => config() },
@@ -295,6 +332,37 @@ it("lists every machine, probing only connected, active personal execution hosts
   expect(usageLimits).toHaveBeenCalledTimes(2);
 });
 
+it("offers Add account for machines needing approval and leaves existing logins alone", async () => {
+  const usageLimits = vi.fn<UsageLimits>(async (args) =>
+    args?.hostId === "mac"
+      ? quota
+      : { "acp-antigravity": { status: "unauthenticated" } },
+  );
+
+  const slot = renderAntigravity(
+    usageLimits,
+    vi
+      .fn()
+      .mockResolvedValue([
+        machine("Mac"),
+        machine("Linux"),
+        machine("Pro"),
+        { ...machine("Old"), status: "disconnected" },
+      ]),
+  );
+
+  const panel = within(
+    await slot.findByRole("region", { name: "Antigravity" }),
+  );
+
+  await panel.findByText("27% left");
+  fireEvent.click(panel.getByRole("button", { name: "Add account" }));
+  expect(panel.getByText("Approve linux")).toBeTruthy();
+  expect(panel.getByText("Approve pro")).toBeTruthy();
+  expect(panel.queryByText("Approve mac")).toBeNull();
+  expect(panel.queryByText("Approve old")).toBeNull();
+});
+
 it("signs in on the selected machine and refreshes quota after approval", async () => {
   let authorized = false;
 
@@ -347,6 +415,37 @@ it("explains an unavailable Windows session without offering another sign-in", a
   expect(
     slot.queryByRole("button", { name: "Sign in to Antigravity on Windows" }),
   ).toBeNull();
+
+  const panel = within(slot.getByRole("region", { name: "Antigravity" }));
+  expect(
+    panel.getByRole("button", { name: "Add account" }).hasAttribute("disabled"),
+  ).toBe(true);
+});
+
+it("enables another sign-in if the current machine disconnects", async () => {
+  const usageLimits = vi
+    .fn<UsageLimits>()
+    .mockResolvedValue({ "acp-antigravity": { status: "unauthenticated" } });
+
+  const list = vi.fn().mockResolvedValue([machine("Mac"), machine("Linux")]);
+  const slot = renderAntigravity(usageLimits, list);
+  fireEvent.click(
+    await slot.findByRole("button", {
+      name: "Sign in to Antigravity on Linux",
+    }),
+  );
+  expect(slot.getByText("Approve linux")).toBeTruthy();
+  list.mockResolvedValue([
+    machine("Mac"),
+    { ...machine("Linux"), status: "disconnected" },
+  ]);
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => expect(slot.queryByText("Approve linux")).toBeNull());
+  expect(
+    slot
+      .getByRole("button", { name: "Sign in to Antigravity on Mac" })
+      .hasAttribute("disabled"),
+  ).toBe(false);
 });
 
 it("refreshes on return to the page and distinguishes verified sign-in from quota errors", async () => {
@@ -417,18 +516,22 @@ async function openAddMenu(
   provider: "Claude" | "Codex",
 ) {
   const section = await slot.findByRole("region", { name: provider });
-  const trigger = within(section).getByRole("button", { name: "Add account" });
+
+  const trigger = within(section).getByRole("button", {
+    name: "More account options",
+  });
 
   if (window.matchMedia?.("(max-width: 767px)").matches)
     fireEvent.click(trigger);
   else fireEvent.pointerDown(trigger);
 }
 
-async function startCodexFromMenu(slot: ReturnType<typeof render>) {
-  await openAddMenu(slot, "Codex");
-  fireEvent.click(
-    await slot.findByRole("menuitem", { name: /Sign in to Codex/ }),
-  );
+async function addAccount(
+  slot: ReturnType<typeof render>,
+  provider: "Claude" | "Codex",
+) {
+  const section = await slot.findByRole("region", { name: provider });
+  fireEvent.click(within(section).getByRole("button", { name: "Add account" }));
 }
 
 describe("Account Pool parent banner", () => {
@@ -636,13 +739,13 @@ describe("Account Pool settings", () => {
     const live = deferred<PoolStatus>();
     const slot = render([], { "status.get": () => live.promise });
     expect(slot.getByText("person@example.com")).toBeTruthy();
-    expect(slot.getByText("21%")).toBeTruthy();
+    expect(slot.getByText("79% left")).toBeTruthy();
     expect(slot.getByText("refreshing usage…")).toBeTruthy();
     expect(slot.getByText(/· refreshing…$/)).toBeTruthy();
     expect(slot.queryByText("Loading…")).toBeNull();
     expect(slot.queryByText("No accounts in the pool")).toBeNull();
     live.resolve(status([account({ fiveHourUtilization: 0.6 })]));
-    expect(await slot.findByText("60%")).toBeTruthy();
+    expect(await slot.findByText("40% left")).toBeTruthy();
     expect(slot.queryByText("refreshing usage…")).toBeNull();
     expect(slot.queryByText(/· refreshing…$/)).toBeNull();
 
@@ -727,7 +830,9 @@ describe("Account Pool settings", () => {
 
     expect(await slot.findByText("pro@example.com")).toBeTruthy();
     expect(slot.getByText("7D")).toBeTruthy();
-    expect(slot.getByText("100%")).toBeTruthy();
+    expect(slot.getByText("0% left").className).toContain(
+      "text-destructive-text",
+    );
     expect(slot.queryByText("5H")).toBeNull();
     expect(slot.queryByText("FABLE")).toBeNull();
     expect(
@@ -794,10 +899,7 @@ describe("Account Pool settings", () => {
     expect(slot.queryByRole("heading", { name: "Claude accounts" })).toBeNull();
     expect(slot.queryByLabelText("Claude account name")).toBeNull();
 
-    await openAddMenu(slot, "Claude");
-    fireEvent.click(
-      await slot.findByRole("menuitem", { name: /Sign in to Claude/ }),
-    );
+    await addAccount(slot, "Claude");
 
     const signIn = await slot.findByRole("dialog", {
       name: "Sign in to Claude",
@@ -1036,7 +1138,7 @@ describe("Account Pool settings", () => {
 
   it("names the sign-in dialog once and keeps the step instructions", async () => {
     const slot = render([], { "codexLogin.start": codexLoginStart });
-    await startCodexFromMenu(slot);
+    await addAccount(slot, "Codex");
 
     const dialog = await slot.findByRole("dialog", {
       name: "Sign in to Codex",
@@ -1065,7 +1167,7 @@ describe("Account Pool settings", () => {
         "codexLogin.cancel": () => ({ cancelled: true }),
       });
 
-      await startCodexFromMenu(slot);
+      await addAccount(slot, "Codex");
       await slot.findByRole("dialog", { name: "Sign in to Codex" });
       fireEvent.click(slot.getByRole("button", { name: "Close" }));
       await waitFor(() =>
@@ -1099,7 +1201,7 @@ describe("Account Pool settings", () => {
       () => copy.promise,
     );
 
-    await startCodexFromMenu(slot);
+    await addAccount(slot, "Codex");
 
     const button = await slot.findByRole("button", {
       name: "Copy Codex sign-in code",
@@ -1124,7 +1226,7 @@ describe("Account Pool settings", () => {
       () => copy.promise,
     );
 
-    await startCodexFromMenu(slot);
+    await addAccount(slot, "Codex");
 
     const button = await slot.findByRole("button", {
       name: "Copy Codex authorization URL",
@@ -1159,7 +1261,7 @@ describe("Account Pool settings", () => {
       () => copy.promise,
     );
 
-    await startCodexFromMenu(slot);
+    await addAccount(slot, "Codex");
     fireEvent.click(
       await slot.findByRole("button", { name: "Copy Codex sign-in code" }),
     );
@@ -1231,7 +1333,7 @@ describe("Account Pool settings", () => {
       },
     });
 
-    await startCodexFromMenu(slot);
+    await addAccount(slot, "Codex");
     expect(
       await slot.findByRole("button", { name: "Start again" }),
     ).toBeTruthy();
@@ -1256,7 +1358,7 @@ describe("Account Pool settings", () => {
       "codexLogin.poll": () => ({ status: "error", message: "Code expired." }),
     });
 
-    await startCodexFromMenu(slot);
+    await addAccount(slot, "Codex");
     fireEvent.click(await slot.findByRole("button", { name: "Start again" }));
     await waitFor(() => expect(starts).toBe(2));
   });

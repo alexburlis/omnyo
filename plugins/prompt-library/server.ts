@@ -42,11 +42,11 @@ type SearchItem =
 export default function promptLibraryPlugin(api: PluginApi): void {
   const db = api.storage.database();
   api.storage.migrate(db, STARRED_PROMPT_MIGRATIONS);
-  const store = createStarredPromptStore(db);
+  const store = createStarredPromptStore(db, api.log);
 
   async function loadSavedPrompts(
     input: SearchPromptsInput,
-  ): Promise<SavedPromptTransfer[]> {
+  ): Promise<SavedPromptTransfer[] | null> {
     try {
       const { plugins } = await api.sdk.plugins.list();
 
@@ -79,7 +79,11 @@ export default function promptLibraryPlugin(api: PluginApi): void {
           );
         });
     } catch {
-      return [];
+      api.log.warn(
+        "Saved prompts are unavailable. Search results may be incomplete.",
+      );
+
+      return null;
     }
   }
 
@@ -272,7 +276,12 @@ export default function promptLibraryPlugin(api: PluginApi): void {
       historySearchable(input) ? loadHistory() : Promise.resolve([]),
     ]);
 
-    const items = orderedItems(input, starredPrompts, history, savedPrompts);
+    const items = orderedItems(
+      input,
+      starredPrompts,
+      history,
+      savedPrompts ?? [],
+    );
 
     const names = await projectNames(
       new Set(
@@ -325,7 +334,9 @@ export default function promptLibraryPlugin(api: PluginApi): void {
       };
     });
 
-    return { prompts };
+    return savedPrompts === null
+      ? { prompts, savedPromptsUnavailable: true }
+      : { prompts };
   }
 
   function star(prompt: ComposerDraft): { id: string; prompt: ComposerDraft } {

@@ -1011,22 +1011,28 @@ describe("PluginSettingsPage", () => {
         settingsSections: [
           {
             id: "accounts",
-            component: ({ experimental_AntigravitySignIn: SignIn }) =>
-              SignIn ? (
+            component: ({
+              experimental_AntigravityAccountDialog: SignIn,
+              experimental_AntigravitySignIn,
+            }) =>
+              SignIn && experimental_AntigravitySignIn ? (
                 <SignIn
-                  hostId="worker"
-                  hostName="Worker"
-                  autoStart={false}
-                  onSuccess={() => {}}
-                  onCancel={() => {}}
+                  machines={[{ id: "worker", name: "Worker" }]}
+                  trigger={<button>Sign in to Antigravity on Worker</button>}
+                  onSignedIn={() => {}}
+                  onOpenChange={() => {}}
                 />
               ) : null,
           },
           {
             id: "other",
-            component: ({ experimental_AntigravitySignIn }) => (
+            component: ({
+              experimental_AntigravityAccountDialog,
+              experimental_AntigravitySignIn,
+            }) => (
               <span>
-                {experimental_AntigravitySignIn
+                {experimental_AntigravityAccountDialog ||
+                experimental_AntigravitySignIn
                   ? "Unexpected sign-in"
                   : "Other settings"}
               </span>

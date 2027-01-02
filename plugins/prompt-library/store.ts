@@ -56,6 +56,7 @@ export interface StarredPromptStore {
 
 export function createStarredPromptStore(
   db: PluginDatabase,
+  log?: Pick<PluginApi["log"], "warn">,
 ): StarredPromptStore {
   const listStatement = db.prepare<[], StarredPromptRecord>(
     `SELECT id, prompt_json, created_at, last_used_at
@@ -66,11 +67,6 @@ export function createStarredPromptStore(
   const findByTextStatement = db.prepare<[string], StarredPromptRecord>(
     `SELECT id, prompt_json, created_at, last_used_at
        FROM starred_prompts WHERE text = ?`,
-  );
-
-  const insertStatement = db.prepare(
-    `INSERT INTO starred_prompts (id, prompt_json, text, created_at, last_used_at)
-     VALUES (?, ?, ?, ?, NULL)`,
   );
 
   const deleteStatement = db.prepare(
@@ -96,7 +92,7 @@ export function createStarredPromptStore(
      VALUES (?, ?, ?)`,
   );
 
-  const importRowStatement = db.prepare(
+  const insertStatement = db.prepare(
     `INSERT INTO starred_prompts (id, prompt_json, text, created_at, last_used_at)
      VALUES (?, ?, ?, ?, ?)`,
   );
@@ -132,9 +128,24 @@ export function createStarredPromptStore(
           continue;
         }
 
-        const parsed = promptSchema.safeParse(JSON.parse(row.prompt_json));
+        let raw: unknown;
+
+        try {
+          raw = JSON.parse(row.prompt_json);
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          log?.warn(
+            "Skipped a staged prompt with invalid JSON. Its source is still available for recovery.",
+          );
+          continue;
+        }
+
+        const parsed = promptSchema.safeParse(raw);
 
         if (!parsed.success || parsed.data.text.trim().length === 0) {
+          log?.warn(
+            "Skipped an invalid staged prompt. Its source is still available for recovery.",
+          );
           continue;
         }
 
@@ -148,7 +159,7 @@ export function createStarredPromptStore(
             : `prompt_${randomUUID()}`);
 
         if (existing === undefined) {
-          importRowStatement.run(
+          insertStatement.run(
             targetId,
             JSON.stringify({ text, mentions }),
             text,
@@ -163,6 +174,12 @@ export function createStarredPromptStore(
           targetId,
         );
       }
+
+      db.prepare(`UPDATE prompt_library_imports SET target_id = prompt_id
+ WHERE source_id = ? AND target_id <> prompt_id
+ AND EXISTS (SELECT 1 FROM starred_prompts WHERE id = prompt_library_imports.prompt_id)`).run(
+        REVERSE_IMPORT_SOURCE_ID,
+      );
     })();
   }
 
@@ -177,7 +194,13 @@ export function createStarredPromptStore(
 
       if (existing !== undefined) return fromRecord(existing);
       const id = `prompt_${randomUUID()}`;
-      insertStatement.run(id, JSON.stringify({ text, mentions }), text, now);
+      insertStatement.run(
+        id,
+        JSON.stringify({ text, mentions }),
+        text,
+        now,
+        null,
+      );
 
       return {
         id,

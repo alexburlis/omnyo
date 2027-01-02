@@ -2073,7 +2073,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       return withPluginOperationLock(REGISTRATION_MUTATION_KEY, async () => {
         const row = getInstalledPlugin(deps.db, id);
         const providerIds = row ? pluginProviderIds(row) : new Set<string>();
-        await withLifecycleLock(id, () => disposeOne(id));
+        await withLifecycleLock(id, () => disposeOne(id, "stop"));
         purgePluginState(id);
 
         const removed = row
@@ -2164,7 +2164,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
             }
           } else {
             await withLifecycleLock(pluginId, async () => {
-              await disposeOne(pluginId);
+              await disposeOne(pluginId, "stop");
 
               if ((hungServices.get(pluginId)?.size ?? 0) === 0) {
                 setStatus(pluginId, "disabled");
@@ -3495,7 +3495,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         for (const row of rows) {
           if (!row.enabled || args.keep(row)) continue;
           await withLifecycleLock(row.id, async () => {
-            await disposeOne(row.id, args.strict ?? false);
+            await disposeOne(row.id, "stop", args.strict ?? false);
             setStatus(
               row.id,
               "disabled",

@@ -600,7 +600,12 @@ describe("configuration", () => {
       },
       models: {
         currentModelId: "default[]",
-        availableModels: [{ modelId: "default[]", name: "Auto" }],
+        availableModels: [
+          { modelId: "default[]", name: "Auto" },
+          { id: "wrong-key" },
+          null,
+          { modelId: "other", description: "" },
+        ],
       },
     });
 
@@ -611,6 +616,10 @@ describe("configuration", () => {
           category: "model",
           setMethod: "session/set_model",
           currentValue: "default[]",
+          values: [
+            { value: "default[]", name: "Auto" },
+            { value: "other", name: "other", description: "" },
+          ],
         },
         {
           id: ACP_LEGACY_MODE_CONFIG_ID,

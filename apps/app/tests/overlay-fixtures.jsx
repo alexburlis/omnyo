@@ -68,6 +68,7 @@ import "../../../standalone-plugins/project-actions/app.css";
 import { QueryProvider } from "../../../standalone-plugins/state-machines/src/ui/data/query";
 import { UpgradeInstanceDialog } from "../../../standalone-plugins/state-machines/src/ui/instance/UpgradeInstanceDialog";
 import { WorkspacePicker } from "../../../standalone-plugins/skill-discovery/workspace-picker";
+import { AntigravityAccountDialog } from "../src/components/settings/AntigravityAccountDialog";
 import { FolderPicker } from "../../../standalone-plugins/self-improvement/folder-picker";
 import { MachinePermissionPicker } from "../src/components/machines/MachineRowControls";
 import { PreviewMenu } from "../../../plugins/inline-vis/preview-menu";
@@ -1380,6 +1381,21 @@ export function Picker() {
         ]}
         onChange={() => {}}
         contentClassName="fixture-picker"
+      />
+    </div>
+  );
+}
+
+export function AntigravitySetup() {
+  return (
+    <div style={strip}>
+      <AntigravityAccountDialog
+        trigger={<button type="button">Add account</button>}
+        machines={[
+          { id: "one", name: "Workstation" },
+          { id: "two", name: "Laptop" },
+        ]}
+        loadOverflow={async () => ["one", "two"]}
       />
     </div>
   );

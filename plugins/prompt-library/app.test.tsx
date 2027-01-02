@@ -147,6 +147,19 @@ function searchBox(slot: ReturnType<typeof renderSlot>) {
   return slot.getByRole("textbox", { name: "Search prompts" });
 }
 
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+function previewButton(slot: ReturnType<typeof renderSlot>, name: string) {
+  return within(slot.getByRole("region", { name: "Prompt preview" })).getByRole(
+    "button",
+    { name },
+  );
+}
+
 afterEach(() => {
   cleanup();
 
@@ -305,18 +318,12 @@ describe("prompt library popup", () => {
 
     search.mockImplementationOnce(() => stale);
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
+    await advance(1);
     expect(slot.getByText("Loading prompts…")).toBeTruthy();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
-    });
+    await advance(5_000);
     expect(slot.getByRole("alert").textContent).toContain("timed out");
     fireEvent.click(slot.getByRole("button", { name: "Retry" }));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
+    await advance(1);
     expect(slot.getByRole("option", { name: /recent prompt/ })).toBeTruthy();
     expect(slot.queryByRole("alert")).toBeNull();
 
@@ -327,30 +334,30 @@ describe("prompt library popup", () => {
     );
     expect(slot.queryByText("obsolete response")).toBeNull();
     expect(slot.getByRole("option", { name: /recent prompt/ })).toBeTruthy();
+    fireEvent.change(searchBox(slot), { target: { value: "another" } });
+    await advance(61);
+    fireEvent.change(searchBox(slot), { target: { value: "" } });
+    await advance(1);
+    expect(slot.queryByText("obsolete response")).toBeNull();
+    expect(slot.getByRole("option", { name: /recent prompt/ })).toBeTruthy();
   });
 
   it("keeps results in place while a search is pending and marks only a slow one", async () => {
     vi.useFakeTimers();
     const { slot, search } = render();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
+    await advance(1);
     const before = slot.getAllByRole("option").map((row) => row.textContent);
     search.mockImplementationOnce(() => new Promise(() => {}));
 
     fireEvent.change(searchBox(slot), { target: { value: "recent" } });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(100);
-    });
+    await advance(100);
     expect(slot.queryByRole("status")).toBeNull();
     expect(slot.queryByLabelText("Searching prompts")).toBeNull();
     expect(slot.getAllByRole("option").map((row) => row.textContent)).toEqual(
       before,
     );
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
-    });
+    await advance(300);
     expect(slot.getByLabelText("Searching prompts")).toBeTruthy();
     expect(slot.getAllByRole("option").map((row) => row.textContent)).toEqual(
       before,
@@ -460,12 +467,7 @@ describe("prompt library popup", () => {
         slot.getByRole("region", { name: "Prompt preview" }).textContent,
       ).toContain("Then share the link."),
     );
-    fireEvent.click(
-      within(slot.getByRole("region", { name: "Prompt preview" })).getByRole(
-        "button",
-        { name: "Insert" },
-      ),
-    );
+    fireEvent.click(previewButton(slot, "Insert"));
     expect(slot.composer.draft.text).toBe(long);
   });
 
@@ -501,16 +503,14 @@ describe("prompt library popup", () => {
         recentRow("h1", "recent prompt", "prompt_new"),
       ],
     });
-    fireEvent.click(
-      within(slot.getByRole("region", { name: "Prompt preview" })).getByRole(
-        "button",
-        { name: "Star" },
-      ),
-    );
+    fireEvent.click(previewButton(slot, "Star"));
     await waitFor(() => expect(slot.getAllByRole("option")).toHaveLength(3));
     expect(slot.getByRole("option", { selected: true }).textContent).toContain(
       "recent prompt",
     );
+    expect(
+      slot.getByRole("option", { selected: true }).textContent,
+    ).not.toContain("Starred ");
     const preview = slot.getByRole("region", { name: "Prompt preview" });
     expect(preview.textContent).toContain("recent prompt");
     expect(
@@ -547,17 +547,83 @@ describe("prompt library popup", () => {
       expect(unstar).toHaveBeenCalledWith({ id: "prompt_1" }),
     );
     await waitFor(() =>
-      expect(
-        within(slot.getByRole("region", { name: "Prompt preview" }))
-          .getByRole("button", { name: "Star" })
-          .getAttribute("aria-pressed"),
-      ).toBe("false"),
+      expect(previewButton(slot, "Star").getAttribute("aria-pressed")).toBe(
+        "false",
+      ),
     );
     expect(slot.getByRole("option", { selected: true }).textContent).toContain(
       "please deploy the docs",
     );
   });
 
+  it("serializes star, cancel and star again through the assigned ID", async () => {
+    const { slot, star, unstar, search } = render({ starred: [] });
+    let resolveStar!: (value: { id: string }) => void;
+    star.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStar = resolve;
+        }),
+    );
+    await slot.findByRole("option", { name: /recent prompt/, selected: true });
+
+    const toggle = () =>
+      fireEvent.keyDown(searchBox(slot), { key: "s", metaKey: true });
+
+    toggle();
+    toggle();
+    toggle();
+    expect(star).toHaveBeenCalledTimes(1);
+    expect(unstar).not.toHaveBeenCalled();
+    resolveStar({ id: "actual" });
+    await waitFor(() => expect(star).toHaveBeenCalledTimes(2));
+    expect(unstar).toHaveBeenCalledWith({ id: "actual" });
+    expect(unstar.mock.invocationCallOrder[0]).toBeLessThan(
+      star.mock.invocationCallOrder[1]!,
+    );
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+  });
+  it("marks a pending star used under its assigned ID", async () => {
+    const { slot, star, markUsed } = render({ starred: [] });
+    let resolveStar!: (value: { id: string }) => void;
+    star.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStar = resolve;
+        }),
+    );
+    await slot.findByRole("option", { name: /recent prompt/, selected: true });
+    fireEvent.keyDown(searchBox(slot), { key: "s", metaKey: true });
+    fireEvent.keyDown(searchBox(slot), { key: "ArrowUp" });
+    fireEvent.keyDown(searchBox(slot), { key: "Enter" });
+    expect(markUsed).not.toHaveBeenCalled();
+    resolveStar({ id: "actual" });
+    await waitFor(() =>
+      expect(markUsed).toHaveBeenCalledWith({ id: "actual" }),
+    );
+  });
+  it("inserts only the visible preview after narrow keyboard navigation", async () => {
+    pickerWidth = 390;
+    const { slot } = render();
+    fireEvent.click(await slot.findByText("recent prompt"));
+    expect(searchBox(slot).hasAttribute("aria-controls")).toBe(false);
+    fireEvent.keyDown(searchBox(slot), { key: "ArrowDown" });
+    expect(
+      slot.getByRole("region", { name: "Prompt preview" }).textContent,
+    ).toContain("recent prompt");
+    fireEvent.keyDown(searchBox(slot), { key: "Enter" });
+    expect(slot.composer.draft.text).toBe("recent prompt");
+  });
+  it("does not insert while composing or during a change of scope", async () => {
+    const { slot, search } = render();
+    await slot.findByText("recent prompt");
+    fireEvent.keyDown(searchBox(slot), { key: "Enter", isComposing: true });
+    expect(slot.composer.draft.text).toBe("");
+    search.mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.keyDown(searchBox(slot), { key: "Tab" });
+    fireEvent.keyDown(searchBox(slot), { key: "Enter" });
+    expect(slot.composer.draft.text).toBe("");
+  });
   it("opens a preview on tap when there is no room for two panes", async () => {
     pickerWidth = 390;
     const { slot } = render();
@@ -583,17 +649,13 @@ describe("prompt library popup", () => {
   });
 
   it("renders saved project prompts, inserts them, and handles empty results", async () => {
-    pickerWidth = 728;
-
     const { slot } = render({
       starred: [],
       saved: [savedRow("saved_1", "Release check", "Run pnpm release:check")],
       recent: [],
     });
 
-    const matches = await slot.findAllByText("Release check");
-
-    expect(matches.length).toBeGreaterThanOrEqual(1);
+    await slot.findAllByText("Release check");
     expect(slot.getByRole("region", { name: "Prompt preview" })).toBeTruthy();
 
     fireEvent.click(slot.getByRole("button", { name: "Insert" }));
@@ -603,7 +665,8 @@ describe("prompt library popup", () => {
 
     const empty = render({ starred: [], saved: [], recent: [] });
 
-    await empty.slot.findByRole("listbox", { name: "Prompts" });
+    await empty.slot.findByText("No prompts found");
+    expect(empty.slot.queryByRole("status")).toBeNull();
     expect(empty.slot.queryAllByRole("option")).toEqual([]);
   });
 
@@ -611,9 +674,7 @@ describe("prompt library popup", () => {
     let rejectStar!: (error: Error) => void;
     let rejectUnstar!: (error: Error) => void;
 
-    const { slot, star, unstar } = render({
-      recent: [recentRow("h1", "recent prompt")],
-    });
+    const { slot, star, unstar } = render();
 
     await slot.findByText("recent prompt");
     star.mockImplementationOnce(
@@ -627,21 +688,17 @@ describe("prompt library popup", () => {
     const preview = slot.getByRole("region", { name: "Prompt preview" });
     fireEvent.click(within(preview).getByRole("button", { name: "Star" }));
 
-    expect(
-      within(slot.getByRole("region", { name: "Prompt preview" }))
-        .getByRole("button", { name: "Starred" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true");
+    expect(previewButton(slot, "Starred").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
 
     rejectStar(new Error("Could not star"));
 
     await waitFor(() => {
       expect(slot.getByRole("alert").textContent).toContain("Could not star");
-      expect(
-        within(slot.getByRole("region", { name: "Prompt preview" }))
-          .getByRole("button", { name: "Star" })
-          .getAttribute("aria-pressed"),
-      ).toBe("false");
+      expect(previewButton(slot, "Star").getAttribute("aria-pressed")).toBe(
+        "false",
+      );
     });
 
     unstar.mockImplementationOnce(

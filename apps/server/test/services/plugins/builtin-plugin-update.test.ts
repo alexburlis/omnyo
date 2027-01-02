@@ -107,6 +107,7 @@ function files(
 async function fixture(
   options: {
     stabilizationWindowMs?: number;
+    afterPluginRollbackStateRestored?: () => Promise<void>;
     scheduleStabilizationWindow?: (
       durationMs: number,
       onElapsed: () => void,
@@ -161,10 +162,8 @@ async function fixture(
       vault: await openSecretVault(join(root, "data")),
       ...runtime,
       bundledPlugins: [bundled],
+      ...options,
       stabilizationWindowMs: options.stabilizationWindowMs ?? 0,
-      ...(options.scheduleStabilizationWindow === undefined
-        ? {}
-        : { scheduleStabilizationWindow: options.scheduleStabilizationWindow }),
     });
 
     service = current;
@@ -261,6 +260,54 @@ it("retains delivered builtin fixes while a runtime restart fences activation", 
   ).toBe(true);
   expect(await version(f.service)).toEqual({ ok: true, result: "1.0.1" });
 });
+
+it.each(["succeeds", "fails"])(
+  "wakes RPC callers when rollback of a running candidate %s",
+  async (outcome) => {
+    const id = "omnyo--fixture";
+    const failure = "rollback interrupted before reload";
+    const lookup = () => f.service.getRpcHandler(id, "version");
+    const signal = AbortSignal.timeout(3000);
+    let duringRollback: ReturnType<typeof lookup> | undefined;
+    let ready: Promise<ReturnType<typeof lookup>> | undefined;
+
+    const f = await fixture({
+      stabilizationWindowMs: 1,
+      scheduleStabilizationWindow: () => {
+        throw new Error("force rollback of a running candidate");
+      },
+      afterPluginRollbackStateRestored: async () => {
+        if (ready) return;
+        duringRollback = lookup();
+        ready = f.service.waitForPluginStartup(id, signal).then(lookup);
+
+        if (outcome === "fails") throw new Error(failure);
+      },
+    });
+
+    const result = await f.service.applyUpdate(id, f.candidate());
+    expect(result.ok).toBe(false);
+    expect(duringRollback).toMatchObject({
+      outcome: "not-running",
+      status: "starting",
+    });
+
+    if (outcome === "fails") {
+      expect(result).toMatchObject({ error: failure });
+      expect(await ready).toMatchObject({
+        outcome: "not-running",
+        status: "error",
+        detail: null,
+      });
+    } else {
+      expect((await ready)?.outcome).toBe("found");
+    }
+
+    expect(signal.aborted).toBe(false);
+    const restored = outcome === "fails" ? await f.restart() : f.service;
+    expect(await version(restored)).toEqual({ ok: true, result: "1.0.0" });
+  },
+);
 
 it("flushes a failed in-flight builtin activation through rollback before runtime delivery verification", async () => {
   let failService = () => {};

@@ -236,13 +236,6 @@ export interface WorkerQuestions {
   ): Promise<void>;
 }
 
-export function markedThread(thread: object) {
-  return (
-    ("protectionDigest" in thread && thread.protectionDigest != null) ||
-    ("protectionScopeJson" in thread && thread.protectionScopeJson != null)
-  );
-}
-
 function fencePrefix(threadId: string, fence: string) {
   return (
     "question_worker_" +

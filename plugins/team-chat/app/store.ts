@@ -793,6 +793,51 @@ export class ChatStore {
     return this.derivedCache;
   };
 
+  private installBootstrap(next: TeamChatBootstrap) {
+    const previous = this.serverBootstrap;
+    this.serverBootstrap = next;
+
+    if (
+      !previous ||
+      previous === next ||
+      (previous.channels === next.channels &&
+        previous.archivedChannels === next.archivedChannels)
+    )
+      return;
+
+    const memberIds = new Set(
+      [...next.channels, ...(next.archivedChannels ?? [])]
+        .filter((ch) => ch.isMember)
+        .map((ch) => ch.id),
+    );
+
+    for (const channel of [
+      ...previous.channels,
+      ...(previous.archivedChannels ?? []),
+    ]) {
+      if (!channel.isMember || memberIds.has(channel.id)) continue;
+      this.mergedBootstrapCache = undefined;
+      this.searchCache.clear();
+      this.channels.delete(channel.id);
+      this.notifyChannel(channel.id);
+
+      if (this.pins.delete(channel.id)) this.notifyPins(channel.id);
+
+      for (const [root, thread] of this.threads) {
+        if (thread.channelId !== channel.id) continue;
+        this.threads.delete(root);
+        this.notifyThread(root);
+      }
+    }
+  }
+
+  private hasLostAccess(channelId: string): boolean {
+    return (
+      this.serverBootstrap !== null &&
+      !this.getDerivedIndexes().channelsById.get(channelId)?.isMember
+    );
+  }
+
   syncFromResource(
     data: TeamChatBootstrap | undefined,
     isRefreshing: boolean,
@@ -812,10 +857,13 @@ export class ChatStore {
     let shouldNotifyBootstrap = false;
 
     if (dataChanged && data !== undefined) {
-      this.serverBootstrap = data;
+      this.installBootstrap(data);
       shouldNotifyBootstrap = true;
 
-      if (data.initialChannelMessages) {
+      if (
+        data.initialChannelMessages &&
+        !this.hasLostAccess(data.initialChannelMessages.channelId)
+      ) {
         const init = data.initialChannelMessages;
         const existing = this.channels.get(init.channelId);
 
@@ -858,7 +906,7 @@ export class ChatStore {
 
   patchBootstrap(patch: BootstrapPatch): void {
     if (this.serverBootstrap === null) return;
-    this.serverBootstrap = patch(this.serverBootstrap);
+    this.installBootstrap(patch(this.serverBootstrap));
     this.notifyBootstrap();
   }
 
@@ -896,7 +944,7 @@ export class ChatStore {
           const entry = this.txs.find((item) => item.id === id);
 
           if (entry && this.serverBootstrap !== null) {
-            this.serverBootstrap = entry.patch(this.serverBootstrap);
+            this.installBootstrap(entry.patch(this.serverBootstrap));
             this.txs = this.txs.filter((item) => item.id !== id);
             this.notifyBootstrap();
           }
@@ -1141,6 +1189,8 @@ export class ChatStore {
           hasMore: boolean;
         };
 
+        if (this.hasLostAccess(channelId)) return;
+
         const muts = this.channelInFlightMutations.get(channelId) ?? 0;
         const curGen = this.channelMutationGen.get(channelId) ?? 0;
 
@@ -1343,6 +1393,8 @@ export class ChatStore {
         messages: MessageSummary[];
         hasMore: boolean;
       };
+
+      if (this.hasLostAccess(channelId)) return;
 
       this.setChannelState(channelId, (prev) => {
         const existingIds = new Set(prev.messages.map((m) => m.id));
@@ -1968,6 +2020,8 @@ export class ChatStore {
       }>
     )
       .then((res) => {
+        if (this.hasLostAccess(channelId)) return;
+
         this.pins.set(channelId, {
           channelId,
           messages: res.messages,
@@ -1978,6 +2032,8 @@ export class ChatStore {
         this.notifyPins(channelId);
       })
       .catch((err: unknown) => {
+        if (this.hasLostAccess(channelId)) return;
+
         this.pins.set(channelId, {
           channelId,
           messages: existing?.messages ?? [],
@@ -2108,6 +2164,8 @@ export class ChatStore {
           channelName: string;
           channelKind: ChannelKind;
         };
+
+        if (this.hasLostAccess(res.channelId)) return;
 
         const muts = this.threadInFlightMutations.get(rootMessageId) ?? 0;
         const curGen = this.threadMutationGen.get(rootMessageId) ?? 0;
@@ -2524,7 +2582,7 @@ export class ChatStore {
       if (args.channelId && entry.channelId !== args.channelId) continue;
       const ch = channelsById.get(entry.channelId);
 
-      if (!args.includeArchived && ch?.archivedAt) continue;
+      if (!ch?.isMember || (!args.includeArchived && ch.archivedAt)) continue;
 
       for (const msg of entry.messages) {
         if (msg.deletedAt !== null) continue;
@@ -2569,10 +2627,17 @@ export class ChatStore {
   }
 
   getCachedSearchResults(key: string): SearchResultItem[] | undefined {
-    return this.searchCache.get(key);
+    const results = this.searchCache.get(key);
+
+    return results?.some((item) => this.hasLostAccess(item.message.channelId))
+      ? undefined
+      : results;
   }
 
   setCachedSearchResults(key: string, results: SearchResultItem[]): void {
+    if (results.some((item) => this.hasLostAccess(item.message.channelId)))
+      return;
+
     if (this.searchCache.size >= 40) {
       const oldest = this.searchCache.keys().next().value;
 

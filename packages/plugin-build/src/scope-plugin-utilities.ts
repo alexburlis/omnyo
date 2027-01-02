@@ -80,11 +80,17 @@ function scopeStatements(css: string, scope: string): string {
       const nestedSibling = hasNestedSiblingRule(statement.body);
       const originalSelectors = splitSelectorList(prelude);
 
-      const selectors = originalSelectors.flatMap((selector) =>
-        nestedSibling || hasSiblingCombinator(selector)
-          ? [`${scope} ${selector}`]
-          : [`${scope} ${selector}`, `${scope}${selector}`],
-      );
+      const selectors = originalSelectors.flatMap((selector) => {
+        const host =
+          /^\[[\w-]+\]\s+(?:[~+>]\s+)?(?=\.\\\[)/u.exec(selector)?.[0] ?? "";
+
+        const target = selector.slice(host.length);
+        const descendant = host + scope + " " + target;
+
+        return nestedSibling || hasSiblingCombinator(target)
+          ? [descendant]
+          : [descendant, host + scope + target];
+      });
 
       return (
         originalSelectors.length === 1 ? selectors : [selectors.join(",")]

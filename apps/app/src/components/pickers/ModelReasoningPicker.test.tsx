@@ -894,6 +894,51 @@ describe("ModelReasoningPicker", () => {
     expect(onSelectionChange).not.toHaveBeenCalled();
   });
 
+  it("dismisses only the sign-in dialog and returns to the unchanged model picker", async () => {
+    const host = makeHost({ name: "Worker" });
+    const providerId = "acp-antigravity";
+
+    const { queryClient, onSelectionChange } = renderPicker({
+      selectedProviderId: providerId,
+      providerRouting: { hostId: host.id },
+      pickerProviderOptions: [{ value: providerId, label: "Antigravity" }],
+      favorites: [favoriteOf("gemini-4-neon", "high", "default", providerId)],
+      modelOptions: [],
+      modelLoadError: { providerId, code: "auth_required", detail: null },
+      compact: true,
+    });
+
+    queryClient.setQueryData(hostsQueryKey(false), [host]);
+    const login = vi.mocked(sdk.hosts.antigravityLogin);
+    login
+      .mockResolvedValueOnce({
+        status: "challenge",
+        url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture",
+      })
+      .mockResolvedValueOnce({ status: "cancelled" });
+    openFavorites();
+
+    const trigger = await screen.findByRole("button", {
+      name: "Sign in to Antigravity on Worker",
+    });
+
+    act(() => trigger.focus());
+    fireEvent.click(trigger);
+    const input = await screen.findByLabelText("Antigravity sign-in code");
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Antigravity sign-in code")).toBeNull(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Sign in to Antigravity on Worker" }),
+    ).toBe(trigger);
+    expect(login.mock.calls.map(([args]) => args.request.action)).toEqual([
+      "start",
+      "cancel",
+    ]);
+    expect(onSelectionChange).not.toHaveBeenCalled();
+  });
+
   it("recovers a signed-out sibling in place on the environment's host, preserving the current selection", async () => {
     const host = makeHost({ id: "worker", name: "Worker" });
     const environment = makeEnvironment({ hostId: host.id });
@@ -971,6 +1016,11 @@ describe("ModelReasoningPicker", () => {
     fireEvent.change(search, { target: { value: "" } });
     fireEvent.click(action()!);
     const input = await screen.findByLabelText("Antigravity sign-in code");
+    expect(
+      screen
+        .getByRole("dialog", { name: "Sign in to Antigravity" })
+        .contains(input),
+    ).toBe(true);
     const attemptId = login.mock.calls[0]![0].request.attemptId;
     expect(login).toHaveBeenCalledExactlyOnceWith({
       hostId: host.id,

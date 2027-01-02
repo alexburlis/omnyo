@@ -233,22 +233,3 @@ export function partitionCachedDispatchReadinessQueryKeys({
 
   return { active, inactiveFetching, inactiveIdle };
 }
-
-export function getCachedDispatchReadinessQueryKeys({
-  queryClient,
-  pluginId,
-  includeAll,
-}: {
-  queryClient: QueryClient;
-  pluginId: string | null;
-  includeAll: boolean;
-}): QueryKey[] {
-  const { active, inactiveFetching, inactiveIdle } =
-    partitionCachedDispatchReadinessQueryKeys({
-      queryClient,
-      pluginId,
-      includeAll,
-    });
-
-  return [...active, ...inactiveFetching, ...inactiveIdle];
-}

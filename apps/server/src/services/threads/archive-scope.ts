@@ -1,3 +1,10 @@
+import {
+  actionProof,
+  correction,
+  coversRequest,
+  dropped,
+  type ArchiveEvent,
+} from "./archive-proof.js";
 import { sql } from "drizzle-orm";
 import { events, type DbConnection } from "@omnyo/db";
 import type { ThreadWorkAssessment, ThreadWorkSummary } from "@omnyo/domain";
@@ -32,22 +39,39 @@ export function archiveRequestContext(db: DbConnection, threadId: string) {
   try {
     const requests = ownerRequests(db, threadId);
 
-    if (!requests.length) return [];
+    if (requests.length < 2 || requests.length > 64) return [];
+    let left = Math.min(2048, 1200 + 160 * (requests.length - 1));
 
-    return requests.map(({ seq, text }, index) => ({
-      seq,
-      text: text.slice(0, index === 0 ? 1200 : 160),
-      truncated: text.length > (index === 0 ? 1200 : 160),
-    }));
+    return requests.slice(0, -1).map(({ seq, text }) => {
+      const size = JSON.stringify(text).length;
+
+      if (size > left) return [seq];
+      left -= size;
+
+      return [seq, text];
+    });
   } catch {
     return [];
   }
 }
 
-function validCommand(db: DbConnection, threadId: string, seq: number) {
-  return !!db.get(sql`SELECT 1 FROM ${events} WHERE thread_id=${threadId} AND sequence=${seq}
- AND type='item/completed' AND json_extract(data,'$.item.type')='commandExecution'
- AND json_extract(data,'$.item.status')='completed' AND json_extract(data,'$.item.exitCode')=0`);
+function evidenceEvents(db: DbConnection, threadId: string, before: number) {
+  return db.all<ArchiveEvent>(sql`
+    SELECT sequence AS seq, json_extract(data,'$.item.type') AS type,
+      CASE WHEN length(json_extract(data,'$.item.command'))<=512 THEN json_extract(data,'$.item.command') END AS command,
+      CASE WHEN length(json_extract(data,'$.item.aggregatedOutput'))<=512
+        THEN json_extract(data,'$.item.aggregatedOutput') END AS output,
+      CASE WHEN json_extract(data,'$.item.type')='fileChange'
+        THEN (SELECT group_concat(json_extract(change.value,'$.path'),char(10))
+          FROM json_each(e.data,'$.item.changes') change) END AS paths,
+      (json_extract(data,'$.item.status')='completed' AND
+        CASE json_extract(data,'$.item.type')
+          WHEN 'fileChange' THEN json_array_length(data,'$.item.changes')>0 AND json_extract(data,'$.item.error') IS NULL
+          ELSE json_extract(data,'$.item.exitCode')=0 END) AS ok
+    FROM ${events} e WHERE thread_id=${threadId} AND sequence<${before}
+    AND type='item/completed' AND json_extract(data,'$.item.type') IN ('commandExecution','fileChange')
+    AND json_extract(data,'$.item.parentToolCallId') IS NULL
+    ORDER BY sequence DESC LIMIT 256`);
 }
 
 export function checkArchiveScope(
@@ -68,8 +92,18 @@ export function checkArchiveScope(
   const seen = new Set<string>();
   let requests: ReturnType<typeof ownerRequests>;
 
+  let events: ArchiveEvent[];
+
   try {
     requests = ownerRequests(db, threadId);
+
+    if (!requests.length || requests.length > 64)
+      return { tasks: previous, covered: false };
+    events = assessment.objective?.commitments?.some(
+      (t) => t.status === "verified",
+    )
+      ? evidenceEvents(db, threadId, assessment.sourceSeq ?? 0)
+      : [];
   } catch {
     return { tasks: previous, covered: false };
   }
@@ -77,12 +111,16 @@ export function checkArchiveScope(
   const messages = new Map(requests.map(({ seq, text }) => [seq, text]));
   const latest = requests.at(-1)?.seq ?? 0;
 
-  let covered =
-    latest > 0 && requests.length <= 64 && assessment.sourceSeq !== null;
+  const corrected = requests.reduce(
+    (seq, r) => (correction.test(r.text) ? r.seq : seq),
+    0,
+  );
+
+  let covered = assessment.sourceSeq !== null;
 
   for (const entry of assessment.objective?.commitments ?? []) {
     const requestSeq = entry.requestSeq || latest;
-    const referenceSeq = entry.referenceSeq === 0 ? latest : entry.referenceSeq;
+    let referenceSeq = entry.referenceSeq === 0 ? latest : entry.referenceSeq;
     const key = JSON.stringify([requestSeq, entry.task]);
 
     if (!messages.has(requestSeq) || seen.has(key)) {
@@ -92,21 +130,32 @@ export function checkArchiveScope(
 
     seen.add(key);
     prior.delete(key);
-    const proof = entry.evidence;
+    const proof = entry.evidence.trim();
+    let valid = false;
 
-    const valid =
-      !!proof &&
-      requestSeq < (assessment.sourceSeq ?? 0) &&
-      (entry.status === "verified"
-        ? referenceSeq === null ||
-          (referenceSeq > requestSeq &&
-            referenceSeq < (assessment.sourceSeq ?? 0) &&
-            validCommand(db, threadId, referenceSeq))
-        : entry.status === "cancelled" &&
-          referenceSeq !== null &&
-          referenceSeq > requestSeq &&
-          referenceSeq < (assessment.sourceSeq ?? 0) &&
-          messages.get(referenceSeq)?.includes(proof));
+    if (proof && requestSeq < (assessment.sourceSeq ?? 0)) {
+      if (entry.status === "verified") {
+        const linked = actionProof(
+          events,
+          messages.get(requestSeq) ?? "",
+          { ...entry, requestSeq, referenceSeq },
+          Math.max(requestSeq, corrected),
+        );
+
+        if (linked !== false) {
+          referenceSeq = linked;
+          valid = true;
+        }
+      } else if (
+        entry.status === "cancelled" &&
+        referenceSeq !== null &&
+        referenceSeq > requestSeq &&
+        referenceSeq >= corrected &&
+        referenceSeq < (assessment.sourceSeq ?? 0)
+      ) {
+        valid = dropped(messages.get(referenceSeq) ?? "", proof, entry.task);
+      }
+    }
 
     if (!valid) covered = false;
     tasks.push({
@@ -119,7 +168,15 @@ export function checkArchiveScope(
 
   if (
     prior.size ||
-    requests.some(({ seq }) => !tasks.some((item) => item.requestSeq === seq))
+    requests.some(
+      ({ seq, text }) =>
+        !coversRequest(
+          text,
+          tasks.filter((item) => item.requestSeq === seq),
+          tasks,
+          seq,
+        ),
+    )
   )
     covered = false;
 

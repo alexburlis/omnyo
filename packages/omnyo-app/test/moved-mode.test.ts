@@ -299,6 +299,76 @@ function createImportFile(kind: ServerImportFile["kind"]): ServerImportFile {
 }
 
 describe("omnyo-app initial daemon startup", () => {
+  it.each(["markers", "runtime", "daemon"] as const)(
+    "does not start a child after shutdown while awaiting %s",
+    async (phase) => {
+      const processes: ManagedFullStackProcesses = {
+        serverRun: null,
+        daemonRun: null,
+      };
+
+      const server = new FakeManagedProcessRun("server");
+      let stopping = false;
+      const startDaemon = vi.fn(unexpectedStart);
+
+      const startServer = vi.fn(async () => {
+        processes.serverRun = server;
+
+        return server;
+      });
+
+      const result = await superviseOmnyoAppStart({
+        context: createTestStartContext(),
+        processes,
+        delayMilliseconds: async () => {},
+        findMachineService: async () => null,
+        isShutdownRequested: () => stopping,
+        prepareFullStack: async () => {
+          stopping = phase === "runtime";
+
+          return {
+            startServer,
+            prepareDaemon: async () => {
+              stopping = true;
+              await terminateManagedFullStackProcesses({
+                processes,
+                signal: "SIGTERM",
+              });
+
+              return startDaemon;
+            },
+          };
+        },
+        readServerMoveMarkers: async () => ({
+          movedFile: null,
+          pendingMoveImport: false,
+        }),
+        readServerMovedFile: async () => {
+          stopping = phase === "markers";
+
+          return null;
+        },
+        serverBindHost: "127.0.0.1",
+        serverListenerUrl: "http://127.0.0.1:39886",
+        shutdown: async () => {
+          throw new Error("shutdown already requested");
+        },
+        startMovedDaemon: unexpectedStart,
+        startMovedResponder: async () => {
+          throw new Error("unexpected move");
+        },
+        waitForMarkerPoll: async () => {},
+      });
+
+      expect(result).toBe("shutdown");
+      expect(startServer).toHaveBeenCalledTimes(phase === "daemon" ? 1 : 0);
+      expect(startDaemon).not.toHaveBeenCalled();
+      expect(server.terminationSignals).toEqual(
+        phase === "daemon" ? ["SIGTERM"] : [],
+      );
+    },
+  );
+
   it.each(["recovery", "shutdown", "server-exit"] as const)(
     "handles initial daemon %s without stopping a healthy server",
     async (outcome) => {
@@ -471,7 +541,11 @@ describe("omnyo-app start after the server moved", () => {
         },
         startMovedDaemon: async (file) => {
           movedDaemonFiles.push(file);
-          const run = new FakeManagedProcessRun("daemon");
+
+          const run = Object.assign(new FakeManagedProcessRun("daemon"), {
+            serverUrl: "https://current.example.com",
+          });
+
           daemonRuns.push(run);
           processes.daemonRun = run;
 
@@ -503,6 +577,7 @@ describe("omnyo-app start after the server moved", () => {
     });
     expect(responders.closes).toBe(1);
     expect(output.split(MOVED_NOTICE)).toHaveLength(2);
+    expect(output).toContain("https://current.example.com");
     expect(daemonRuns[1]?.terminationSignals).toEqual(["SIGINT"]);
   });
 
@@ -898,6 +973,59 @@ describe("omnyo-app start after the server moved", () => {
       "https://omnyo.example.com/desk",
     );
   });
+
+  it.each(["delay", "readiness", "late-move", "shutdown"] as const)(
+    "rechecks the server when daemon recovery races with %s",
+    async (phase) => {
+      const serverRun = new FakeManagedProcessRun("server");
+      const daemonRun = new FakeManagedProcessRun("daemon");
+      const processes: ManagedFullStackProcesses = { serverRun, daemonRun };
+      const moved = createMovedFile({});
+      let stop = false;
+      let attempts = 0;
+      let delays = 0;
+
+      const handoff = vi.fn(
+        async (): Promise<FullStackSupervisionResult> => "shutdown",
+      );
+
+      const healthy = vi.fn(async () => true);
+      daemonRun.exitWith({ code: 1, signal: null });
+
+      const result = await superviseFullStackProcesses({
+        context: createTestStartContext(),
+        processes,
+        isHealthyServerAnswering: healthy,
+        delayMilliseconds: async () => {
+          if (++delays > 1)
+            throw new Error("retried daemon against an exited server");
+
+          if (phase === "delay") serverRun.exitWith({ code: 1, signal: null });
+
+          if (phase === "shutdown") stop = true;
+        },
+        isShutdownRequested: () => stop,
+        readServerMovedFile: async () =>
+          phase === "late-move" && !serverRun.running ? moved : null,
+        onServerMoved: handoff,
+        startDaemon: async () => {
+          attempts++;
+          serverRun.exitWith({ code: 1, signal: null });
+          throw new Error("server exited before daemon was ready");
+        },
+        startServer: unexpectedStart,
+      });
+
+      expect(attempts).toBe(phase === "delay" || phase === "shutdown" ? 0 : 1);
+      expect(delays).toBe(1);
+      expect(handoff).toHaveBeenCalledTimes(phase === "late-move" ? 1 : 0);
+
+      if (phase === "late-move") expect(handoff).toHaveBeenCalledWith(moved);
+      const takeover = phase === "delay" || phase === "readiness";
+      expect(result).toBe(takeover ? "stopped" : "shutdown");
+      expect(healthy).toHaveBeenCalledTimes(takeover ? 1 : 0);
+    },
+  );
 
   it("hands over to moved mode instead of restarting the server when the lock appears", async () => {
     let movedFile: ServerMovedFile | null = null;

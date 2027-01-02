@@ -1,6 +1,7 @@
 import type { PluginRequestError } from "@omnyo/plugin-sdk";
 import type { ErrorDiagnosticContext } from "@omnyo/process-utils/error-reporting-privacy";
 import { redactCredentialText } from "@omnyo/domain";
+import { isSplitModuleFetchFailure } from "./split-load";
 import { createRandomUuid } from "./random-uuid";
 
 export const PLUGIN_READ_DEADLINE_MS = 5_000;
@@ -9,6 +10,7 @@ export async function boundedFrontendRead<T>(
   request: Promise<T>,
   operation: string,
   deadlineMs = PLUGIN_READ_DEADLINE_MS,
+  timeoutError: (message: string) => Error = (message) => new Error(message),
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -20,7 +22,7 @@ export async function boundedFrontendRead<T>(
           () =>
             reject(
               Object.assign(
-                new Error(
+                timeoutError(
                   `${operation} timed out after ${deadlineMs / 1000} seconds.`,
                 ),
                 { code: "timeout" },
@@ -73,6 +75,8 @@ function failureClass(stage: Stage, status: number | null, code: unknown) {
 
   if (status !== null && status >= 500) return "upstream-unavailable";
 
+  if (code === "body_read_failed") return "connection";
+
   if (
     code === "invalid_json" ||
     code === "invalid_output" ||
@@ -117,10 +121,7 @@ export function identifyPluginError(
   operation: string,
   cause: unknown,
   fallbackStage: Stage,
-  reporting?:
-    | "handled-disconnect"
-    | "private-bot-status"
-    | { reportedErrorId: string },
+  reporting?: "handled-disconnect" | "private-bot-status",
 ): PluginRequestError {
   const original =
     cause instanceof Error
@@ -147,10 +148,14 @@ export function identifyPluginError(
 
   const code: unknown = Reflect.get(original, "code");
 
-  const errorId =
-    typeof reporting === "object"
-      ? reporting.reportedErrorId
-      : createRandomUuid().replaceAll("-", "");
+  const errorId = createRandomUuid().replaceAll("-", "");
+
+  const category = failureClass(stage, status, code);
+
+  const chunkLoadFailed =
+    stage === "frontend" &&
+    category === "internal" &&
+    isSplitModuleFetchFailure(original);
 
   const detail = redactCredentialText(
     original.message + validationDetail(original),
@@ -180,7 +185,6 @@ export function identifyPluginError(
   });
 
   identified.add(failure);
-  const category = failureClass(stage, status, code);
 
   if (
     reporting === "handled-disconnect" &&
@@ -190,7 +194,7 @@ export function identifyPluginError(
   )
     return failure;
 
-  if (!reporter || typeof reporting === "object") return failure;
+  if (!reporter) return failure;
 
   if (
     reporting === "private-bot-status" &&
@@ -213,7 +217,8 @@ export function identifyPluginError(
       stage === "response" && code === "invalid_json"
         ? "decode"
         : diagnosticStages[stage],
-    failureClass: category,
+    failureClass: chunkLoadFailed ? "connection" : category,
+    ...(chunkLoadFailed && { failureCode: "web_chunk_load_failed" }),
     ...(status === null ? {} : { status }),
   });
 

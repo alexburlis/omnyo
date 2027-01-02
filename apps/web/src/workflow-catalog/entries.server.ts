@@ -11,6 +11,17 @@ import sentryAutoSolvePreviewImage from "./sentry-auto-solve-preview.png?inline"
 import { weeklyContentFeedPreview } from "./weekly-content-feed-preview";
 import previewImage from "./weekly-content-feed-preview.png?inline";
 
+const defaultDailyLimit: unknown = JSON.parse(sentryAutoSolveWorkflow)
+  ?.initialContext?.dailyLimit;
+
+if (
+  typeof defaultDailyLimit !== "number" ||
+  !Number.isInteger(defaultDailyLimit) ||
+  defaultDailyLimit < 1
+) {
+  throw new Error("Missing Sentry Auto-Solve daily limit");
+}
+
 export const workflowEntries: readonly CatalogEntry[] = [
   {
     state: "published",
@@ -59,6 +70,7 @@ export const workflowEntries: readonly CatalogEntry[] = [
         "Replicated fix, independent review, configurable PR or auto-merge, and Sentry issue triage",
       workflowKind: "state-machine",
       stateMachineTemplate: "sentry-auto-solve",
+      defaultDailyLimit,
       compatibility: {
         platform: "Omnyo for Mac",
         minimumVersion: "0.46.24",

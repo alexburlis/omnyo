@@ -435,7 +435,11 @@ describe("ConversationMessageContent long user messages", () => {
     title: "Should stay code",
   });
 
-  function renderLongUserMessage(text: string) {
+  function renderLongUserMessage(
+    text: string,
+    mentions: PromptTextMention[] = [],
+    browserAnnotations?: { itemId: string; comment: string }[],
+  ) {
     return render(
       <MemoryRouter>
         <RouteNavigationProvider>
@@ -451,7 +455,8 @@ describe("ConversationMessageContent long user messages", () => {
               turnId={null}
               attachments={null}
               initiator="user"
-              mentions={[]}
+              mentions={mentions}
+              browserAnnotations={browserAnnotations}
               senderThreadId={null}
               senderThreadTitle={null}
               senderIsPluginSideChat={false}
@@ -471,6 +476,48 @@ describe("ConversationMessageContent long user messages", () => {
       </MemoryRouter>,
     );
   }
+
+  it("folds a batch of trailing pins into one accessible list of plain-text comments", () => {
+    let text = "Please fix these. ";
+    const mentions: PromptTextMention[] = [];
+
+    const notes = Array.from({ length: 47 }, (_, i) => {
+      const label = String(i + 1) + ". button";
+      const itemId = "annotation:r" + i;
+      const start = text.length;
+      text += "@" + label + " ";
+      mentions.push({
+        start,
+        end: text.length - 1,
+        resource: {
+          kind: "plugin",
+          pluginId: "agent-annotations",
+          label,
+          itemId,
+        },
+      });
+
+      return { itemId, comment: "Change " + i + "\n<b>literal</b>" };
+    });
+
+    const { container } = renderLongUserMessage(text, mentions, notes);
+
+    const toggle = screen.getByRole("button", {
+      name: "47 browser annotations",
+    });
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(container.textContent).toContain("Please fix these.");
+    expect(container.textContent).not.toContain("47. button");
+    fireEvent.click(toggle);
+    expect(screen.getAllByRole("listitem")).toHaveLength(47);
+    expect(screen.getAllByRole("listitem").at(-1)?.textContent).toContain(
+      "47. buttonChange 46\n<b>literal</b>",
+    );
+    expect(container.querySelector("b")).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("list")).toBeNull();
+  });
 
   it("renders the complete message after expanding a capped preview", () => {
     const hiddenTail = "FULL_MESSAGE_TAIL";

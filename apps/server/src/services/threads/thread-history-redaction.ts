@@ -16,7 +16,6 @@ import {
 } from "@omnyo/domain";
 import { ApiError } from "../../errors.js";
 import { parseStoredEvent } from "./thread-data.js";
-import type { TimelineRow } from "@omnyo/server-contract";
 
 export function historyRedactionLimitError(): ApiError {
   return new ApiError(
@@ -126,56 +125,6 @@ export function redactThreadHistory<T extends object>(
       loadThreadHistoryCredentialValues(db, threadId),
       options,
     );
-  } catch (error) {
-    if (error instanceof CredentialRedactionError)
-      throw historyRedactionLimitError();
-    throw error;
-  }
-}
-
-export function redactThreadHistoryTimelineRows(
-  db: DbConnection,
-  threadId: string,
-  rows: readonly TimelineRow[],
-): TimelineRow[] {
-  const values = loadThreadHistoryCredentialValues(db, threadId);
-
-  const visit = (row: TimelineRow, depth: number): TimelineRow => {
-    if (depth > 64) throw historyRedactionLimitError();
-
-    if (row.kind === "turn" && row.children !== null) {
-      const { children, ...envelope } = row;
-
-      return {
-        ...redactCredentialPayload(envelope, values, {
-          invalidJsonText: "withhold",
-        }),
-        children: children.map((child) => visit(child, depth + 2)),
-      };
-    }
-
-    if (
-      row.kind === "work" &&
-      row.workKind === "delegation" &&
-      row.childRows !== null
-    ) {
-      const { childRows, ...envelope } = row;
-
-      return {
-        ...redactCredentialPayload(envelope, values, {
-          invalidJsonText: "withhold",
-        }),
-        childRows: childRows.map((child) => visit(child, depth + 2)),
-      };
-    }
-
-    return redactCredentialPayload(row, values, {
-      invalidJsonText: "withhold",
-    });
-  };
-
-  try {
-    return rows.map((row) => visit(row, 0));
   } catch (error) {
     if (error instanceof CredentialRedactionError)
       throw historyRedactionLimitError();

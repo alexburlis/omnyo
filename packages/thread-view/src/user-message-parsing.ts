@@ -16,6 +16,7 @@ import type {
 import { messageId } from "./format-helpers.js";
 import { assertNever } from "@omnyo/domain/core-ui";
 import { eventProjectionMessageTurnScopeFields } from "./message-scope.js";
+import { attachBrowserAnnotations } from "./browser-annotations.js";
 import { parseAgentMessageEnvelope } from "./agent-message-envelope.js";
 
 export function parsePromptInput(
@@ -404,6 +405,8 @@ function buildClientUserMessagesForInputGroups({
       }),
     );
   }
+
+  attachBrowserAnnotations(messages, groups);
 
   return messages;
 }

@@ -268,7 +268,7 @@ export const THREAD_TIMELINE_EVENT_DATA_BYTE_LIMIT =
 
 export const TIMELINE_TURN_DETAILS_PAGE_LEAF_LIMIT = 200;
 
-export const TIMELINE_TURN_DETAILS_PAGE_BYTE_LIMIT = 1024 * 1024;
+const TIMELINE_TURN_DETAILS_PAGE_BYTE_LIMIT = 1024 * 1024;
 
 type ThreadTimelineBuildProfileStage =
   | "event-query"
@@ -308,13 +308,13 @@ export interface ThreadTimelineBuildProfile {
   totalDurationMs: number;
 }
 
-export interface BuildThreadTimelineInternalResult {
+interface BuildThreadTimelineInternalResult {
   expiresAt: number | null;
   profile: ThreadTimelineBuildProfile;
   response: ThreadTimelineResponse;
 }
 
-export function timelineSurfaceKey(
+function timelineSurfaceKey(
   thread: Thread,
   options: BuildThreadTimelineOptions,
   workspaceRoot: string | null,
@@ -3193,19 +3193,6 @@ export function buildThreadConversationOutlineProjectionKey(
       ]),
     )
     .digest("hex");
-}
-
-export function buildConversationOutlineCheckpointKey(
-  thread: Thread,
-  options: BuildThreadConversationOutlineOptions,
-): string {
-  return JSON.stringify([
-    CONVERSATION_OUTLINE_PROJECTION_VERSION,
-    thread.providerId,
-    options.providerDisplayName ?? null,
-    options.completedTurnDisplay,
-    options.includeClearedContextHistory,
-  ]);
 }
 
 export function loadThreadConversationOutline(

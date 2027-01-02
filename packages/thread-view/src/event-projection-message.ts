@@ -22,7 +22,10 @@ import type {
   ThreadTurnInitiator,
   WorkflowProgressSnapshot,
 } from "@omnyo/domain";
-import type { TimelineConversationAttachments } from "@omnyo/server-contract";
+import type {
+  TimelineConversationAttachments,
+  TimelineUserConversationRow,
+} from "@omnyo/server-contract";
 import type { EventProjection } from "./event-projection.js";
 
 const eventProjectionMessageStatusValues = [
@@ -123,6 +126,7 @@ export interface EventProjectionUserMessage extends EventProjectionMessageBase {
   turnRequest: EventProjectionTurnRequest;
   text: string;
   mentions: PromptTextMention[];
+  browserAnnotations?: TimelineUserConversationRow["browserAnnotations"];
   attachments?: {
     webImages: number;
     localImages: number;

@@ -58,6 +58,7 @@ describe("loadOneBundle", () => {
       pluginId: "broken",
       status: "failed",
       error: "SyntaxError: unexpected token",
+      cause: expect.any(Error),
     });
     expect(fine).toEqual({
       pluginId: "fine",
@@ -66,6 +67,29 @@ describe("loadOneBundle", () => {
     });
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("[plugin:broken] frontend bundle failed to load"),
+    );
+  });
+
+  it("gives stackless module fetch errors a local stack without mutating them", async () => {
+    const cause = new TypeError("Failed to fetch dynamically imported module");
+    cause.stack = cause.toString();
+
+    const broken = await loadOneBundle(candidate("broken"), {
+      importModule: async () => {
+        throw cause;
+      },
+      warn: vi.fn(),
+    });
+
+    expect(broken).toEqual({
+      pluginId: "broken",
+      status: "failed",
+      error: cause.message,
+      cause: expect.any(TypeError),
+    });
+    expect(cause.stack).toBe(cause.toString());
+    expect(broken.status === "failed" && broken.cause?.stack).toContain(
+      "loadOneBundle",
     );
   });
 

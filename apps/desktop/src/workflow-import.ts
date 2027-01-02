@@ -115,7 +115,7 @@ export class WorkflowImportQueue {
   }
 }
 
-export function workflowImportDestination(serverUrl: string): string {
+function workflowPanelUrl(serverUrl: string, panel: string): string {
   const url = new URL(serverUrl);
 
   if (
@@ -124,9 +124,47 @@ export function workflowImportDestination(serverUrl: string): string {
     url.password
   )
     throw new Error("Expected a connected coordinator.");
-  url.pathname = `${url.pathname.replace(/\/$/, "")}/plugins/automations/automations/import`;
+  url.pathname = `${url.pathname.replace(/\/$/, "")}/plugins/${panel}`;
   url.search = "";
   url.hash = "";
 
   return url.href;
+}
+
+export function workflowImportDestination(serverUrl: string): string {
+  return workflowPanelUrl(serverUrl, "automations/automations/import");
+}
+
+/** A deep link may select a built-in template for review. It cannot create or start a machine. */
+export class StateMachineTemplateSelection {
+  private pending = false;
+
+  accept(link: string): boolean {
+    if (link !== "omnyo://state-machines/new/sentry-auto-solve") return false;
+    this.pending = true;
+
+    return true;
+  }
+
+  async open(
+    serverUrl: string,
+    load: (url: string) => Promise<void>,
+  ): Promise<boolean> {
+    if (!this.pending) return false;
+    this.pending = false;
+
+    try {
+      await load(
+        workflowPanelUrl(
+          serverUrl,
+          "state-machines/machines/new/sentry-auto-solve",
+        ),
+      );
+
+      return true;
+    } catch (error) {
+      this.pending = true;
+      throw error;
+    }
+  }
 }

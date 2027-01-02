@@ -14,13 +14,9 @@ import { hasThreadId } from "@/lib/thread-id";
 
 export const resizingSecondaryPanelIdAtom = atom<string | null>(null);
 
-export const threadSecondaryPanelResizingAtom = atom(
-  (get) => get(resizingSecondaryPanelIdAtom) !== null,
-);
-
 let nextSecondaryPanelDragCommitSequence = 0;
 
-export interface SecondaryPanelDragCommit {
+interface SecondaryPanelDragCommit {
   panelId: string;
   widthPercent: number;
   sequence: number;

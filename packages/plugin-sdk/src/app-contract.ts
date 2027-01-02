@@ -15,6 +15,7 @@ import type {
   ComponentType,
   CSSProperties,
   PointerEvent as ReactPointerEvent,
+  ReactElement,
   ReactNode,
 } from "react";
 import type {
@@ -101,6 +102,13 @@ export interface PluginSettingsSectionProps {
     autoStart: boolean;
     onSuccess: () => void;
     onCancel: () => void;
+  }>;
+  /** Use the app-owned dialog to choose personal machines and handle approvals. */
+  experimental_AntigravityAccountDialog?: ComponentType<{
+    machines: readonly { id: string; name: string }[];
+    trigger: ReactElement;
+    onOpenChange: (open: boolean) => void;
+    onSignedIn: (hostId: string) => void;
   }>;
 }
 
@@ -395,6 +403,8 @@ export interface ExperimentalPluginBrowserPage {
    * with `api.postMessage(data)`. Returns the unsubscribe function.
    */
   onMessage(listener: (data: JsonValue) => void): () => void;
+  /** Check recent accepted mention IDs for this plugin and chat after a toolbar remount. Renderer memory only. */
+  experimental_wasMentionSubmitted?(provider: string, id: string): boolean;
   /** Capture this bound desktop tab through its existing native owner. */
   experimental_capture?(): Promise<{
     base64: string;
