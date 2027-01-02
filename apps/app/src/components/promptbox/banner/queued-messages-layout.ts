@@ -7,13 +7,6 @@ export const QUEUED_MESSAGES_ROW_HEIGHT = 33;
 
 const TRAY_VISIBLE_ROWS = 4;
 
-const TRAY_OVERFLOW_PEEK_HEIGHT = 16;
-
-const TRAY_MAX_HEIGHT =
-  TRAY_CHROME_HEIGHT +
-  TRAY_VISIBLE_ROWS * QUEUED_MESSAGES_ROW_HEIGHT +
-  TRAY_OVERFLOW_PEEK_HEIGHT;
-
 const TRAILING_BOUNDARY_HEIGHT = 12;
 
 const SECOND_LINE_HEIGHT = 16;
@@ -80,32 +73,28 @@ export function getQueuedMessagesDrawerHeight({
   queuedMessages: readonly ThreadQueuedMessage[];
   processingMessageId: string | null;
 }): number {
-  const rowsHeight =
-    queuedMessages.length === 0
-      ? QUEUED_MESSAGES_ROW_HEIGHT
-      : queuedMessages.reduce(
-          (total, queuedMessage) =>
-            total +
-            getQueuedMessageRowHeight(queuedMessage, processingMessageId),
-          0,
-        );
+  if (!queuedMessages.length) return QUEUED_MESSAGES_COLLAPSED_HEIGHT;
 
-  return Math.min(
-    TRAY_MAX_HEIGHT,
-    TRAY_CHROME_HEIGHT +
-      rowsHeight +
-      (queuedMessagesEndOnGroupBoundary(queuedMessages)
-        ? TRAILING_BOUNDARY_HEIGHT
-        : 0),
+  const visible = queuedMessages.slice(0, TRAY_VISIBLE_ROWS);
+
+  const height = visible.reduce(
+    (total, message) =>
+      total + getQueuedMessageRowHeight(message, processingMessageId),
+    TRAY_CHROME_HEIGHT,
   );
+
+  return visible.length === queuedMessages.length &&
+    queuedMessagesEndOnGroupBoundary(visible)
+    ? height + TRAILING_BOUNDARY_HEIGHT
+    : height;
 }
 
 export function getPendingQueuedMessagesDrawerHeight(
   queuedMessageCount: number,
 ): number {
-  return Math.min(
-    TRAY_MAX_HEIGHT,
+  return (
     TRAY_CHROME_HEIGHT +
-      Math.max(1, queuedMessageCount) * QUEUED_MESSAGES_ROW_HEIGHT,
+    Math.min(TRAY_VISIBLE_ROWS, Math.max(1, queuedMessageCount)) *
+      QUEUED_MESSAGES_ROW_HEIGHT
   );
 }
