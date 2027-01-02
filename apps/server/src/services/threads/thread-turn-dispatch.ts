@@ -40,6 +40,7 @@ interface DispatchTurnDuringReprovisionArgs {
   inputGroups?: PromptInput[][];
   retryOf?: TurnRequestRetryMarker;
   senderThreadId: string | null;
+  interactionSenderThreadId?: string;
   systemMessageKind?: SystemMessageKind;
   systemMessageSubject?: SystemMessageSubject | null;
   thread: Thread;
@@ -100,6 +101,7 @@ export async function dispatchTurnDuringReprovision(
       requestId: args.requestId,
       ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
       senderThreadId: args.senderThreadId,
+      interactionSenderThreadId: args.interactionSenderThreadId,
       systemMessageKind: args.systemMessageKind,
       systemMessageSubject: args.systemMessageSubject,
       provider: {

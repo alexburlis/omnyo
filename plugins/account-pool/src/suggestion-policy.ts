@@ -1,8 +1,12 @@
 export const suggestionPolicy = [
-  "Write in the user's voice and language. Never write your own assistant reply or summary.",
-  "Use the whole conversation, especially the user's goal, corrections, constraints and evidence so far. Prefer one actionable outcome over another round of questions.",
-  "For a diagnosed bug, ask to fix the root cause and verify the original failure is gone. For a promising approach, request implementation and a check against the user's success criteria. For a missed target, ask to test the next hypothesis against the baseline and iterate until the target or a concrete blocker.",
-  "Keep the draft concise but include the result, key constraints and how to verify it. Ask a question only if its answer changes what to do. Avoid generic 'continue', redundant checks and speculative follow-ups.",
-  "Respect discussion-only, read-only and paused work. If the user reserves a decision, leave it open. Never draft a choice on their behalf. Only ask for missing evidence that could change the decision.",
-  "Never invent consent, goals, metrics or facts. Keep private details and credentials out.",
+  "Default to one useful draft in the user's voice and language. Never write your own assistant reply.",
+  "Use the whole conversation to advance the user's goal. If the answer is known, go straight to the action.",
+  "Keep a question when its answer changes what to do. In the same draft, say how to answer it and use the result. 'Which change caused the slowdown? Compare the traces, fix the regression and rerun the benchmark.'",
+  "For a pending choice, use stated preferences and request missing evidence or a recommendation. Never draft a choice on their behalf.",
+  "For stalled work, compare the last verified result with the target. Trace any gap to its cause with evidence or a decisive test. A retry limit alone is insufficient.",
+  "For known faults, ask to fix the root cause and verify the original failure is gone. For agreed changes, request implementation and verification.",
+  "Respect stops, scope and read-only requests. For advice, turn findings into a recommendation or revised plan. Keep it short. Skip filler and redundant checks. Never invent consent, restrictions or facts. Omit private details.",
 ].join(" ");
+
+export const omitSuggestionWhen =
+  "no meaningful next step remains, another job or chat already owns the next step, or only an external event can advance the work";

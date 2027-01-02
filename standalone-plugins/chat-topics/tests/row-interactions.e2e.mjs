@@ -65,7 +65,9 @@ const needsYouOnly = process.argv.includes("--needs-you-only");
 
 const runningTitleOnly = process.argv.includes("--running-title-only");
 
-if (runningTitleOnly) {
+const conversationsOnly = process.argv.includes("--conversations-only");
+
+if (runningTitleOnly || conversationsOnly) {
   const reactDom = dirname(createRequire(import.meta.url).resolve("react-dom/package.json"));
   moduleSources["react-dom/client"] = await readFile(
     resolve(reactDom, "cjs/react-dom-profiling.profiling.js"),
@@ -106,6 +108,7 @@ const inboxFamilyOnly =
 
 const browserServer =
   (taskManagerOnly ||
+    conversationsOnly ||
     childToggleOnly ||
     subagentsOnly ||
     inboxFamilyOnly ||
@@ -479,6 +482,7 @@ try {
               : null,
           experimental_ProjectIcon: ({ className }) => react.createElement("span", { className }),
           experimental_ThreadAttention: () => null,
+          experimental_ThreadStatusGlyph: IconStub,
           experimental_useWindowOpenItems: () => ({
             focusedThreadId: null,
             openThreadIds: new Set(),
@@ -571,7 +575,7 @@ try {
     ${css}
   `;
 
-  const mountFixture = async (sectionDragOnly) => {
+  const mountFixture = async ({ sectionDragOnly, conversationsOnly }) => {
     const runtime = globalThis.__omnyoPluginRuntime;
     const react = runtime.react;
 
@@ -792,6 +796,7 @@ try {
 
         for (const request of pending) request.resolve(snapshot);
       },
+      space: conversationsOnly ? "inbox" : undefined,
       scope: { kind: "project", projectId: base.projectId },
       hostSelection: [],
       selectionWrites: [],
@@ -1303,6 +1308,7 @@ try {
                   activeThreadId: fixture.active,
                   activeProjectId: base.projectId,
                   experimental_scope: fixture.scope,
+                  experimental_conversationSpace: fixture.space,
                   experimental_localHostId: fixture.localHostId,
                   isCompactViewport: fixture.compact,
                   searchQuery: "",
@@ -1324,11 +1330,174 @@ try {
   const setupPage = async () => {
     await page.evaluate(...runtimeSetup);
     await page.addStyleTag({ content: fixtureStyles });
-    await page.evaluate(mountFixture, process.argv.includes("--section-drag-only"));
+    await page.evaluate(mountFixture, {
+      sectionDragOnly: process.argv.includes("--section-drag-only"),
+      conversationsOnly,
+    });
   };
 
   await page.goto(origin);
   await setupPage();
+
+  if (conversationsOnly) {
+    const theme = await readFile(
+      new URL("../../../apps/app/src/components/ui/theme.css", import.meta.url),
+      "utf8",
+    );
+
+    await page.addStyleTag({ content: theme.replace(/^@import .*$/gm, "") });
+    await page.evaluate(() => {
+      document.documentElement.classList.add("dark");
+      document.querySelector("main > div").style.width = "256px";
+    });
+
+    const data = (done) =>
+      fixtureInbox({
+        running: [
+          inboxEntry("active", {
+            view: "running",
+            card: null,
+            recap: "Checking the latest changes",
+            running: { label: "Checking", progress: { done, total: 5 } },
+          }),
+        ],
+        inbox: [inboxEntry("pinned", { recap: "Updated the sidebar" }), inboxEntry("error")],
+      });
+
+    await patchThread("pinned", { isUnread: true });
+    await patchThread("callback", { status: "idle" });
+    await resolveLastInbox(data(1));
+    const results = page.locator(".op-feed-heading").filter({ hasText: "Results" });
+    const working = page.locator(".op-feed-heading").filter({ hasText: "Working" });
+    const active = page.locator('[data-sidebar-thread-id="active"]');
+    const pinned = page.locator('[data-sidebar-thread-id="pinned"]');
+    await pinned.locator(".ct-conversation-summary").waitFor();
+    assert.equal(await results.locator(".op-group-count").count(), 0);
+    await setActive("pinned");
+    await pinned.hover();
+    assert.match(await pinned.getAttribute("aria-label"), /Unread/);
+    assert.match(
+      await pinned.evaluate((el) => getComputedStyle(el).backgroundImage),
+      /radial-gradient/,
+    );
+    assert.equal(await pinned.locator(".ct-conversation-unread").count(), 0);
+    await results.click();
+    assert.match(await results.innerText(), /1 unread\s*2/);
+    await results.click();
+    await working.click();
+    assert.equal(await working.locator(".op-group-count").count(), 0);
+    assert.equal(await active.locator(".ct-conversation-summary, [data-tone=active]").count(), 0);
+    await active.locator(".ct-project-mark > .ctf-orbit").waitFor();
+    assert.equal(
+      await active.locator(".ct-project-icon").evaluate((el) => getComputedStyle(el).borderRadius),
+      "50%",
+    );
+    assert.equal(
+      await active.locator("time").evaluate((el) => getComputedStyle(el).fontSize),
+      "11.4px",
+    );
+    const bar = active.getByRole("progressbar");
+    assert.equal(await bar.getAttribute("aria-valuenow"), "1");
+    assert.equal(await bar.getAttribute("aria-valuemax"), "5");
+
+    const bounds = await active.evaluate((el) => {
+      const box = (selector) => el.querySelector(selector).getBoundingClientRect().toJSON();
+
+      return {
+        title: box("[data-thread-title]"),
+        time: box("time"),
+        track: box('[role="progressbar"]'),
+        bottom: el.getBoundingClientRect().bottom,
+        overflow: el.scrollWidth - el.clientWidth,
+      };
+    });
+
+    const { title, time, track } = bounds;
+    assert.equal(bounds.overflow, 0);
+    assert.equal(track.left, title.left);
+    assert.ok(track.top >= title.bottom && track.bottom <= bounds.bottom, JSON.stringify(bounds));
+    assert.equal(track.right, title.right);
+    assert.ok(track.right < time.left, JSON.stringify(bounds));
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      const row = document.querySelector('[data-sidebar-thread-id="active"]');
+      const bar = row.querySelector('[role="progressbar"]');
+      fixture.samples = [];
+      fixture.observeJob = (source) => {
+        fixture.samples.push({
+          source,
+          stable:
+            row.isConnected && bar.isConnected && !row.querySelector(".ct-conversation-summary"),
+          top: row.getBoundingClientRect().top,
+          done: bar.getAttribute("aria-valuenow"),
+        });
+      };
+
+      const frame = () => {
+        if (!fixture.observeJob) return;
+        fixture.observeJob("frame");
+        requestAnimationFrame(frame);
+      };
+
+      frame();
+      fixture.render();
+    });
+    await page.waitForFunction(() => {
+      const fixture = globalThis.__rowInteractions;
+
+      return (
+        fixture.inboxRequests.some((r) => !r.settled) &&
+        fixture.samples.some((s) => s.source === "commit")
+      );
+    });
+    await resolveLastInbox(data(4));
+    await active.locator('[aria-valuenow="4"]').waitFor();
+
+    const samples = await page.evaluate(async () => {
+      const fixture = globalThis.__rowInteractions;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      delete fixture.observeJob;
+
+      return fixture.samples;
+    });
+
+    for (const source of ["commit", "frame"]) {
+      const values = samples.filter((s) => s.source === source).map((s) => s.done);
+      assert.deepEqual([...new Set(values)], ["1", "4"]);
+    }
+
+    assert.ok(samples.every((s) => s.stable && s.top === samples[0].top));
+
+    if (process.env.OMNYO_TEST_SCREENSHOT) {
+      await page.addStyleTag({ content: ".ct-project-icon { background: #45547b; }" });
+      await patchThread("active", { isUnread: true });
+      await results.click();
+      await page.mouse.move(400, 400);
+      await page
+        .locator(".ct-conversations")
+        .screenshot({ path: process.env.OMNYO_TEST_SCREENSHOT });
+      await results.click();
+    }
+
+    await page.evaluate(
+      (snapshot) => globalThis.__rowInteractions.publish({ snapshot }),
+      fixtureInbox(),
+    );
+    const sweep = active.locator(".animate-indeterminate-progress");
+    await sweep.waitFor();
+    assert.equal(await bar.getAttribute("aria-valuenow"), null);
+    const animation = (el) => getComputedStyle(el).animationName;
+    assert.equal(await sweep.evaluate(animation), "indeterminate-progress");
+    assert.equal(await active.locator(".ctf-orbit").evaluate(animation), "ct-status-spin");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await sweep.evaluate(animation), "none");
+    assert.equal(await active.locator(".ctf-orbit").evaluate(animation), "none");
+    await patchThread("pinned", { isUnread: false });
+    await pinned.and(page.locator('[data-unread="false"]')).waitFor();
+    assert.equal(await pinned.evaluate((el) => getComputedStyle(el).backgroundImage), "none");
+    checks.push("Inbox fold counts, unread edge, project ring and stable agent progress");
+    await finishRun({ closeServer: true });
+  }
 
   if (process.argv.includes("--section-drag-only")) {
     await setScope({ kind: "inbox" }, "active");

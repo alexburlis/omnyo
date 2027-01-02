@@ -168,6 +168,7 @@ import { throwThreadNotWritable } from "../lib/lifecycle-api-errors.js";
 import { NotificationBuffer } from "../lib/notification-buffer.js";
 import { queueChildThreadTurnNotificationBestEffort } from "./child-thread-notifications.js";
 import { isParentNotifiableChildThread } from "./thread-parent.js";
+import { recoveryRequester } from "./recovery-requester.js";
 import { retryChain, wasFailedTurnInputAccepted } from "./turn-failed.js";
 import { recordRetryDecision } from "../inbox/engine.js";
 import {
@@ -3622,6 +3623,7 @@ function interruptActiveThreads(
           const queued = queueMissingTurnContinuationInTransaction(
             { ...deps, db: tx },
             candidate.threadId,
+            stateByThreadId.get(candidate.threadId)?.activeTurnId ?? null,
           );
 
           if (queued) {
@@ -3747,6 +3749,7 @@ type ContinuationTransactionDeps = Omit<
 function queueMissingTurnContinuationInTransaction(
   deps: ContinuationTransactionDeps,
   threadId: string,
+  interruptedTurnId: string | null,
 ): boolean {
   const thread = getThread(deps.db, threadId);
 
@@ -3771,6 +3774,7 @@ function queueMissingTurnContinuationInTransaction(
   const createdId = createInterruptedTurnContinuationInTransaction(
     deps,
     threadId,
+    interruptedTurnId,
     "Please continue.",
     { asRetry: true, replayUnacceptedInput: true },
   );
@@ -3860,6 +3864,7 @@ function queueAppUpdateContinuationInTransaction(
   return createInterruptedTurnContinuationInTransaction(
     deps,
     thread.id,
+    getActiveTurnId(deps, thread.id),
     APP_UPDATE_CONTINUATION_TEXT,
   );
 }
@@ -3867,6 +3872,7 @@ function queueAppUpdateContinuationInTransaction(
 function createInterruptedTurnContinuationInTransaction(
   deps: ContinuationTransactionDeps,
   threadId: string,
+  interruptedTurnId: string | null,
   text: string,
   options?: { asRetry?: boolean; replayUnacceptedInput?: boolean },
 ): string | null {
@@ -3943,15 +3949,14 @@ function createInterruptedTurnContinuationInTransaction(
 
   if (permissionMode === undefined) return null;
 
+  const failed = {
+    request: interruptedRequest,
+    requestSequence: request.sequence,
+  };
+
   const shouldReplayInput =
     options?.replayUnacceptedInput === true &&
-    !wasFailedTurnInputAccepted(deps.db, {
-      threadId,
-      failed: {
-        request: interruptedRequest,
-        requestSequence: request.sequence,
-      },
-    }) &&
+    !wasFailedTurnInputAccepted(deps.db, { threadId, failed }) &&
     interruptedRequest.input.length > 0;
 
   const content = shouldReplayInput
@@ -3972,6 +3977,10 @@ function createInterruptedTurnContinuationInTransaction(
 
   const created = createQueuedThreadMessageInTransaction(deps.db, {
     threadId,
+    requestedBy: recoveryRequester(deps.db, threadId, failed, {
+      turnId: interruptedTurnId,
+      replayInput: shouldReplayInput,
+    }),
     ...(options?.asRetry ? { position: "first" as const } : {}),
     content,
     model: execution.model,

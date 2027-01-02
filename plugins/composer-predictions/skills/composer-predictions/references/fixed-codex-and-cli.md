@@ -101,10 +101,10 @@ Fixed Codex mode, add `--fresh` to run inference again for that same turn, for
 example to compare results after a prompt change. The RPC equivalent is
 `request` with `fresh: true`. Each fresh request uses allowance.
 
-Fixed Codex can omit a reply if another job owns the next step or nothing
-useful remains. The same turn keeps its saved omission across restarts. A
-pending decision or approval may still warrant a draft. To explicitly request
-a reply even after an omission, run this command.
+Fixed Codex asks for one useful reply by default, including when a draft can
+help the user make a decision. It can omit a reply if another job owns the
+next step or nothing useful remains. The same turn keeps its saved omission
+across restarts. To request a reply after an omission, run this command.
 
 ```sh
 omnyo composer-predictions request <thread-id> --force --json
