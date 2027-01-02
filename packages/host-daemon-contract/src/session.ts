@@ -171,6 +171,8 @@ export const hostDaemonSessionOpenRequestSchema = z
     supportsCatalogRevision: z.boolean().optional(),
     supportsAntigravityLogin: z.literal(true).optional(),
     supportsForcedUpdateStop: z.literal(true).optional(),
+    supportsManagedCommands: z.literal(true).optional(),
+    managedCommandBootId: z.uuid().optional(),
     openThreadWork: z.array(hostDaemonOpenThreadWorkSchema).optional(),
     undeliveredEventThreadIds: z.array(z.string().min(1)).default([]),
     loadedEnvironments: z.array(hostDaemonLoadedEnvironmentSchema).default([]),
@@ -635,6 +637,12 @@ const hostDaemonTerminalOpenMessageSchema = z
           .object({
             mode: z.literal("argv"),
             argv: z.array(z.string().max(10_000)).min(1).max(256),
+            timeoutMs: z
+              .number()
+              .int()
+              .positive()
+              .max(2_147_483_647)
+              .optional(),
           })
           .strict(),
       ])
@@ -899,6 +907,9 @@ const hostDaemonTerminalExitedMessageSchema = z
     exitedAt: z.number().int().nonnegative().optional(),
     exitCode: z.number().int().nullable(),
     closeReason: terminalCloseReasonSchema,
+    treeTermination: z.enum(["confirmed", "unverified"]).optional(),
+    timedOut: z.boolean().optional(),
+    daemonInstanceId: z.string().min(1).optional(),
   })
   .strict();
 
@@ -907,6 +918,7 @@ const hostDaemonTerminalErrorMessageSchema = z
     type: z.literal("terminal.error"),
     requestId: terminalRequestIdSchema,
     terminalId: terminalIdSchema,
+    notStarted: z.literal(true).optional(),
     code: z.string().min(1),
     message: z.string().min(1),
   })

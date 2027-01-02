@@ -291,6 +291,13 @@ export class ServerConnection {
         exitedAt: parsed.exitedAt ?? Date.now(),
       };
       this.pendingRecoverableMessages.set(recoverableKey, parsed);
+
+      if (
+        parsed.type === "terminal.exited" &&
+        parsed.treeTermination !== undefined &&
+        !this.options.serverClient.acceptsManagedCommandExits?.()
+      )
+        return false;
     }
 
     const websocket = this.currentWebsocket;
@@ -927,6 +934,13 @@ export class ServerConnection {
     )) {
       if (onlyTerminalExits && message.type !== "terminal.exited") continue;
 
+      if (
+        message.type === "terminal.exited" &&
+        message.treeTermination !== undefined &&
+        !this.options.serverClient.acceptsManagedCommandExits?.()
+      )
+        continue;
+
       const stream = sessionSendStreamKey(message);
 
       if (stream !== null && this.pendingSocketPayloads.hasStream(stream))
@@ -1055,9 +1069,15 @@ export class ServerConnection {
     }
 
     if (message.data.type === "terminal.exit-ack") {
-      this.pendingRecoverableMessages.delete(
-        `terminal.exited\u0000${message.data.terminalId}`,
-      );
+      const key = `terminal.exited\u0000${message.data.terminalId}`;
+      const pending = this.pendingRecoverableMessages.get(key);
+      this.pendingRecoverableMessages.delete(key);
+
+      if (
+        pending?.type === "terminal.exited" &&
+        pending.treeTermination !== undefined
+      )
+        this.options.onManagedCommandExitAck?.(pending.terminalId);
 
       return;
     }

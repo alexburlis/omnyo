@@ -1586,6 +1586,36 @@ export const terminalSessions = sqliteTable(
   ],
 );
 
+export const commandAdmissions = sqliteTable(
+  "command_admissions",
+  {
+    position: integer("position").primaryKey({ autoIncrement: true }),
+    terminalId: text("terminal_id").notNull().unique(),
+    hostId: text("host_id")
+      .notNull()
+      .references(() => hosts.id, { onDelete: "cascade" }),
+    ownerId: text("owner_id").notNull(),
+    operationId: text("operation_id").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    mode: text("mode").$type<"shared" | "exclusive">().notNull(),
+    phase: text("phase")
+      .$type<"queued" | "active" | "cancelling" | "uncertain" | "finished">()
+      .notNull(),
+    instanceId: text("instance_id").notNull(),
+    bootId: text("boot_id"),
+    dispatched: integer("dispatched", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    deadline: integer("deadline").notNull(),
+  },
+  (t) => [
+    uniqueIndex("command_admissions_operation").on(t.ownerId, t.operationId),
+    index("command_admissions_pending")
+      .on(t.hostId, t.position)
+      .where(sql`${t.phase} <> 'finished'`),
+  ],
+);
+
 export const botAssignmentFences = sqliteTable("bot_assignment_fences", {
   assignment: text("assignment").primaryKey(),
   generation: integer("generation").notNull(),

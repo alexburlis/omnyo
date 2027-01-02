@@ -1,9 +1,4 @@
-import {
-  Dialog,
-  DialogContent,
-  DialogClose,
-  DialogTitle,
-} from "@omnyo/shared-ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
 import {
   useCallback,
   useLayoutEffect,
@@ -18,7 +13,6 @@ import {
   PopoverAnchor,
   PopoverContent,
 } from "@omnyo/shared-ui/popover";
-import { OmnyoLogo } from "@/components/ui/omnyo-logo";
 import codex from "../../../../plugins/provider-codex/icons/codex.svg?inline";
 import type { Setup } from "./inbox";
 import { InboxMark } from "./inbox-list";
@@ -664,13 +658,7 @@ export function NewChat({
         }}
         onKeyDown={shortcut}
       >
-        <header>
-          <OmnyoLogo className="size-5" />
-          <DialogTitle className="text-[15px]">New chat</DialogTitle>
-          <DialogClose aria-label="Close new chat">
-            <Icon name="X" />
-          </DialogClose>
-        </header>
+        <DialogTitle className="sr-only">New chat</DialogTitle>
         <div className="nc-compose">
           <textarea
             ref={attachMessage}

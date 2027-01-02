@@ -1,3 +1,4 @@
+import type { LinkedSource } from "@/hooks/mutations/question-delivery";
 import type { PendingInteractionUserQuestionQuestion } from "@omnyo/domain";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -9,6 +10,8 @@ interface UserQuestionAnswerFormProps {
   isResolving: boolean;
   questions: readonly PendingInteractionUserQuestionQuestion[];
   threadId: string;
+  onLater: () => void;
+  linked?: LinkedSource;
 }
 
 export function UserQuestionAnswerForm({
@@ -16,18 +19,21 @@ export function UserQuestionAnswerForm({
   isResolving,
   questions,
   threadId,
+  onLater,
+  linked,
 }: UserQuestionAnswerFormProps) {
   const answering = useProviderQuestionAnswering({
     threadId,
     interactionId,
     questions,
     isResolving,
+    linked,
   });
 
   return (
     <div>
       <QuestionForm
-        key={interactionId}
+        key={answering.draftKey}
         threadId={threadId}
         draftKey={answering.draftKey}
         questions={answering.questions}
@@ -35,7 +41,9 @@ export function UserQuestionAnswerForm({
         submissionPending={answering.busy}
         cancelDisabled={answering.cancelDisabled}
         onSubmit={answering.submit}
-        onCancel={answering.cancel}
+        cancelLabel="Later"
+        resolving={isResolving}
+        onLater={onLater}
       />
       {answering.error ? (
         <AnswerNotSentAlert message={answering.error} className="mt-2" />
@@ -65,7 +73,7 @@ export function AnswerNotSentAlert({
         aria-hidden="true"
       />
       <span className="min-w-0">
-        <span className="font-medium">Your answer wasn’t sent.</span> {message}
+        <span className="font-medium">Answer unconfirmed.</span> {message}
       </span>
     </div>
   );

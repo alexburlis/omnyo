@@ -7,13 +7,14 @@ import {
 } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { inlineLocalAssets, type ReadLocalAsset } from "./assets.js";
+import { MAX_PREVIEW_BYTES } from "./portable.js";
 import { MAX_FENCE_CHARACTERS } from "./frame.js";
 import { previewKind, requireRelativePreviewFile } from "./preview-path.js";
 import { formatInlineVisReport, validateInlineVis } from "./validate.js";
 
 export { requireRelativePreviewFile };
 
-export const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
+export { MAX_PREVIEW_BYTES };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

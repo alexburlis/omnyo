@@ -46,6 +46,7 @@ export interface QuestionDecisionRequest {
   kind: "question";
   key: string;
   source: "native" | "provider";
+  resolving?: boolean;
   optional: boolean;
   questions: readonly Question[];
   askedAt: number;
@@ -56,7 +57,7 @@ export interface QuestionDecisionRequest {
   cancelDisabled: boolean;
   error: string | null;
   submit: (answers: Record<string, QuestionAnswer>) => Promise<void>;
-  cancel: () => Promise<void>;
+  cancel?: () => Promise<void>;
 }
 
 export interface PlanReviewDecisionRequest {
@@ -619,7 +620,7 @@ export function useThreadDecisionRequest(
           onResolved?.("question");
         },
         cancel: async () => {
-          await base.cancel();
+          await native.cancel();
           onResolved?.("question");
         },
       };
@@ -747,7 +748,7 @@ export function useThreadDecisionRequest(
 }
 
 export function providerDecisionRequest(
-  interaction: Pick<PendingInteraction, "id" | "createdAt">,
+  interaction: Pick<PendingInteraction, "id" | "createdAt" | "status">,
   provider: ProviderQuestionAnswering,
 ): QuestionDecisionRequest {
   return {
@@ -758,13 +759,13 @@ export function providerDecisionRequest(
     questions: provider.questions,
     askedAt: interaction.createdAt,
     draftKey: provider.draftKey,
-    cancelLabel: "Cancel",
+    cancelLabel: "Later",
+    resolving: interaction.status === "resolving",
     interactionId: interaction.id,
     busy: provider.busy,
     cancelDisabled: provider.cancelDisabled,
     error: provider.error,
     submit: provider.submit,
-    cancel: provider.cancel,
   };
 }
 

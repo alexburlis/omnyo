@@ -1,3 +1,5 @@
+import { threadMutation } from "./thread-context-mutation-guard.js";
+
 const continuationsInFlight = new Set<string>();
 
 export function isThreadContinuationInFlight(threadId: string): boolean {
@@ -7,7 +9,11 @@ export function isThreadContinuationInFlight(threadId: string): boolean {
 export function acquireThreadContinuationAdmission(
   threadId: string,
 ): (() => void) | null {
-  if (continuationsInFlight.has(threadId)) return null;
+  if (
+    threadMutation(threadId) === "exclusive" ||
+    continuationsInFlight.has(threadId)
+  )
+    return null;
   continuationsInFlight.add(threadId);
 
   return () => continuationsInFlight.delete(threadId);
