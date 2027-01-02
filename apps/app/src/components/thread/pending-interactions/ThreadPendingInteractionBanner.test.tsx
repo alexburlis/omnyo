@@ -766,7 +766,7 @@ describe("ThreadPendingInteractionBanner collapsed strip", () => {
     ).toBeNull();
   });
 
-  it.each(["submit", "cancel"] as const)(
+  it.each(["submit", "later"] as const)(
     "renders a user question open by default and keeps draft answers across collapse before %s",
     async (action) => {
       const question: PendingInteraction = {
@@ -839,15 +839,23 @@ describe("ThreadPendingInteractionBanner collapsed strip", () => {
         });
         expect(
           screen
-            .getByRole("button", { name: "Cancel" })
+            .getByRole("button", { name: "Later" })
             .hasAttribute("disabled"),
         ).toBe(true);
         expect(mocks.stopMutateAsync).not.toHaveBeenCalled();
       } else {
         await act(async () => {
-          fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+          fireEvent.click(screen.getByRole("button", { name: "Later" }));
         });
-        expect(mocks.stopMutateAsync).toHaveBeenCalledWith("thr_1");
+        expect(banner.hasAttribute("data-expanded")).toBe(false);
+        fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+        expect(
+          screen.getByRole("radio", { name: "A" }).getAttribute("aria-checked"),
+        ).toBe("true");
+        expect(
+          screen.getByRole("button", { name: "Submit answer" }),
+        ).toHaveProperty("disabled", false);
+        expect(mocks.stopMutateAsync).not.toHaveBeenCalled();
         expect(mocks.resolveMutateAsync).not.toHaveBeenCalled();
       }
     },

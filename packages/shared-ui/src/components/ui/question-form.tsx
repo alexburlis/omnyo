@@ -47,12 +47,16 @@ export type QuestionFormSize = "compact" | "comfortable";
 export interface QuestionFormControllerOptions {
   saveNoteImage?: (file: File) => Promise<string>;
   draftKey?: string;
+  /** All questions sharing this draft when displaying only a subset. */
+  draftQuestions?: readonly Question[];
+  /** Minimize locally without settling the form or clearing its draft. */
+  onLater?: () => void;
   questions: readonly Question[];
   disabled: boolean;
   cancelDisabled: boolean;
   onSelectionChange?: () => void;
   onSubmit: (answers: Record<string, QuestionAnswer>) => void | Promise<void>;
-  onCancel: () => void | Promise<void>;
+  onCancel?: () => void | Promise<void>;
 }
 
 export interface QuestionFormController {
@@ -161,6 +165,8 @@ function useAutoGrow(
 
 export function useQuestionFormController({
   draftKey,
+  draftQuestions,
+  onLater,
   saveNoteImage: suppliedSaveImage,
   questions,
   disabled: inputDisabled,
@@ -177,7 +183,7 @@ export function useQuestionFormController({
     clearDraft,
     savingImage,
     setSavingImage,
-  } = useQuestionFormDraft(draftKey, questions);
+  } = useQuestionFormDraft(draftKey, questions, draftQuestions);
 
   const [settledAction, setSettledAction] = useState<
     "submit" | "cancel" | null
@@ -186,7 +192,10 @@ export function useQuestionFormController({
   const disabled = inputDisabled || savingImage || settledAction !== null;
 
   const cancelDisabled =
-    inputCancelDisabled || savingImage || settledAction !== null;
+    inputCancelDisabled ||
+    (!onCancel && !onLater) ||
+    savingImage ||
+    settledAction !== null;
 
   const [voiceBusy, setVoiceBusy] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
@@ -378,6 +387,10 @@ export function useQuestionFormController({
   const cancel = async (): Promise<void> => {
     if (cancelDisabled) return;
     cancelAdvance();
+
+    if (onLater) return onLater();
+
+    if (!onCancel) return;
 
     try {
       await onCancel();
@@ -1493,6 +1506,8 @@ export interface QuestionFormProps {
   renderRichContext?: (context: string) => ReactNode;
   saveNoteImage?: (file: File) => Promise<string>;
   draftKey?: string;
+  draftQuestions?: readonly Question[];
+  onLater?: () => void;
   progressTarget?: HTMLElement | null;
   questions: readonly Question[];
   disabled: boolean;
@@ -1502,7 +1517,7 @@ export interface QuestionFormProps {
   status?: ReactNode;
   onSelectionChange?: () => void;
   onSubmit: (answers: Record<string, QuestionAnswer>) => void | Promise<void>;
-  onCancel: () => void | Promise<void>;
+  onCancel?: () => void | Promise<void>;
 }
 
 export function QuestionForm({

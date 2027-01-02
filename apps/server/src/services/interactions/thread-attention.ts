@@ -1,3 +1,8 @@
+import {
+  linkQuestions,
+  questionOrigin,
+  updateLinkedRevision,
+} from "./question-links.js";
 import { checkWorkAttempt } from "../threads/work-assignments.js";
 import {
   workerQuestionAccess,
@@ -8,6 +13,7 @@ import {
 import { and, eq, inArray } from "drizzle-orm";
 import {
   createQueuedThreadMessageInTransaction,
+  type DbQueryConnection,
   isPrivateBotThread,
   getQueuedThreadMessage,
   getThread,
@@ -239,6 +245,7 @@ export async function executeAttentionCommand(
   command: AttentionCommand,
   actor: InboxActor,
   authority?: QuestionAuthority,
+  checkLink?: (db: DbQueryConnection) => void,
 ): Promise<ThreadAttentionResult> {
   const thread = getThread(deps.db, threadId);
 
@@ -351,6 +358,14 @@ export async function executeAttentionCommand(
   let delivery: ThreadQuestion | null = null;
 
   if (command.action === "open") {
+    const source =
+      !worker &&
+      !protectedThread &&
+      actor.kind === "thread" &&
+      actor.threadId === threadId
+        ? questionOrigin(deps.db, threadId)
+        : null;
+
     const { inputs, preRetired } = await prepareQuestions(
       deps,
       threadId,
@@ -408,7 +423,7 @@ export async function executeAttentionCommand(
             now,
           });
 
-        return inputs.map((question, index) =>
+        const inserted = inputs.map((question, index) =>
           toThreadQuestion(
             tx
               .insert(threadQuestions)
@@ -430,6 +445,29 @@ export async function executeAttentionCommand(
               .get(),
           ),
         );
+
+        if (source) {
+          const current = questionOrigin(tx, threadId);
+
+          if (
+            current?.requestId === source.requestId &&
+            current.sourceThreadId === source.sourceThreadId
+          )
+            linkQuestions(
+              tx,
+              threadId,
+              source,
+              inserted
+                .filter((q) => q.state === "open")
+                .map((q) => ({
+                  kind: "native",
+                  questionId: q.id,
+                  revision: q.revision,
+                })),
+            );
+        }
+
+        return inserted;
       },
       { behavior: "immediate" },
     );
@@ -518,15 +556,16 @@ export async function executeAttentionCommand(
           ]
         : command.answers,
       answeringIdentity(actor, command.delegation),
-      () => {
+      (tx) => {
         checkOwner();
         worker?.check();
+        checkLink?.(tx);
       },
       worker,
     );
 
     if (resolution.retried) {
-      if (resolution.delivery !== null)
+      if (!checkLink && resolution.delivery !== null)
         await dispatchQuestionAnswer(deps, resolution.delivery, worker);
 
       return {
@@ -625,29 +664,35 @@ export async function executeAttentionCommand(
       (tx) => {
         checkWorkAttempt(deps.db, threadId, tx, [current.id]);
 
-        return command.action === "update"
-          ? tx
-              .update(threadQuestions)
-              .set({
-                question: JSON.stringify(command.question),
-                key: command.question.key,
-                mode: command.question.mode,
-                ...(alreadyObsolete ? { state: "withdrawn" } : {}),
-                revision: current.revision + 1,
-                updatedAt: Date.now(),
-              })
-              .where(identity)
-              .returning()
-              .get()
-          : tx
-              .update(threadQuestions)
-              .set({
-                state: command.action === "skip" ? "skipped" : "withdrawn",
-                updatedAt: Date.now(),
-              })
-              .where(identity)
-              .returning()
-              .get();
+        const row =
+          command.action === "update"
+            ? tx
+                .update(threadQuestions)
+                .set({
+                  question: JSON.stringify(command.question),
+                  key: command.question.key,
+                  mode: command.question.mode,
+                  ...(alreadyObsolete ? { state: "withdrawn" } : {}),
+                  revision: current.revision + 1,
+                  updatedAt: Date.now(),
+                })
+                .where(identity)
+                .returning()
+                .get()
+            : tx
+                .update(threadQuestions)
+                .set({
+                  state: command.action === "skip" ? "skipped" : "withdrawn",
+                  updatedAt: Date.now(),
+                })
+                .where(identity)
+                .returning()
+                .get();
+
+        if (row?.state === "open")
+          updateLinkedRevision(tx, threadId, row.id, row.revision);
+
+        return row;
       },
       { behavior: "immediate" },
     );
@@ -749,7 +794,7 @@ async function resolveQuestions(
   thread: { id: string; status: string },
   entries: readonly QuestionResolution[],
   answeredBy: ThreadQuestionAnsweredBy,
-  recheck: () => void,
+  recheck: (db: DbQueryConnection) => void,
   worker: ReturnType<typeof workerQuestionAccess>,
 ): Promise<{
   questions: ThreadQuestion[];
@@ -819,7 +864,7 @@ async function resolveQuestions(
 
     return deps.db.transaction(
       (tx) => {
-        recheck();
+        recheck(tx);
         checkWorkAttempt(
           deps.db,
           thread.id,
@@ -859,7 +904,7 @@ async function resolveQuestions(
 
   const questions = deps.db.transaction(
     (tx) => {
-      recheck();
+      recheck(tx);
 
       if (protectedReply !== isPrivateBotThread(tx, thread.id))
         conflict("Private destination changed.");

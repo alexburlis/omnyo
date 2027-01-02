@@ -1,3 +1,4 @@
+import { linkQuestions, questionOrigin } from "./question-links.js";
 import {
   createPendingInteraction,
   getActivePendingInteractionForThread,
@@ -18,6 +19,7 @@ import {
   type PendingInteractionRow,
   type DbNotifier,
   type DbTransaction,
+  type DbQueryConnection,
 } from "@omnyo/db";
 import { afterCommit } from "../lib/after-commit.js";
 import { NotificationBuffer } from "../lib/notification-buffer.js";
@@ -94,6 +96,7 @@ interface RegisterPendingInteractionArgs {
 }
 
 interface ResolvePendingInteractionArgs {
+  checkLink?: (db: DbQueryConnection) => void;
   callerThreadId?: string | null;
   interactionId: string;
   resolution: PendingInteractionResolution;
@@ -101,6 +104,7 @@ interface ResolvePendingInteractionArgs {
 }
 
 interface QueueInteractionResolutionCommandArgs {
+  checkLink?: (db: DbQueryConnection) => void;
   interaction: PendingInteraction;
   resolution: PendingInteractionResolution;
 }
@@ -524,19 +528,31 @@ export class PendingInteractionLifecycle {
         };
       }
 
-      return {
-        outcome: "created" as const,
-        row: createPendingInteraction(tx, {
-          threadId: interaction.threadId,
-          turnId: interaction.turnId,
-          originKind: "provider",
-          providerId: interaction.providerId,
-          providerThreadId: interaction.providerThreadId,
-          providerRequestId: interaction.providerRequestId,
-          payload,
-          expiresAt: null,
-        }),
-      };
+      const row = createPendingInteraction(tx, {
+        threadId: interaction.threadId,
+        turnId: interaction.turnId,
+        originKind: "provider",
+        providerId: interaction.providerId,
+        providerThreadId: interaction.providerThreadId,
+        providerRequestId: interaction.providerRequestId,
+        payload,
+        expiresAt: null,
+      });
+
+      if (interaction.payload.kind === "user_question") {
+        const source = questionOrigin(
+          tx,
+          interaction.threadId,
+          interaction.turnId,
+        );
+
+        if (source)
+          linkQuestions(tx, interaction.threadId, source, [
+            { kind: "provider", questionId: row.id, revision: 1 },
+          ]);
+      }
+
+      return { outcome: "created" as const, row };
     });
 
     if (registered.outcome === "rejected") {
@@ -717,7 +733,11 @@ export class PendingInteractionLifecycle {
       turnId: interaction.turnId,
     });
 
-    const authorizedThreadId = senderThreadId ?? targetThread.parentThreadId;
+    const authorizedThreadId =
+      senderThreadId ??
+      (interaction.payload.kind === "user_question"
+        ? null
+        : targetThread.parentThreadId);
 
     if (
       authorizedThreadId === null ||
@@ -966,6 +986,8 @@ export class PendingInteractionLifecycle {
       resolution: args.resolution,
     });
 
+    args.checkLink?.(this.deps.db);
+
     if (current.status !== "pending") {
       if (
         (current.status === "resolving" || current.status === "resolved") &&
@@ -982,6 +1004,7 @@ export class PendingInteractionLifecycle {
     const updated = this.queueInteractionResolutionCommand({
       interaction: current,
       resolution: args.resolution,
+      ...(args.checkLink ? { checkLink: args.checkLink } : {}),
     });
 
     if (!updated) {
@@ -1212,11 +1235,16 @@ export class PendingInteractionLifecycle {
 
     const resolutionJson = JSON.stringify(args.resolution);
 
-    const updated = this.deps.db.transaction((tx) =>
-      setPendingInteractionResolving(tx, {
-        id: args.interaction.id,
-        resolution: resolutionJson,
-      }),
+    const updated = this.deps.db.transaction(
+      (tx) => {
+        args.checkLink?.(tx);
+
+        return setPendingInteractionResolving(tx, {
+          id: args.interaction.id,
+          resolution: resolutionJson,
+        });
+      },
+      { behavior: "immediate" },
     );
 
     if (updated) {
