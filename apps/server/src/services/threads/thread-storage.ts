@@ -14,6 +14,10 @@ import {
   throwThreadEnvironmentUnavailable,
 } from "../lib/lifecycle-api-errors.js";
 
+export function threadStorageDirectory(dataDir: string, threadId: string) {
+  return joinHostPathSegments(dataDir, "thread-storage", threadId);
+}
+
 interface RequireThreadStoragePathArgs {
   hostId: string;
   threadId: string;
@@ -36,7 +40,7 @@ export async function requireThreadStoragePath(
     );
   }
 
-  return joinHostPathSegments(session.dataDir, "thread-storage", args.threadId);
+  return threadStorageDirectory(session.dataDir, args.threadId);
 }
 
 export async function requireLiveThreadStoragePath(
@@ -47,7 +51,7 @@ export async function requireLiveThreadStoragePath(
     throw new ApiError(404, "thread_not_found", "Thread not found");
   const session = requireConnectedHostSession(deps, args.hostId);
 
-  return joinHostPathSegments(session.dataDir, "thread-storage", args.threadId);
+  return threadStorageDirectory(session.dataDir, args.threadId);
 }
 
 export interface ThreadStorageTarget {

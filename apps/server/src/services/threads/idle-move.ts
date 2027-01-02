@@ -76,6 +76,7 @@ import {
 } from "./idle-move-files.js";
 import { sourceReady } from "./existing-overflow.js";
 import { machineMoveMessage } from "./machine-moves.js";
+import { stageThreadPreviews } from "./move-previews.js";
 import { idleHistory } from "./idle-move-history.js";
 import { idleConflict, idleMoveAttempt } from "./idle-move-state.js";
 import { resolveExistingThreadPermissionMode } from "./thread-execution-plan.js";
@@ -679,10 +680,23 @@ async function prepareAndCommit(
     idleConflict("Unable to reserve the workspace.");
 
   // INVARIANT: Only an admitted move overlaps staging with creation. Setup hooks wait for verified files.
-  const [files, ready] = await prepareInParallel(
+  const [[files, checkPreviews], ready] = await prepareInParallel(
     signal,
     (staging) =>
-      prepareIdleMoveFiles(deps, { thread, hostId, moveId, signal: staging }),
+      prepareInParallel(
+        staging,
+        (signal) =>
+          prepareIdleMoveFiles(deps, { thread, hostId, moveId, signal }),
+        (signal) =>
+          stageThreadPreviews(deps, {
+            thread,
+            ownerUserId,
+            origin: args.expectedHostId,
+            target: hostId,
+            sequence,
+            signal,
+          }),
+      ),
     (creation, staged) =>
       prepareDetachedWorkspace(
         deps,
@@ -703,6 +717,7 @@ async function prepareAndCommit(
     (tx) => {
       verify();
       files(tx);
+      checkPreviews?.();
       const environment = getEnvironment(tx, ready.id);
 
       if (
