@@ -1,6 +1,9 @@
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
-import { suggestionPolicy } from "../account-pool/src/suggestion-policy";
+import {
+  omitSuggestionWhen,
+  suggestionPolicy,
+} from "../account-pool/src/suggestion-policy";
 import { commitmentsSchema, type PredictionState } from "./contract";
 
 const storedText = z.string().trim().min(1).max(400);
@@ -183,7 +186,7 @@ const receiptSchema = z.object({
 export const reportSubmissionSchema = z.strictObject({
   report: reportSchema,
   suggestedReply: suggestedReplySchema.describe(
-    "Best concrete next step in the user's voice, or null if none. Never write your own assistant reply.",
+    "Draft the most useful next action in the user's voice, including when the user needs to decide. Use null only if no message would help. Never write your own assistant reply.",
   ),
   alternateReply: suggestedReplySchema.describe(
     "A genuinely different useful next step in the user's voice, otherwise null. Never write your own assistant reply.",
@@ -193,9 +196,9 @@ export const reportSubmissionSchema = z.strictObject({
 const toolName = "report_chat_outcome";
 
 const draftInstructions = [
-  "Put suggestedReply and alternateReply beside report. These are drafts only.",
+  "Put both draft fields beside report.",
   suggestionPolicy,
-  "Use suggestedReply for the best next step. Set alternateReply to null unless a distinct second direction is useful. Set both to null if no meaningful next step remains or another job already owns it.",
+  `Put the full next step in suggestedReply. Keep any question and its action together. Use alternateReply only for a distinct, standalone alternative, otherwise null. Set both to null only if ${omitSuggestionWhen}.`,
 ].join(" ");
 
 const CLI_FALLBACK_INSTRUCTION =
@@ -416,7 +419,7 @@ export function registerCompletionReports(
   api.agents.registerTool({
     name: toolName,
     description:
-      "Nest the outcome inside report. Provide suggestedReply and alternateReply as actionable drafts in the user's voice or null.",
+      "Nest the outcome inside report. Draft one useful suggestedReply in the user's voice. Reserve alternateReply for a distinct alternative.",
     instructions: `Before writing your final reply text (batch in the same tool turn as glance_set or your final tool calls; never put the report in your final reply prose), report complete with the outcome and verification, or open with the material blocker and next step. For complete, use kind action only if this request actually implemented and verified a change or performed a requested operation. Use informational for answers, read-only investigations, reviews, recommendations, plans and drafts, even when tools were used or an earlier request changed something. A later request to implement the advice can qualify as action. Check every requested result and correction against the evidence. Would archiving abandon something the user already requested? Only report complete if all material commitments have been delivered, including requested verification. Both completed kinds can be recommended. Optional follow-ups and suggested replies create no obligations. For a known gap use open with its owner, the specific requested result still missing and next action. Ground the gap in the request and what was delivered. When the evidence does not establish whether the work was done, use unassessed with the missing evidence. Set keepOpenReason only for an explicit request to keep a completed chat open. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report. ${draftInstructions} ${CLI_FALLBACK_INSTRUCTION}`,
     presentation: { suppress: true },
     parameters: reportSubmissionSchema,
