@@ -68,6 +68,7 @@ import {
 } from "./workspace-observer-client.js";
 import { ConnectTunnelClient } from "./connect-tunnel/index.js";
 import { TerminalManager } from "./terminals/terminal-manager.js";
+import { ManagedCommandReceipts } from "./terminals/managed-command-receipts.js";
 import { ManagedPreviewManager } from "./previews/managed-preview-manager.js";
 import { PreviewHostTransport } from "./previews/preview-transport.js";
 import {
@@ -1121,7 +1122,36 @@ export async function createHostDaemonApp(
     },
   });
 
+  const managedCommandReceipts = new ManagedCommandReceipts(
+    options.dataDir,
+    options.hostId,
+    options.instanceId,
+    options.logger,
+  );
+
   const terminalManager = new TerminalManager({
+    managedCommandReceipts,
+    authorizeOpen: async (message) => {
+      serverMove.assertDirectAccessAdmission(message.type);
+
+      if (!sharedExecution?.hasProtectedWorkspaces) return;
+
+      if (
+        message.threadId !== undefined &&
+        sharedExecution.forThread(message.threadId) !== undefined
+      )
+        throw new ExpectedCommandDispatchError(
+          "shared_execution_unavailable",
+          "Shared terminals require a supported contained terminal backend",
+        );
+
+      const target =
+        message.target.kind === "workspace"
+          ? message.target.workspaceContext.workspacePath
+          : message.target.cwd;
+
+      if (target !== null) await sharedExecution.assertUnscopedPath(target);
+    },
     logger: options.logger,
     runtimeManager,
     sendMessage: (message) => sendServerMessage(message),
@@ -1483,6 +1513,8 @@ export async function createHostDaemonApp(
     onCatalogRetain: (scopes) => commandMetadata.retain(scopes),
     onTerminalRetain: (terminalIds) =>
       terminalManager.setRetainedTerminals(terminalIds),
+    onManagedCommandExitAck: (terminalId) =>
+      void managedCommandReceipts.acknowledge(terminalId),
     onWatchSetReplace: async (message) => {
       if (sharedExecution?.hasProtectedWorkspaces)
         await Promise.all(
@@ -1512,6 +1544,9 @@ export async function createHostDaemonApp(
       });
     },
     onTerminalMessage: async (message) => {
+      if (message.type === "terminal.open")
+        return terminalManager.handleMessage(message);
+
       try {
         serverMove.assertDirectAccessAdmission(
           message.type,
@@ -1519,35 +1554,13 @@ export async function createHostDaemonApp(
             ? message.providerId
             : undefined,
         );
-
-        if (
-          message.type === "terminal.open" &&
-          sharedExecution?.hasProtectedWorkspaces
-        ) {
-          if (
-            message.threadId !== undefined &&
-            sharedExecution.forThread(message.threadId) !== undefined
-          )
-            throw new ExpectedCommandDispatchError(
-              "shared_execution_unavailable",
-              "Shared terminals require a supported contained terminal backend",
-            );
-
-          const target =
-            message.target.kind === "workspace"
-              ? message.target.workspaceContext.workspacePath
-              : message.target.cwd;
-
-          if (target !== null) await sharedExecution.assertUnscopedPath(target);
-        }
       } catch (error) {
         if (
           !(error instanceof ExpectedCommandDispatchError) ||
           (error.code !== "runtime_update_held" &&
             error.code !== "direct_access_held" &&
             error.code !== "shared_execution_unavailable") ||
-          (message.type !== "terminal.open" &&
-            message.type !== "terminal.attach")
+          message.type !== "terminal.attach"
         )
           throw error;
 
@@ -1750,6 +1763,7 @@ export async function createHostDaemonApp(
         { dataDir: options.dataDir, serverUrl: options.serverUrl },
         "Host daemon connecting",
       );
+      await terminalManager.recoverCommandExits();
       await connection.start();
 
       if (options.monitorMachine)

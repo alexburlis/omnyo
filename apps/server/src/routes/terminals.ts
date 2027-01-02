@@ -7,12 +7,16 @@ import {
   type PublicApiSchema,
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
-import { requireReadyEnvironment } from "../services/lib/entity-lookup.js";
+import {
+  requireReadyEnvironment,
+  requirePublicThread,
+} from "../services/lib/entity-lookup.js";
 import { ApiError } from "../errors.js";
 import { browserRequestProblem } from "../browser-request-guard.js";
 import {
   assertHostAllowedForCaller,
   getCallerHostScope,
+  getLaunchingThreadId,
   getRequestPrincipal,
 } from "../request-context.js";
 import {
@@ -150,9 +154,24 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
         ? remoteCommandThreadId(context, deps, target.hostId)
         : null;
 
+    const previous =
+      singleCommand && payload.admission
+        ? deps.terminalSessions.existingManagedCommand(
+            ownerUserId,
+            payload.admission.operationId,
+          )
+        : null;
+
+    const boundThreadId =
+      previous &&
+      previous.hostId === targetHostId &&
+      hasRemoteCommandAccess(context, deps, previous)
+        ? previous.threadId
+        : null;
+
     let approved = null;
 
-    if (singleCommand && targetHostId && !legacyThreadId) {
+    if (singleCommand && targetHostId && !legacyThreadId && !boundThreadId) {
       const command =
         start.mode === "argv" ? JSON.stringify(start.argv) : start.command;
 
@@ -167,19 +186,62 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       );
     }
 
-    const commandThreadId = legacyThreadId ?? approved?.threadId ?? null;
+    const commandThreadId =
+      legacyThreadId ?? boundThreadId ?? approved?.threadId ?? null;
 
     if (targetHostId != null && commandThreadId === null) {
       assertHostAllowedForCaller(context, targetHostId, "create terminals");
     }
 
+    const initiator = payload.admission ? getLaunchingThreadId(context) : null;
+
+    if (initiator) {
+      requirePublicThread(deps.db, initiator, ownerUserId);
+
+      if (
+        (commandThreadId && initiator !== commandThreadId) ||
+        (target.kind === "thread" && target.threadId !== initiator)
+      )
+        throw new ApiError(
+          403,
+          "command_owner_mismatch",
+          "Managed commands must belong to their initiating chat.",
+        );
+    }
+
     const session = await deps.terminalSessions.createTerminal({
       ownerUserId,
       payload,
-      remoteCommandThreadId: commandThreadId,
+      remoteCommandThreadId: commandThreadId ?? initiator,
+      ...(payload.admission
+        ? {
+            bind: approved
+              ? (id: string) => bindMachineCommand(deps, id, approved)
+              : undefined,
+            check: (row) => {
+              if (initiator)
+                requirePublicThread(deps.db, initiator, ownerUserId);
+
+              if (commandThreadId !== null) {
+                if (!hasRemoteCommandAccess(context, deps, row))
+                  throw new ApiError(
+                    403,
+                    "command_access_revoked",
+                    "Command access is no longer available.",
+                  );
+              } else
+                assertHostAllowedForCaller(
+                  context,
+                  row.hostId,
+                  "create terminals",
+                );
+            },
+          }
+        : {}),
     });
 
-    if (approved) bindMachineCommand(deps, session.id, approved);
+    if (approved && !payload.admission)
+      bindMachineCommand(deps, session.id, approved);
 
     return context.json(session, 201);
   });

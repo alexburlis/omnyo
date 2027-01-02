@@ -15,7 +15,9 @@ import {
   getPreparingEnvironment,
   isPrivateBotThread,
   listQueuedThreadMessages,
-  patchThreadPluginMetadata,
+  findLastRootStoredTurnStarted,
+  threadPluginMetadata,
+  type DbTransaction,
   threads,
   type DbConnection,
 } from "@omnyo/db";
@@ -24,7 +26,6 @@ import {
   permissionModeSchema,
   threadScope,
 } from "@omnyo/domain";
-import { z } from "zod";
 import { ApiError } from "../../errors.js";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { audienceForThread } from "../../ws/audience.js";
@@ -52,9 +53,10 @@ import {
   moveIdleThread,
   readTemporaryCopyReturnOrigin,
 } from "./idle-move.js";
-import { idleMoveAttempt } from "./idle-move-state.js";
+import { idleConflict, idleMoveAttempt } from "./idle-move-state.js";
 import { pinReturnedFollowUp } from "./overflow-return.js";
 import { requestQueuedMessageDispatch } from "./queued-message-dispatch.js";
+import { threadMutation } from "./thread-context-mutation-guard.js";
 import { buildExecutionOptionsNow } from "./thread-commands.js";
 import {
   appendThreadEventInTransaction,
@@ -63,30 +65,20 @@ import {
 import { resolveExistingThreadPermissionMode } from "./thread-execution-plan.js";
 import { assertHostAllowsExecutionForUser } from "./thread-host-admission.js";
 import type { StartMoveTargetProbe } from "./thread-start-move.js";
-
-const TEMPORARY_COPY_PLUGIN_ID = "environment-temporary-copy";
-
-const PENDING_RETURN_KEY = "pendingReturn";
-
-const MAX_CONTINUE_PROMPT_CHARS = 16_000;
+import {
+  clearPendingReturn,
+  MAX_CONTINUE_PROMPT_CHARS,
+  readPendingReturn,
+  scheduleReturn,
+  TEMPORARY_COPY_PLUGIN_ID,
+  type PendingReturn,
+} from "./temporary-copy-return-state.js";
 
 const AUTO_RETURN_DIRTY_COOLDOWN_MS = 60_000;
 
 const AUTO_RETURN_FAILURE_COOLDOWN_MS = 5 * 60_000;
 
 const AUTO_RETURN_MAX_PER_SWEEP = 8;
-
-const pendingReturnSchema = z
-  .object({
-    environmentId: z.string().min(1),
-    targetHostId: z.string().min(1),
-    ownerUserId: z.string().min(1),
-    continuePrompt: z.string().min(1).max(MAX_CONTINUE_PROMPT_CHARS).nullable(),
-    requestedAt: z.number().int().nonnegative(),
-  })
-  .strict();
-
-type PendingReturn = z.infer<typeof pendingReturnSchema>;
 
 type ReturnDeps = LoggedPendingInteractionWorkSessionDeps;
 
@@ -138,34 +130,6 @@ function hostDisplayName(db: DbConnection, hostId: string): string {
   return getHost(db, hostId)?.name || "its original machine";
 }
 
-function clearPendingReturn(db: DbConnection, threadId: string): void {
-  patchThreadPluginMetadata(db, {
-    threadId,
-    pluginId: TEMPORARY_COPY_PLUGIN_ID,
-    set: {},
-    remove: [PENDING_RETURN_KEY],
-  });
-}
-
-function readPendingReturn(
-  db: DbConnection,
-  threadId: string,
-): PendingReturn | null {
-  const stored = getThreadPluginMetadata(
-    db,
-    threadId,
-    TEMPORARY_COPY_PLUGIN_ID,
-  );
-
-  if (stored.corrupt) return null;
-
-  const parsed = pendingReturnSchema.safeParse(
-    stored.metadata[PENDING_RETURN_KEY],
-  );
-
-  return parsed.success ? parsed.data : null;
-}
-
 type DbThread = NonNullable<ReturnType<typeof getThread>>;
 
 function resolveContinuationExecution(deps: ReturnDeps, thread: DbThread) {
@@ -207,45 +171,33 @@ function resolveContinuationExecution(deps: ReturnDeps, thread: DbThread) {
 }
 
 function enqueueReturnContinuation(
+  tx: DbTransaction,
   deps: ReturnDeps,
   thread: DbThread,
   continuePrompt: string,
 ): string {
   const execution = resolveContinuationExecution(deps, thread);
 
-  const queued = deps.db.transaction(
-    (tx) => {
-      const row = createQueuedThreadMessageInTransaction(tx, {
-        threadId: thread.id,
-        position: "first",
-        content: [{ type: "text", text: continuePrompt, mentions: [] }],
-        origin: null,
-        originPluginId: null,
-        model: execution.model,
-        reasoningLevel: execution.reasoningLevel,
-        permissionMode: execution.permissionMode,
-        serviceTier: execution.serviceTier,
-        waitingOn: null,
-        sendAt: null,
-        systemNotice: null,
-        deliveryMode: "queue",
-        payload: { kind: "inline" },
-      });
+  const row = createQueuedThreadMessageInTransaction(tx, {
+    threadId: thread.id,
+    position: "first",
+    content: [{ type: "text", text: continuePrompt, mentions: [] }],
+    origin: null,
+    originPluginId: null,
+    model: execution.model,
+    reasoningLevel: execution.reasoningLevel,
+    permissionMode: execution.permissionMode,
+    serviceTier: execution.serviceTier,
+    waitingOn: null,
+    sendAt: null,
+    systemNotice: null,
+    deliveryMode: "queue",
+    payload: { kind: "inline" },
+  });
 
-      pinReturnedFollowUp(tx, thread.id, row.id);
+  pinReturnedFollowUp(tx, thread.id, row.id);
 
-      return row;
-    },
-    { behavior: "immediate" },
-  );
-
-  deps.hub.notifyThread(
-    thread.id,
-    ["queue-changed"],
-    audienceForThread(deps.db, thread.id),
-  );
-
-  return queued.id;
+  return row.id;
 }
 
 function appendFailedReturnEvent(
@@ -255,8 +207,10 @@ function appendFailedReturnEvent(
   message: string,
 ): void {
   const sequence = deps.db.transaction(
-    (tx) =>
-      appendThreadEventInTransaction(tx, {
+    (tx) => {
+      clearPendingReturn(tx, thread.id);
+
+      return appendThreadEventInTransaction(tx, {
         threadId: thread.id,
         environmentId,
         type: "system/operation",
@@ -267,7 +221,8 @@ function appendFailedReturnEvent(
           status: "failed",
           message,
         },
-      }),
+      });
+    },
     { behavior: "immediate" },
   );
 
@@ -302,12 +257,14 @@ function isOrdinaryIndependentThread(
   );
 }
 
-function hasPendingWork(deps: ReturnDeps, threadId: string): boolean {
+function hasPendingWork(deps: ReturnDeps, thread: DbThread): boolean {
+  const threadId = thread.id;
   const { db } = deps;
   const preparing = getPreparingEnvironment(db, threadId);
 
   return (
-    hasPendingIdleMoveWork(deps, threadId) ||
+    threadMutation(threadId) !== undefined ||
+    hasPendingIdleMoveWork(deps, thread) ||
     Boolean(idleMoveAttempt(db, threadId)) ||
     Boolean(preparing && preparing.teardownStatus !== "removed")
   );
@@ -492,61 +449,28 @@ export async function requestTemporaryCopyReturn(
     );
   }
 
-  const originHostName = hostDisplayName(db, returnOrigin.hostId);
+  const threadId = thread.id;
+  const current = getThread(db, threadId);
 
-  if (thread.status === "idle") {
-    const result = await moveIdleThread(
-      deps,
-      {
-        kind: "move",
-        moveId: randomUUID(),
-        threadId: thread.id,
-        ownerUserId: args.ownerUserId,
-        hostId: returnOrigin.hostId,
-        expectedHostId: environment.hostId,
-        expectedEnvironmentId: environment.id,
-        expectedSequence: getLatestThreadSequence(db, { threadId: thread.id }),
-        includeLocalEdits: false,
-      },
-      probe,
-      { pinMachine: false, message: `Returned to ${originHostName}.` },
+  if (
+    !current ||
+    current.ownerUserId !== args.ownerUserId ||
+    current.environmentId !== environment.id ||
+    !isOrdinaryIndependentThread(db, current) ||
+    !["idle", "active", "stopping"].includes(current.status) ||
+    idleMoveAttempt(db, threadId)
+  )
+    idleConflict("The chat changed while checking the workspace.");
+
+  if (
+    thread.status === "idle" &&
+    current.status === "idle" &&
+    (getOpenExplicitWait(db, threadId) ||
+      listQueuedThreadMessages(db, threadId, { includeClaimed: true }).length)
+  )
+    idleConflict(
+      "Finish pending work and clear the queue before moving this chat.",
     );
-
-    if (result.kind !== "moved") {
-      throw new ApiError(
-        409,
-        "placement_refused",
-        result.message ?? "Could not return this chat to its original machine.",
-      );
-    }
-
-    clearPendingReturn(db, thread.id);
-
-    let queuedMessageId: string | undefined;
-
-    if (continuePrompt !== null) {
-      const refreshed = getThread(db, thread.id);
-
-      if (refreshed) {
-        queuedMessageId = enqueueReturnContinuation(
-          deps,
-          refreshed,
-          continuePrompt,
-        );
-        requestQueuedMessageDispatch(deps, {
-          kind: "thread-ready",
-          threadId: thread.id,
-        });
-      }
-    }
-
-    return {
-      status: "returned",
-      originHostId: returnOrigin.hostId,
-      originHostName,
-      ...(queuedMessageId === undefined ? {} : { queuedMessageId }),
-    };
-  }
 
   const pending: PendingReturn = {
     environmentId: environment.id,
@@ -556,25 +480,29 @@ export async function requestTemporaryCopyReturn(
     requestedAt: Date.now(),
   };
 
-  const patched = patchThreadPluginMetadata(db, {
-    threadId: thread.id,
-    pluginId: TEMPORARY_COPY_PLUGIN_ID,
-    set: { [PENDING_RETURN_KEY]: pending },
-    remove: [],
-  });
+  scheduleReturn(db, threadId, pending);
 
-  if (!patched.ok) {
-    throw new ApiError(
-      409,
-      "placement_refused",
-      "Could not schedule returning this chat. Check its preferences.",
-    );
-  }
+  const origin = {
+    originHostId: returnOrigin.hostId,
+    originHostName: hostDisplayName(db, returnOrigin.hostId),
+  };
+
+  const result = await performPendingReturn(deps, threadId, probe);
+
+  if (result.kind === "failed")
+    throw new ApiError(409, "placement_refused", result.message);
+
+  if (result.kind === "deferred") return { status: "scheduled", ...origin };
+
+  if (result.queuedMessageId)
+    requestQueuedMessageDispatch(deps, { kind: "thread-ready", threadId });
 
   return {
-    status: "scheduled",
-    originHostId: returnOrigin.hostId,
-    originHostName,
+    status: "returned",
+    ...origin,
+    ...(result.queuedMessageId
+      ? { queuedMessageId: result.queuedMessageId }
+      : {}),
   };
 }
 
@@ -583,45 +511,53 @@ export async function executePendingTemporaryCopyReturnIfPresent(
   threadId: string,
   probe?: StartMoveTargetProbe,
 ): Promise<boolean> {
+  const result = await performPendingReturn(deps, threadId, probe);
+
+  return result.kind === "returned";
+}
+
+type ReturnAttempt =
+  | { kind: "deferred" }
+  | { kind: "returned"; queuedMessageId?: string }
+  | { kind: "failed"; message: string };
+
+async function performPendingReturn(
+  deps: ReturnDeps,
+  threadId: string,
+  probe?: StartMoveTargetProbe,
+): Promise<ReturnAttempt> {
   const { db } = deps;
   const pending = readPendingReturn(db, threadId);
 
-  if (!pending) return false;
+  if (!pending) return { kind: "deferred" };
 
   const thread = getThread(db, threadId);
+  const environment = getEnvironment(db, pending.environmentId);
 
   if (
     !thread ||
     thread.deletedAt !== null ||
     thread.archivedAt !== null ||
     thread.ownerUserId !== pending.ownerUserId ||
-    thread.environmentId !== pending.environmentId
+    thread.environmentId !== pending.environmentId ||
+    !environment ||
+    environment.teardownStatus !== null
   ) {
     clearPendingReturn(db, threadId);
 
-    return false;
+    return {
+      kind: "failed",
+      message: "The original return request no longer matches this chat.",
+    };
   }
 
-  if (thread.status !== "idle") return false;
-
-  if (
-    getOpenExplicitWait(db, threadId) ||
-    listQueuedThreadMessages(db, threadId, { includeClaimed: true }).length > 0
-  ) {
-    return false;
-  }
-
-  const environment = getEnvironment(db, pending.environmentId);
-
-  if (!environment || environment.teardownStatus !== null) {
-    clearPendingReturn(db, threadId);
-
-    return false;
-  }
+  if (thread.status !== "idle" || hasPendingWork(deps, thread))
+    return { kind: "deferred" };
 
   const originHostName = hostDisplayName(db, pending.targetHostId);
-  let moved = false;
-  let failureMessage = "Move failed.";
+  const expectedSequence = getLatestThreadSequence(db, { threadId });
+  let queuedMessageId: string | undefined;
+  let message: string;
 
   try {
     const result = await moveIdleThread(
@@ -634,49 +570,66 @@ export async function executePendingTemporaryCopyReturnIfPresent(
         hostId: pending.targetHostId,
         expectedHostId: environment.hostId,
         expectedEnvironmentId: environment.id,
-        expectedSequence: getLatestThreadSequence(db, { threadId }),
+        expectedSequence,
         includeLocalEdits: false,
       },
       probe,
-      { pinMachine: false, message: `Returned to ${originHostName}.` },
+      {
+        pinMachine: false,
+        message: `Returned to ${originHostName}.`,
+        commitReturn(tx) {
+          clearPendingReturn(tx, threadId);
+
+          if (pending.continuePrompt !== null)
+            queuedMessageId = enqueueReturnContinuation(
+              tx,
+              deps,
+              thread,
+              pending.continuePrompt,
+            );
+        },
+      },
     );
 
-    if (result.kind === "moved") {
-      moved = true;
-    } else if (result.message) {
-      failureMessage = result.message;
+    if (result.kind === "moved")
+      return {
+        kind: "returned",
+        ...(queuedMessageId ? { queuedMessageId } : {}),
+      };
+
+    if (result.kind === "cancelled") {
+      clearPendingReturn(db, threadId);
+
+      return { kind: "failed", message: "Move cancelled." };
     }
+
+    message = result.message ?? "Move failed.";
   } catch (error) {
-    failureMessage =
-      error instanceof ApiError
-        ? error.message
-        : error instanceof Error
-          ? error.message
-          : "Move failed.";
-  } finally {
-    clearPendingReturn(db, threadId);
+    if (!(error instanceof ApiError)) throw error;
+
+    message = error.message;
   }
 
-  if (moved) {
-    if (pending.continuePrompt !== null) {
-      const updated = getThread(db, threadId);
+  const current = getThread(db, threadId);
 
-      if (updated) {
-        enqueueReturnContinuation(deps, updated, pending.continuePrompt);
-      }
-    }
-
-    return true;
-  }
+  if (
+    current?.environmentId === pending.environmentId &&
+    (current.status === "active" ||
+      current.status === "stopping" ||
+      (findLastRootStoredTurnStarted(db, { threadId })?.sequence ?? 0) >
+        expectedSequence ||
+      hasPendingIdleMoveWork(deps, current))
+  )
+    return { kind: "deferred" };
 
   appendFailedReturnEvent(
     deps,
     thread,
     environment.id,
-    `Could not return to ${originHostName}: ${failureMessage}`,
+    `Could not return to ${originHostName}: ${message}`,
   );
 
-  return false;
+  return { kind: "failed", message };
 }
 
 export function isOriginHealthyForAutoReturn(
@@ -754,13 +707,9 @@ export async function maybeAutoReturnOverflowCopy(
 
   if (pin.corrupt || pin.metadata.machinePinned === true) return false;
 
-  if (hasPendingWork(deps, threadId)) return false;
+  if (hasPendingWork(deps, thread)) return false;
 
-  if (readPendingReturn(db, threadId)) {
-    requestQueuedMessageDispatch(deps, { kind: "thread-ready", threadId });
-
-    return false;
-  }
+  if (readPendingReturn(db, threadId)) return false;
 
   const returnOrigin = readTemporaryCopyReturnOrigin(db, thread, environment);
 
@@ -858,6 +807,28 @@ export async function runAutoReturnOverflowCopiesSweep(
   deps: ReturnDeps,
   probe?: StartMoveTargetProbe,
 ): Promise<void> {
+  const requests = deps.db
+    .select({ threadId: threads.id })
+    .from(threads)
+    .innerJoin(
+      threadPluginMetadata,
+      eq(threadPluginMetadata.threadId, threads.id),
+    )
+    .where(
+      and(
+        eq(threadPluginMetadata.pluginId, TEMPORARY_COPY_PLUGIN_ID),
+        eq(threads.status, "idle"),
+        isNull(threads.deletedAt),
+        isNull(threads.archivedAt),
+      ),
+    )
+    .all();
+
+  for (const { threadId } of requests) {
+    if (readPendingReturn(deps.db, threadId))
+      requestQueuedMessageDispatch(deps, { kind: "thread-ready", threadId });
+  }
+
   const candidates = deps.db
     .select({ threadId: threads.id })
     .from(threads)

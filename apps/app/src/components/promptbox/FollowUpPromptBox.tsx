@@ -1,4 +1,5 @@
 import { useAtomValue } from "jotai";
+import { PromptStopButton } from "./PromptStopButton";
 import { ComposerControl } from "./ComposerToolbar";
 import {
   useInterfaceOption,
@@ -261,6 +262,7 @@ export interface FollowUpPromptBoxProps {
   stack: ReactNode | null;
   inlineCompanion?: ReactNode;
   queue?: ReactNode | null;
+  editingQueue?: boolean;
   queuedMessageCount: number;
   activePromptMode?: ThreadTimelineActivePromptMode | null;
   composer: FollowUpComposerProps | null;
@@ -413,6 +415,7 @@ function FollowUpPromptBoxWithComposer({
   takeArrivalText = null,
   focusEndKey,
   yieldsExistingFocus,
+  editingQueue = false,
   isPrimaryComposer = true,
   showScrollToBottomButton = true,
   pendingInteraction = null,
@@ -713,7 +716,7 @@ function FollowUpPromptBoxWithComposer({
       return true;
     },
     0,
-    composerTerminal !== null,
+    composerTerminal !== null && !editingQueue,
     ownsComposerTerminalCommand,
   );
 
@@ -809,7 +812,7 @@ function FollowUpPromptBoxWithComposer({
           role="status"
           aria-label="Loading model controls"
           data-loading-model-controls=""
-          className="h-4 w-40 min-w-0 rounded bg-muted md:w-60"
+          className="h-7 w-36 min-w-0 shrink rounded-lg bg-muted"
         />
       ) : (
         <>
@@ -1062,7 +1065,7 @@ function FollowUpPromptBoxWithComposer({
       ref={composerInteractionRef}
       className="relative z-20"
       data-follow-up-composer=""
-      hidden={hasPendingInteraction || showsMobileActionRow}
+      hidden={hasPendingInteraction || showsMobileActionRow || editingQueue}
       onFocusCapture={handleComposerFocus}
     >
       <div
@@ -1084,12 +1087,25 @@ function FollowUpPromptBoxWithComposer({
             : undefined
         }
       >
+        {isStopping && (
+          <div
+            role="status"
+            className="flex items-center gap-1.5 px-4 pt-2 text-xs text-muted-foreground"
+          >
+            <Icon
+              name="Spinner"
+              className="size-3.5 motion-safe:animate-spin"
+              aria-hidden
+            />
+            Stopping…
+          </div>
+        )}
         <PromptBoxWithScrollAnchor
           surface={DOCKED_PROMPT_SURFACE}
           id={id}
-          autoFocus={autoFocus}
+          autoFocus={autoFocus && !editingQueue}
           promptBoxRef={promptBoxRef}
-          onFocusCommand={extensionController.focus}
+          onFocusCommand={editingQueue ? undefined : extensionController.focus}
           voice={voice}
           value={composer.message}
           mentionRanges={composer.mentionRanges}
@@ -1188,7 +1204,21 @@ function FollowUpPromptBoxWithComposer({
                 ? machineStatus
                 : null
             }
-            composerElement={composerElement}
+            composerElement={
+              <>
+                {composerElement}
+                {editingQueue && onStopRuntime && !hasPendingInteraction && (
+                  <div className="flex items-center justify-end gap-2 px-3 py-1.5 text-xs text-muted-foreground">
+                    Current run
+                    <PromptStopButton
+                      className="size-8 rounded-full"
+                      onStop={onStopRuntime}
+                      hint={stopHint}
+                    />
+                  </div>
+                )}
+              </>
+            }
             composerLip={composerLip}
             backgroundActivity={backgroundActivity}
             showsPrompt={showsPrompt}
@@ -1316,14 +1346,23 @@ function ComposerModeRegistrars({
                   className="size-3.5 shrink-0 text-timeline-accent"
                   aria-hidden
                 />
-                <span className="min-w-0 truncate font-medium text-foreground">
+                <span
+                  data-handoff-label=""
+                  className="min-w-0 truncate font-medium text-foreground"
+                >
                   Handoff to new chat
+                </span>
+                <span
+                  data-handoff-short=""
+                  className="hidden min-w-0 truncate font-medium text-foreground"
+                >
+                  Handoff
                 </span>
                 <Button
                   type="button"
                   size="icon-xs"
                   variant="ghost"
-                  className="ml-auto shrink-0 text-subtle-foreground"
+                  className="ml-auto size-7 shrink-0 rounded-full text-subtle-foreground max-md:size-8"
                   onClick={handoff.onExit}
                   disabled={executionControlsDisabled}
                   aria-label="Exit handoff"

@@ -1194,12 +1194,18 @@ importers:
       hono:
         specifier: ^4.13.28
         version: 4.13.28
+      mdast-util-from-markdown:
+        specifier: ^2.0.2
+        version: 2.0.2
       mime-types:
         specifier: ^3.0.2
         version: 3.0.2
       npm:
         specifier: 11.21.3
         version: 11.21.3
+      omnyo-plugin-inline-vis:
+        specifier: workspace:*
+        version: link:../../plugins/inline-vis
       parse5:
         specifier: 8.1.1
         version: 8.1.1
@@ -1218,6 +1224,9 @@ importers:
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@22.20.8)
+      unist-util-visit:
+        specifier: ^5.2.0
+        version: 5.2.0
       ws:
         specifier: 8.23.4
         version: 8.23.4

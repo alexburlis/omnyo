@@ -90,7 +90,10 @@ export class RuntimeTurnState {
 
   observe(event: ThreadEvent): void {
     if (event.type === "turn/started") {
-      if (event.parentToolCallId) {
+      if (
+        event.parentToolCallId ||
+        this.activeTurnIdByThreadId.has(event.threadId)
+      ) {
         return;
       }
 

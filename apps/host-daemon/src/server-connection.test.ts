@@ -50,6 +50,8 @@ interface ConnectionFixtureArgs extends CreateServerClientFixtureArgs {
   ) => void | Promise<void>;
   onTerminalMessage?: ServerConnectionOptions["onTerminalMessage"];
   onTerminalRetain?: ServerConnectionOptions["onTerminalRetain"];
+  onManagedCommandExitAck?: ServerConnectionOptions["onManagedCommandExitAck"];
+  acceptsManagedCommandExits?: () => boolean;
   startupTimeoutMs?: number;
 }
 
@@ -213,7 +215,10 @@ function createConnectionFixture(args: ConnectionFixtureArgs = {}) {
     localApiPort: 38_887,
     logger,
     serverHeaders: args.serverHeaders,
-    serverClient: serverClient.serverClient,
+    serverClient: {
+      ...serverClient.serverClient,
+      acceptsManagedCommandExits: args.acceptsManagedCommandExits,
+    },
     serverUrl: "http://127.0.0.1:3334",
     protocolSelfUpdater: args.protocolSelfUpdater,
     onSelfUpdateInstalled: args.onSelfUpdateInstalled,
@@ -227,6 +232,7 @@ function createConnectionFixture(args: ConnectionFixtureArgs = {}) {
     onHostRpcRequest: args.onHostRpcRequest,
     onTerminalMessage: args.onTerminalMessage,
     onTerminalRetain: args.onTerminalRetain,
+    onManagedCommandExitAck: args.onManagedCommandExitAck,
     startupTimeoutMs: args.startupTimeoutMs,
     setSession,
     createWebSocket: webSocket.createWebSocket,
@@ -1086,6 +1092,59 @@ describe("ServerConnection", () => {
             ),
         ).toContainEqual({ ...exited, exitedAt: expect.any(Number) }),
       );
+    } finally {
+      await connection.shutdown();
+    }
+  });
+
+  it("keeps a recovered managed exit pending until a capable server acknowledges it", async () => {
+    vi.useFakeTimers();
+    const ack = vi.fn();
+    let capable = false;
+
+    const { connection, webSocket } = createConnectionFixture({
+      acceptsManagedCommandExits: () => capable,
+      onManagedCommandExitAck: ack,
+    });
+
+    const exited = {
+      type: "terminal.exited" as const,
+      terminalId: "term-managed",
+      closeReason: "process-exit" as const,
+      exitCode: null,
+      daemonInstanceId: "old-instance",
+      treeTermination: "confirmed" as const,
+      timedOut: true,
+      exitedAt: Date.now(),
+    };
+
+    try {
+      expect(connection.sendMessage(exited)).toBe(false);
+      await connection.start();
+      const socket = webSocket.sockets[0]!;
+
+      const exitsSent = () =>
+        vi
+          .mocked(socket.send)
+          .mock.calls.map(([frame]) => decodeDaemonWirePayload(frame)?.message)
+          .filter((message) => message?.type === "terminal.exited");
+
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(exitsSent()).toEqual([]);
+      capable = true;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(exitsSent()).toEqual([exited]);
+
+      const data = JSON.stringify({
+        type: "terminal.exit-ack",
+        terminalId: exited.terminalId,
+      });
+
+      socket.onmessage?.({ data });
+      socket.onmessage?.({ data });
+      expect(ack).toHaveBeenCalledExactlyOnceWith(exited.terminalId);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(exitsSent()).toEqual([exited]);
     } finally {
       await connection.shutdown();
     }

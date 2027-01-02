@@ -97,6 +97,7 @@ import {
 } from "@/components/promptbox/composer-selection-settle";
 import { AutomationApprovals } from "@/components/approvals/AutomationApprovals";
 import { ThreadPendingInteractionBanners } from "@/components/thread/pending-interactions/ThreadPendingInteractionBanner";
+import { LinkedQuestions } from "@/components/thread/pending-interactions/LinkedQuestions";
 import { blocksTurn } from "@/components/thread/pending-interactions/interaction-request";
 import { NativeThreadAttention } from "@/components/thread/user-questions/NativeThreadAttention";
 import {
@@ -440,6 +441,7 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
 
   const {
     hasNativeAttention,
+    hasLinkedQuestions,
     hasRequiredNativeQuestion,
     threadQuestions: mobileNativeQuestions,
   } = useThreadAttentionFlags(thread.id);
@@ -3267,12 +3269,23 @@ export const ThreadDetailPromptArea = memo(function ThreadDetailPromptArea({
               <AutomationApprovals surface="chat" threadId={thread.id} />
             ) : null}
             {hostedDecisionKey !== null ? pendingInteractionNode : null}
+            {hasLinkedQuestions &&
+            !shouldHideComposer &&
+            thread.deletedAt === null &&
+            readOnlyViewerPermission === null ? (
+              <LinkedQuestions threadId={thread.id} />
+            ) : null}
             {childPendingInteractionBanners}
             {hasMobileNeedsYou ? null : pinnedPendingInteractionNode}
           </>
         }
         stack={pendingInteractionNode ? pendingInteractionStack : promptStack}
         inlineCompanion={<ThreadCompanionInlineSlot />}
+        editingQueue={Boolean(
+          queuedMessageEditor &&
+          promptQueue &&
+          (!pendingInteractionNode || hostedDecisionKey !== null),
+        )}
         queue={
           pendingInteractionNode && hostedDecisionKey === null ? null : (
             <>

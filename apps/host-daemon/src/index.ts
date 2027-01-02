@@ -139,7 +139,13 @@ const isMainModule =
   typeof entrypointPath === "string" &&
   fileURLToPath(import.meta.url) === entrypointPath;
 
-if (isMainModule) {
+if (
+  isMainModule &&
+  process.send &&
+  process.argv[2] === "--managed-command-supervisor"
+) {
+  await import("./terminals/managed-command-supervisor.js");
+} else if (isMainModule) {
   const diagnosticsLogsDir = resolveDiagnosticsLogsDir();
 
   const handleMainFailure: MainFailureHandler = (error) => {

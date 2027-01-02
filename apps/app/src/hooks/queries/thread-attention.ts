@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ThreadAttentionSnapshot } from "@omnyo/domain";
 import { sdk } from "@/lib/sdk";
 import { wsManager } from "@/lib/ws";
 import { REALTIME_OWNED_STATIC_CACHE_QUERY_POLICY } from "./query-policies";
@@ -12,6 +13,7 @@ import {
 import {
   refreshThreadAttentionCache,
   replaceThreadAttentionItems,
+  revokeQuestionLinks,
   threadAttentionQueryKey,
 } from "../cache-owners/thread-attention-cache-owner";
 
@@ -32,19 +34,53 @@ export function useThreadAttentionCache() {
     };
 
     const changed = wsManager.onChanged((message) => {
-      if (message.entity !== "thread" || !message.id) return;
+      if (
+        (message.entity === "system" &&
+          message.changes.includes("team-changed")) ||
+        (message.entity === "project" &&
+          message.changes.includes("project-deleted"))
+      ) {
+        revokeQuestionLinks(client);
+        refresh();
+
+        return;
+      }
+
+      if (message.entity !== "thread") return;
+      const deleted = message.changes.includes("thread-deleted");
+      const entry = message.metadata?.listEntry;
+
+      const revoked =
+        deleted ||
+        message.changes.includes("archived-changed") ||
+        (entry &&
+          (entry.visibility !== "visible" ||
+            entry.archivedAt !== null ||
+            entry.deletedAt !== null ||
+            entry.pluginHome));
+
       const items = message.metadata?.attentionItems;
 
-      if (items) {
-        replaceThreadAttentionItems(client, message.id, items);
-      } else if (message.changes.includes("thread-deleted")) {
+      if (revoked) revokeQuestionLinks(client, message.id);
+
+      if (deleted && message.id) {
         replaceThreadAttentionItems(client, message.id, {
           questions: [],
           callbacks: [],
         });
-      } else if (message.changes.includes("archived-changed")) {
+      } else if (items && message.id)
+        replaceThreadAttentionItems(client, message.id, items);
+
+      if (
+        revoked ||
+        items ||
+        message.changes.includes("interactions-changed") ||
+        (message.changes.includes("title-changed") &&
+          client
+            .getQueryData<ThreadAttentionSnapshot>(threadAttentionQueryKey)
+            ?.linkedQuestions?.some((link) => link.threadId === message.id))
+      )
         refresh();
-      }
     });
 
     const connected = wsManager.onConnected((event) => {
@@ -99,6 +135,7 @@ export function useThreadAttentionFlags(
       if (projected === undefined) {
         return {
           hasThreadQuestion: false,
+          hasLinkedQuestions: false,
           hasThreadCallback: false,
           hasRequiredQuestion: false,
           threadQuestions: EMPTY_THREAD_QUESTIONS,
@@ -122,6 +159,10 @@ export function useThreadAttentionFlags(
 
       return {
         hasThreadQuestion,
+        hasLinkedQuestions:
+          projected.linkedQuestions?.some(
+            (link) => link.sourceThreadId === threadId,
+          ) ?? false,
         hasThreadCallback,
         hasRequiredQuestion,
         threadQuestions: hasThreadQuestion
@@ -140,5 +181,13 @@ export function useThreadAttentionFlags(
 
   const threadQuestions = query.data?.threadQuestions ?? EMPTY_THREAD_QUESTIONS;
 
-  return { hasNativeAttention, hasRequiredNativeQuestion, threadQuestions };
+  const hasLinkedQuestions =
+    !query.error && query.data?.hasLinkedQuestions === true;
+
+  return {
+    hasNativeAttention,
+    hasRequiredNativeQuestion,
+    threadQuestions,
+    hasLinkedQuestions,
+  };
 }

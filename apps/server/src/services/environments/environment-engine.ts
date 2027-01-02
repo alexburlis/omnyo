@@ -1632,6 +1632,7 @@ interface SettleEnvironmentProvisionCancelCommandResultArgs {
 
 interface FailEnvironmentProvisioningDurablyArgs {
   environmentId: string;
+  errorCode: string;
   failureEntry: ProvisioningTranscriptEntry;
   failureReason: string;
   provisioningId: string;
@@ -1866,12 +1867,11 @@ function recordEnvironmentProvisioningFailureInTransaction(
   for (const thread of failureThreads) {
     clearThreadProvisionSchedule(thread.id);
 
-    const returned = requeueFailedOverflow(
-      deps,
-      thread.id,
-      environment.id,
-      true,
-    );
+    const returned = requeueFailedOverflow(deps, thread.id, environment.id, {
+      stage: "attach",
+      code: args.errorCode,
+      detail: args.failureReason,
+    });
 
     if (returned) {
       actions.push({ run: (next) => resumeReturnedOverflow(next, returned) });
@@ -2116,6 +2116,7 @@ function settleEnvironmentProvisionOutcome(
 
   const actions = recordEnvironmentProvisioningFailureInTransaction(args.deps, {
     environmentId: args.command.environmentId,
+    errorCode: args.report.errorCode,
     failureReason: args.report.errorMessage,
     provisioningId: environmentProvisioningId,
     failureEntry: {
@@ -2237,6 +2238,7 @@ function interruptUnrecoverableEnvironmentProvisioning(
         },
         {
           environmentId: environment.id,
+          errorCode: "provisioning_interrupted",
           failureReason: args.reason,
           provisioningId: `env-${environment.id}-interrupted`,
           failureEntry: {

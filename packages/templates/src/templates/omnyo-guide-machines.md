@@ -105,6 +105,11 @@ omnyo machine rtk-status <machine>
 omnyo machine provider-cli install <machine> <provider-id>
 --action <install|update> [--yes]
 
+For one bounded command on a machine, use `omnyo run --machine <id-or-name>
+--admission shared --operation-id <uuid> -- <program> [args...]`. Choose
+`exclusive` to wait for other managed commands on that machine to finish.
+See `omnyo guide terminals` for retries, limits and terminal IDs.
+
 `provider-cli detect` checks for Claude Code, Codex, and ACP executables
 even when their Omnyo provider plugins are disabled.
 

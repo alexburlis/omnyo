@@ -1142,7 +1142,7 @@ describe("ComposerAboveDock combinations", () => {
 
     expect(activeStrip.hasAttribute("data-composer-strip-idle")).toBe(false);
     expect(activeStrip.style.getPropertyValue("--composer-strip-columns")).toBe(
-      "minmax(0, 1fr) minmax(0, 2fr)",
+      "minmax(0, 1fr) fit-content(65%)",
     );
     expect(
       activeStrip

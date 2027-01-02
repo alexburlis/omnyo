@@ -1,3 +1,8 @@
+import {
+  CommandAdmission,
+  eligibleCommands,
+} from "../../src/services/terminals/command-admission.js";
+import { randomUUID } from "node:crypto";
 import { replaceMachineEnvironment } from "../../src/services/machines/environment-settings.js";
 import * as gitCredentials from "../../src/services/machines/git-credentials.js";
 import {
@@ -23,6 +28,7 @@ import { readJson } from "../helpers/json.js";
 import {
   expireArchiveUndoGrace,
   seedHost,
+  seedEnvironment,
   seedPrimaryHost,
   seedProjectWithSource,
   seedSession,
@@ -175,6 +181,323 @@ describe("public terminal routes", () => {
     for (const harness of harnesses) {
       await harness.cleanup();
     }
+  });
+
+  function admit(
+    fixture: TerminalFixture,
+    mode: "shared" | "exclusive",
+    operationId = randomUUID(),
+    threadId = fixture.thread.id,
+  ) {
+    return jsonReq(fixture, "/api/v1/terminals", "POST", {
+      cols: 100,
+      rows: 30,
+      target: { kind: "thread", threadId },
+      admission: { mode, operationId },
+      start: { mode: "argv", argv: ["tool", "private-argument"] },
+    });
+  }
+
+  async function submit(
+    fixture: TerminalFixture,
+    mode: "shared" | "exclusive",
+    operationId = randomUUID(),
+    threadId = fixture.thread.id,
+  ) {
+    const response = await admit(fixture, mode, operationId, threadId);
+    expect(response.status).toBe(201);
+
+    return terminalSessionSchema.parse(await readJson(response));
+  }
+
+  async function opening(fixture: TerminalFixture, index: number, id: string) {
+    const m = await waitForDaemonMessage(fixture.socket, index);
+
+    if (m.type !== "terminal.open") throw new Error("Missing command");
+    expect(m.terminalId).toBe(id);
+    expect(m.start).toMatchObject({ mode: "argv", timeoutMs: 1_800_000 });
+    acknowledgeTerminalOpen(fixture, m);
+
+    return m;
+  }
+
+  function exitManaged(
+    fixture: TerminalFixture,
+    terminalId: string,
+    exitCode = 0,
+    treeTermination: "confirmed" | "unverified" = "confirmed",
+  ) {
+    sendDaemonMsg(fixture, {
+      type: "terminal.exited",
+      terminalId,
+      exitCode,
+      treeTermination,
+      daemonInstanceId: fixture.session.instanceId,
+      closeReason: "process-exit",
+    });
+  }
+
+  it("drains both earlier builds across chats before the controlled launch, including a failed build retry", async () => {
+    const f = await newFixture();
+    f.harness.hub.recordManagedCommandSupport(f.session.id);
+
+    const another = () =>
+      seedThread(f.harness.deps, {
+        environmentId: f.environment.id,
+        projectId: f.thread.projectId,
+        status: "idle",
+      }).id;
+
+    const one = await submit(f, "shared");
+    const two = await submit(f, "shared", randomUUID(), another());
+    await opening(f, 0, one.id);
+    await opening(f, 1, two.id);
+    const guarded = await submit(f, "exclusive", randomUUID(), another());
+    expect(guarded.title).not.toContain("private-argument");
+    exitManaged(f, two.id, 1);
+    const retry = await submit(f, "shared");
+    expect(readDaemonOperationMessages(f.socket)).toHaveLength(2);
+    expect(
+      await f.harness.deps.terminalSessions.readTerminalOutput({
+        terminalId: retry.id,
+        query: {},
+      }),
+    ).toMatchObject({ chunks: [], status: "starting" });
+    exitManaged(f, one.id);
+    await opening(f, 2, guarded.id);
+    expect(readDaemonOperationMessages(f.socket)).toHaveLength(3);
+    exitManaged(f, guarded.id, 1);
+    await opening(f, 3, retry.id);
+    exitManaged(f, retry.id);
+  });
+
+  it("deduplicates before and after acknowledgement and rejects reuse for another operation", async () => {
+    const f = await newFixture();
+    f.harness.hub.recordManagedCommandSupport(f.session.id);
+    const id = randomUUID();
+
+    const [one, two] = await Promise.all([
+      submit(f, "exclusive", id),
+      submit(f, "exclusive", id),
+    ]);
+
+    expect(two.id).toBe(one.id);
+    await opening(f, 0, one.id);
+    expect((await admit(f, "shared", id)).status).toBe(409);
+    exitManaged(f, one.id);
+    expect(await submit(f, "exclusive", id)).toMatchObject({
+      id: one.id,
+      status: "exited",
+      exitCode: 0,
+    });
+    expect(readDaemonOperationMessages(f.socket)).toHaveLength(1);
+  });
+
+  it("keeps a cancelled waiter from ever opening and requires ownership proof on exit", async () => {
+    const f = await newFixture();
+    f.harness.hub.recordManagedCommandSupport(f.session.id);
+    const one = await submit(f, "exclusive");
+    await opening(f, 0, one.id);
+    const queued = await submit(f, "shared");
+
+    const cancelled = await f.harness.deps.terminalSessions.closeTerminal({
+      terminalId: queued.id,
+      payload: { mode: "force", reason: "user" },
+    });
+
+    expect(cancelled.status).toBe("exited");
+    sendDaemonMsg(f, {
+      type: "terminal.exited",
+      terminalId: one.id,
+      exitCode: 0,
+      daemonInstanceId: "stale",
+      treeTermination: "confirmed",
+      closeReason: "process-exit",
+    });
+    expect(
+      f.harness.deps.terminalSessions.getTerminal({ terminalId: one.id })
+        .status,
+    ).toBe("running");
+    exitManaged(f, one.id, 0, "unverified");
+    expect((await admit(f, "shared")).status).toBe(409);
+    exitManaged(f, one.id);
+    const next = await submit(f, "shared");
+    await opening(f, 1, next.id);
+    exitManaged(f, next.id);
+  });
+
+  it("reconciles coordinator loss before dispatch and a lost exit acknowledgement without replay", async () => {
+    const f = await newFixture();
+    f.harness.hub.recordManagedCommandSupport(f.session.id);
+    const activeId = randomUUID();
+    const first = await submit(f, "shared", activeId);
+    await opening(f, 0, first.id);
+    const waitingId = randomUUID();
+    const waiting = await submit(f, "exclusive", waitingId);
+    const exits: string[] = [];
+
+    const restarted = new CommandAdmission(
+      f.harness.db,
+      (row) => exits.push(row.id),
+      () => {
+        throw new Error("unexpected launch");
+      },
+    );
+
+    restarted.recoverUnsent();
+    restarted.recoverUnsent();
+    expect(exits).toEqual([waiting.id]);
+    expect(await submit(f, "exclusive", waitingId)).toMatchObject({
+      id: waiting.id,
+      status: "exited",
+      exitCode: null,
+    });
+    expect((await submit(f, "shared", activeId)).id).toBe(first.id);
+    restarted.recover(f.host.id, "another-instance", null);
+    expect((await admit(f, "exclusive")).status).toBe(409);
+    exitManaged(f, first.id);
+    exitManaged(f, first.id);
+    const next = await submit(f, "exclusive");
+    await opening(f, 1, next.id);
+    exitManaged(f, next.id);
+    expect(readDaemonOperationMessages(f.socket)).toHaveLength(2);
+  });
+
+  it("releases an unconfirmed command only with evidence of a different boot", async () => {
+    const f = await newFixture();
+    const boot = randomUUID();
+    f.harness.hub.recordManagedCommandSupport(f.session.id, boot);
+    const first = await submit(f, "exclusive");
+    await opening(f, 0, first.id);
+    exitManaged(f, first.id, 0, "unverified");
+    const restarted = new CommandAdmission(f.harness.db, vi.fn(), vi.fn());
+    restarted.recover(f.host.id, "new-daemon", null);
+    expect((await admit(f, "shared")).status).toBe(409);
+    restarted.recover(f.host.id, "new-daemon", boot);
+    expect((await admit(f, "shared")).status).toBe(409);
+    restarted.recover(f.host.id, "new-daemon", randomUUID());
+    const next = await submit(f, "shared");
+    await opening(f, 1, next.id);
+    exitManaged(f, next.id);
+  });
+
+  it("stops a chat's active and queued commands without starting the waiter", async () => {
+    const f = await newFixture();
+    f.harness.hub.recordManagedCommandSupport(f.session.id);
+    const first = await submit(f, "exclusive");
+    await opening(f, 0, first.id);
+    const second = await submit(f, "shared");
+    f.harness.deps.terminalSessions.stopManagedCommands(f.thread.id);
+    expect(
+      f.harness.deps.terminalSessions.getTerminal({ terminalId: second.id })
+        .status,
+    ).toBe("exited");
+    const close = await waitForDaemonMessage(f.socket, 1);
+    expect(close).toMatchObject({
+      type: "terminal.close",
+      terminalId: first.id,
+    });
+    exitManaged(f, first.id, 1);
+    expect(readDaemonOperationMessages(f.socket)).toHaveLength(2);
+  });
+
+  it("admits only a shared prefix or one exclusive for every short arrival sequence", () => {
+    for (let depth = 1; depth <= 7; depth++) {
+      for (let bits = 0; bits < 2 ** depth; bits++) {
+        const rows = Array.from({ length: depth }, (_, i) => ({
+          terminalId: String(i),
+          mode: (bits >> i) & 1 ? ("exclusive" as const) : ("shared" as const),
+          phase: "queued" as const,
+        }));
+
+        const running = eligibleCommands(rows);
+        expect(running).toContain("0");
+
+        for (const [index, row] of rows.entries()) {
+          const blocked =
+            index !== 0 &&
+            (row.mode === "exclusive" ||
+              rows.slice(0, index).some((r) => r.mode === "exclusive"));
+
+          expect(running.includes(row.terminalId)).toBe(!blocked);
+        }
+      }
+    }
+  });
+
+  it("reserves the actual machine across projects and leaves another machine and ordinary terminals free", async () => {
+    const f = await newFixture();
+    const { harness } = f;
+    harness.hub.recordManagedCommandSupport(f.session.id);
+    const one = await submit(f, "exclusive");
+    await opening(f, 0, one.id);
+
+    const { project } = seedProjectWithSource(harness.deps, {
+      hostId: f.host.id,
+      path: "/tmp/independent-project",
+    });
+
+    const other = seedEnvironment(harness.deps, {
+      hostId: f.host.id,
+      path: "/tmp/independent-copy",
+      projectId: project.id,
+      status: "ready",
+    });
+
+    const owner = seedThread(harness.deps, {
+      projectId: project.id,
+      environmentId: other.id,
+      status: "idle",
+    });
+
+    const queued = await submit(f, "shared", randomUUID(), owner.id);
+    const second = seedHost(harness.deps, { id: "independent-machine" });
+    const session = seedSession(harness.deps, second.id);
+    const socket = createFakeDaemonSocket();
+    harness.hub.registerDaemon(session.id, second.id, socket);
+    harness.hub.recordManagedCommandSupport(session.id);
+
+    const response = await jsonReq(f, "/api/v1/terminals", "POST", {
+      cols: 100,
+      rows: 30,
+      target: {
+        kind: "host_path",
+        hostId: second.id,
+        cwd: "/tmp/other-machine",
+      },
+      start: { mode: "argv", argv: ["build"] },
+      admission: { mode: "shared", operationId: randomUUID() },
+    });
+
+    expect(response.status).toBe(201);
+    const next = terminalSessionSchema.parse(await readJson(response));
+    const onOtherMachine = { ...f, host: second, session, socket };
+    await opening(onOtherMachine, 0, next.id);
+    exitManaged(onOtherMachine, next.id);
+
+    const ordinary = jsonReq(f, "/api/v1/terminals", "POST", {
+      cols: 100,
+      rows: 30,
+      target: { kind: "thread", threadId: f.thread.id },
+      start: { mode: "argv", argv: ["read"] },
+    });
+
+    const m = await waitForDaemonMessage(f.socket, 1);
+
+    if (m.type !== "terminal.open")
+      throw new Error("Ordinary command did not start");
+    expect(m.start).toEqual({ mode: "argv", argv: ["read"] });
+    acknowledgeTerminalOpen(f, m);
+    expect((await ordinary).status).toBe(201);
+    exitManaged(f, one.id);
+    await opening(f, 2, queued.id);
+    exitManaged(f, queued.id);
+  });
+
+  it("refuses unsupported execution before creating an owned command", async () => {
+    const f = await newFixture();
+    expect((await admit(f, "exclusive")).status).toBe(409);
+    expect(readDaemonOperationMessages(f.socket)).toHaveLength(0);
   });
 
   it("opens owner terminals on both hosts without automatic GitHub tokens", async () => {

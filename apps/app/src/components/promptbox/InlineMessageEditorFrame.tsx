@@ -33,13 +33,20 @@ export function InlineMessageEditorFrame({
       </span>
       <Button
         type="button"
-        size="icon"
+        size={variant === "embedded" ? "xs" : "icon"}
         variant="ghost"
-        className="ml-auto size-6 shrink-0 text-subtle-foreground"
+        className={cn(
+          "ml-auto shrink-0",
+          variant === "cap" && "size-6 text-subtle-foreground",
+        )}
         onClick={onCancel}
         aria-label={cancelLabel}
       >
-        <Icon name="X" className="size-3" aria-hidden />
+        {variant === "cap" ? (
+          <Icon name="X" className="size-3" aria-hidden />
+        ) : (
+          "Cancel"
+        )}
       </Button>
     </div>
   );

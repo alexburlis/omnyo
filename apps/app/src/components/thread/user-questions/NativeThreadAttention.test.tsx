@@ -51,7 +51,11 @@ vi.mock("@/lib/route-paths", async (importOriginal) => ({
 
 vi.mock("@/lib/sdk", () => ({
   sdk: {
-    experimental_attention: { command: vi.fn(), snapshot: vi.fn() },
+    experimental_attention: {
+      command: vi.fn(),
+      snapshot: vi.fn(),
+      history: vi.fn(async () => ({ questions: [], callbacks: [] })),
+    },
     threads: { get: vi.fn() },
   },
 }));
@@ -83,7 +87,7 @@ vi.mock("../pending-interactions/PendingInteractionShell", () => ({
       {headerBadge}
       <div ref={headerProgressRef} />
       {headerActions}
-      {children?.(true)}
+      {children?.(true, () => {})}
       {errorMessage ? <div role="alert">{errorMessage}</div> : null}
     </div>
   ),
@@ -626,6 +630,9 @@ it("keeps the question visible when submission fails", async () => {
   });
   vi.spyOn(sdk.experimental_attention, "command").mockRejectedValue(
     new Error("Submission failed"),
+  );
+  vi.spyOn(sdk.experimental_attention, "snapshot").mockImplementation(
+    () => new Promise(() => {}),
   );
   render(
     <MemoryRouter>
