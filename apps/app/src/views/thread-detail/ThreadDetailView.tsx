@@ -250,6 +250,7 @@ import type {
   ThreadDetailSentMessageEdit,
 } from "./ThreadDetailPromptArea";
 import type { ThreadPromptParentThreadSection } from "@/components/promptbox/banner/ThreadPromptContextBanner";
+import { isManagedTask } from "@/components/thread/timeline/parallel-tasks";
 import { selectComposerChildThreads } from "@/components/promptbox/child-thread-activity";
 import { ThreadDetailSecondaryContent } from "./ThreadDetailSecondaryContent";
 import {
@@ -2935,6 +2936,49 @@ function ThreadDetailViewContent(
     });
   }, [agentUpdates, childThreads]);
 
+  const { managed, backgroundChildren } = useMemo(() => {
+    const children = (childThreadSubsetQuery.data ?? []).filter((child) =>
+      isManagedTask(child, threadId),
+    );
+
+    const ids = new Set(children.map((child) => child.id));
+    const progress = new Map<string, string>();
+
+    for (const child of liveChildren) {
+      if (ids.has(child.id) && child.progress)
+        progress.set(child.id, child.progress);
+    }
+
+    return {
+      managed: {
+        children,
+        progress,
+        writable:
+          !isReadOnlyDisplay &&
+          !isPlaceholderData &&
+          !childThreadSubsetQuery.isError &&
+          !executionUnavailable &&
+          thread?.id === threadId &&
+          thread.archivedAt === null &&
+          thread.deletedAt === null,
+      },
+      backgroundChildren: children.length
+        ? liveChildren.filter((child) => !ids.has(child.id))
+        : liveChildren,
+    };
+  }, [
+    childThreadSubsetQuery.data,
+    childThreadSubsetQuery.isError,
+    liveChildren,
+    threadId,
+    isReadOnlyDisplay,
+    isPlaceholderData,
+    executionUnavailable,
+    thread?.id,
+    thread?.archivedAt,
+    thread?.deletedAt,
+  ]);
+
   const [dismissedProseKey, setDismissedProseKey] = useState<string | null>(
     null,
   );
@@ -3575,7 +3619,7 @@ function ThreadDetailViewContent(
           ownerRecovery={ownerRecovery}
           parentThreadSection={parentThreadSection}
           childPendingInteractions={childPendingInteractions}
-          childThreads={liveChildren}
+          childThreads={backgroundChildren}
           dismissedNeedsYouKey={dismissedProseKey}
           onDismissNeedsYou={setDismissedProseKey}
           thread={thread}
@@ -3869,6 +3913,7 @@ function ThreadDetailViewContent(
                 compactHeaderActions,
               }}
               timeline={{
+                parallelTasks: managed,
                 topOverlay:
                   hasComposer &&
                   renderSecondaryPanelAsDrawer &&
