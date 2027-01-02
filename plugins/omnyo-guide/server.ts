@@ -3,6 +3,15 @@ import { introduction } from "./introduction.js";
 
 export default async function plugin(api: PluginApi) {
   const settings = api.settings.define({
+    parallelTaskLimit: {
+      type: "select",
+      label: "Parallel workers per chat",
+      description:
+        "Independent tasks can use more of your agent allowance. Machine limits still apply.",
+      options: ["0", "1", "2", "3"],
+      experimental_optionLabels: { "0": "Off" },
+      default: "3",
+    },
     introduction: {
       type: "boolean",
       label: "Send Omnyo introduction",

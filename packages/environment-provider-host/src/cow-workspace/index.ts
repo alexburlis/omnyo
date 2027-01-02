@@ -1,4 +1,9 @@
 export {
+  resolveAutomaticBase,
+  type AutomaticBaseRequest,
+} from "./automatic.js";
+
+export {
   checkBackingStorageAdmission,
   inspectFilesStorage,
   inspectFileStorage,
@@ -39,6 +44,8 @@ export {
   type CommitDeltaClassification,
   type CommitFingerprints,
 } from "./fingerprints.js";
+
+export { hasUnpreservedIgnoredFiles } from "./ignored.js";
 
 export {
   asPlistDict,

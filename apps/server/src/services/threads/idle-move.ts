@@ -23,6 +23,7 @@ import {
   updateThread,
   getPreparingEnvironment,
   type DbConnection,
+  type DbTransaction,
   type EnvironmentRow,
 } from "@omnyo/db";
 import {
@@ -75,6 +76,7 @@ import {
 } from "./idle-move-files.js";
 import { sourceReady } from "./existing-overflow.js";
 import { machineMoveMessage } from "./machine-moves.js";
+import { stageThreadPreviews } from "./move-previews.js";
 import { idleHistory } from "./idle-move-history.js";
 import { idleConflict, idleMoveAttempt } from "./idle-move-state.js";
 import { resolveExistingThreadPermissionMode } from "./thread-execution-plan.js";
@@ -99,6 +101,8 @@ import {
   hasLiveThreadStopInFlight,
 } from "./thread-lifecycle.js";
 import { resolvePendingThreadSessionOptions } from "./thread-session-options.js";
+import { getThreadPromptBannerActivity } from "./thread-runtime-display.js";
+import { readPendingReturn } from "./temporary-copy-return-state.js";
 import { clearThreadPluginInstructionSnapshots } from "./thread-runtime-config.js";
 import {
   hostRpcTargetProbe,
@@ -117,6 +121,7 @@ export type ReturnOrigin = {
 export interface MoveIdleThreadOptions {
   pinMachine?: boolean;
   message?: string;
+  commitReturn?: (tx: DbTransaction) => void;
 }
 
 export function readTemporaryCopyReturnOrigin(
@@ -192,9 +197,10 @@ const running = new WeakMap<DbConnection, Map<string, AbortController>>();
 
 export function hasPendingIdleMoveWork(
   deps: LoggedPendingInteractionWorkSessionDeps,
-  threadId: string,
+  thread: Thread,
 ): boolean {
   const { db } = deps;
+  const threadId = thread.id;
 
   return (
     getThreadStartupContext(db, threadId) !== null ||
@@ -218,6 +224,7 @@ export function hasPendingIdleMoveWork(
     hasLiveThreadStartInFlight(threadId) ||
     hasLiveThreadStopInFlight(threadId) ||
     isThreadContinuationInFlight(threadId) ||
+    getThreadPromptBannerActivity(deps, thread).activeGoalCount > 0 ||
     listQueuedThreadMessages(db, threadId, { includeClaimed: true }).length > 0
   );
 }
@@ -252,7 +259,7 @@ function source(deps: LoggedPendingInteractionWorkSessionDeps, owner: Owner) {
     idleConflict("Only an idle, independent chat can move.");
   const { db } = deps;
 
-  if (hasPendingIdleMoveWork(deps, thread.id))
+  if (hasPendingIdleMoveWork(deps, thread))
     idleConflict(
       "Finish pending work and clear the queue before moving this chat.",
     );
@@ -673,10 +680,23 @@ async function prepareAndCommit(
     idleConflict("Unable to reserve the workspace.");
 
   // INVARIANT: Only an admitted move overlaps staging with creation. Setup hooks wait for verified files.
-  const [files, ready] = await prepareInParallel(
+  const [[files, checkPreviews], ready] = await prepareInParallel(
     signal,
     (staging) =>
-      prepareIdleMoveFiles(deps, { thread, hostId, moveId, signal: staging }),
+      prepareInParallel(
+        staging,
+        (signal) =>
+          prepareIdleMoveFiles(deps, { thread, hostId, moveId, signal }),
+        (signal) =>
+          stageThreadPreviews(deps, {
+            thread,
+            ownerUserId,
+            origin: args.expectedHostId,
+            target: hostId,
+            sequence,
+            signal,
+          }),
+      ),
     (creation, staged) =>
       prepareDetachedWorkspace(
         deps,
@@ -697,6 +717,7 @@ async function prepareAndCommit(
     (tx) => {
       verify();
       files(tx);
+      checkPreviews?.();
       const environment = getEnvironment(tx, ready.id);
 
       if (
@@ -722,6 +743,8 @@ async function prepareAndCommit(
         }).ok
       )
         idleConflict("Unable to pin this chat. Check its machine preferences.");
+
+      options?.commitReturn?.(tx);
 
       const boundary = appendThreadEventInTransaction(tx, {
         type: "system/operation",
@@ -757,7 +780,9 @@ async function prepareAndCommit(
   clearThreadPluginInstructionSnapshots(threadId);
   deps.hub.notifyThread(
     threadId,
-    ["events-appended", "environment-changed"],
+    options?.commitReturn
+      ? ["events-appended", "environment-changed", "queue-changed"]
+      : ["events-appended", "environment-changed"],
     audienceForThread(deps.db, threadId),
   );
 
@@ -878,6 +903,11 @@ export async function moveIdleThread(
     db.transaction(
       (tx) => {
         check(deps, args);
+
+        if (!options?.commitReturn && readPendingReturn(tx, threadId))
+          idleConflict(
+            "A return to the original machine is already scheduled.",
+          );
 
         if (idleMoveAttempt(tx, threadId))
           idleConflict("A move is already being prepared.");

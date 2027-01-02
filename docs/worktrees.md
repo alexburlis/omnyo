@@ -81,9 +81,17 @@ Omnyo includes a native Copy-on-Write (CoW) disk image workspace engine (`omnyo-
   - Unsupported filesystems: explicit `conventional` Git worktree mode
 - **Mount layout invariant:** Disk images mount at `<mountPoint>` (the parent of `<worktreePath>`). Volume metadata (`.metadata_never_index`, `.fseventsd/no_log`, `.omnyo-cow-image.json`, `.omnyo-cow-instance.json`, `.omnyo-cow-setup-satisfied.json`) lives at `<mountPoint>` outside the Git working tree so `git status` stays clean.
 - **Relocatable dependencies & secret boundary:** Preparing a base rewrites absolute checkout paths in `node_modules/.bin/*` shims, normalizes internal absolute symlinks, removes path-bound pnpm/test caches, and fails closed if untracked/ignored secret files (`.env`, `*.pem`, `*.key`, `.npmrc` with auth tokens) are present.
-- **Setup satisfaction:** When a forked worktree matches the base image's sealed lockfile and setup script fingerprints, `runSetupScript` verifies `.omnyo-cow-setup-satisfied.json` and skips rerunning `.omnyo-env-setup.sh`.
-- **Crash recovery & safe retirement:** The host daemon reconciles CoW workspaces on startup, remounting live unmounted instances and cleaning up interrupted operations. Retirement refuses dirty worktrees, active consumers, worktree-local refs, unfinished Git operations, or newly created ignored files not present in the sealed base, then unmounts, detaches, prunes the Git registration, and unlinks the image file.
+- **Setup checks** compare the checkout, commit, installed Node version, architecture, dependency manifests, lockfiles, setup scripts and known generated inputs. The host checks the actual setup script against the receipt before skipping it. Older receipts trigger setup again.
+- **Recovery and cleanup** — The host daemon remounts live images at startup. Cleanup checks for active processes, local refs, unfinished Git operations and uncommitted changes. Omnyo compares ignored files and directories with their sealed contents. Only dependency directories named `node_modules` already present in the image are disposable. Preserve any edits there before removing a worktree. Cleanup removes only the matching Git registration.
 - **Settings:** Toggle **Settings → Installed plugins → Worktree → Use copy-on-write disk images for worktrees** (`cowImageWorktrees`, default `true`).
+
+### Automatic preparation on a Mac
+
+The first eligible request uses a normal Git checkout. If you request another new worktree in the same repository within seven days, Omnyo can prepare one reusable image and create the worktree from it. Preparation runs an install during that request. Other requests can keep using Git while it runs. The image stays on disk after individual worktrees are removed.
+
+This applies to pnpm projects with a committed `package.json` and `pnpm-lock.yaml` whose only setup command is `pnpm install --frozen-lockfile`. A Bash shebang, comments and `set -euo pipefail` are fine. Projects with custom setup commands or a `.worktreeinclude` file keep their usual setup. For a trusted project with no setup hook, run `git config --local omnyo.preparePnpmWorktrees true` to allow Omnyo to install dependencies and run package lifecycle scripts when preparing the image. Set that value to `false` to stop new automatic preparation. The Worktree plugin setting controls image use.
+
+Automatic images are tied to the exact commit because package scripts can read arbitrary source files. Manually prepared images can also serve source-only changes when setup inputs match. If an existing image is incompatible, Omnyo uses Git until you prepare a new base in the same store. Repository members and temporary copies can use a prepared image but never start automatic preparation. A failed image operation is reported before retrying so a partially created branch cannot be overwritten.
 
 ### Local CLI (`pnpm worktree`)
 

@@ -86,6 +86,22 @@ describe("commit fingerprints and delta classification", () => {
       "setup",
     );
 
+    const cWorkspace = await commitFile(
+      repo,
+      "packages/sub/package.json",
+      '{"name":"@test/sub"}\n',
+      "workspace",
+    );
+
+    const cCatalog = await commitFile(
+      repo,
+      "standalone-plugins/tool/PLUGIN_OVERVIEW.md",
+      "tool\n",
+      "catalog",
+    );
+
+    const cToolchain = await commitFile(repo, ".nvmrc", "22\n", "toolchain");
+
     expect((await classifyCommitDelta(repo, base, base)).kind).toBe("none");
     expect((await classifyCommitDelta(repo, base, cSource)).kind).toBe(
       "source-only",
@@ -98,6 +114,15 @@ describe("commit fingerprints and delta classification", () => {
     );
     expect((await classifyCommitDelta(repo, cDeps, cSetup)).kind).toBe(
       "setup-script",
+    );
+    expect((await classifyCommitDelta(repo, cSetup, cWorkspace)).kind).toBe(
+      "dependencies",
+    );
+    expect((await classifyCommitDelta(repo, cWorkspace, cCatalog)).kind).toBe(
+      "generated-inputs",
+    );
+    expect((await classifyCommitDelta(repo, cCatalog, cToolchain)).kind).toBe(
+      "dependencies",
     );
 
     const fpBase = await computeCommitFingerprints(repo, base, {
@@ -115,5 +140,27 @@ describe("commit fingerprints and delta classification", () => {
     expect(fpBase.lockfileFingerprint).toBe(fpSource.lockfileFingerprint);
     expect(fpBase.lockfileFingerprint).not.toBe(fpDeps.lockfileFingerprint);
     expect(fpBase.setupScriptSha256).toBeNull();
+
+    const fingerprints = (commit: string, nodeVersion = "22.1.0") =>
+      computeCommitFingerprints(repo, commit, {
+        prepareDependencies: true,
+        nodeVersion,
+      });
+
+    const [setup, workspace, catalog, toolchain, changedNode] =
+      await Promise.all([
+        fingerprints(cSetup),
+        fingerprints(cWorkspace),
+        fingerprints(cCatalog),
+        fingerprints(cToolchain),
+        fingerprints(cToolchain, "22.1.1"),
+      ]);
+
+    expect(setup.lockfileFingerprint).not.toBe(workspace.lockfileFingerprint);
+    expect(workspace.generatedInputsFingerprint).not.toBe(
+      catalog.generatedInputsFingerprint,
+    );
+    expect(catalog.lockfileFingerprint).not.toBe(toolchain.lockfileFingerprint);
+    expect(toolchain.setupFingerprint).not.toBe(changedNode.setupFingerprint);
   });
 });

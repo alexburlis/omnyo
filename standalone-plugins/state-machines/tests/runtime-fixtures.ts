@@ -6,6 +6,7 @@ import type {
   ActionInvocation,
   HomeThreadRequest,
   InvocationObservation,
+  StartOutcome,
 } from "../src/runtime/adapter.js";
 import { createLocalCheckLoop, createSentryAutoSolveDraft } from "../templates/index.js";
 import type { MachineDefinition, StateDefinition } from "../src/contracts/definition.js";
@@ -19,6 +20,7 @@ export class ControlledAdapter implements StateMachineAdapter {
   homes: HomeThreadRequest[] = [];
   homeProblem: string | null = null;
   authorization = { allowed: true, reference: "test:local", scope: "fixture only" };
+  agentAdmission?: StateMachineAdapter["agentAdmission"];
   async validateEnvironment() {
     return { persistent: this.persistent };
   }
@@ -33,7 +35,7 @@ export class ControlledAdapter implements StateMachineAdapter {
   async authorize() {
     return this.authorization;
   }
-  async start(invocation: ActionInvocation): Promise<InvocationObservation> {
+  async start(invocation: ActionInvocation): Promise<StartOutcome> {
     this.starts.push(invocation);
 
     return (

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { resolveHostPlatform } from "./host-platform.js";
+import { managedCommandBootId, resolveHostPlatform } from "./host-platform.js";
+
+it.runIf(["win32", "linux", "darwin"].includes(process.platform))(
+  "reads a stable boot UUID from the operating system",
+  async () => {
+    const first = await managedCommandBootId();
+    expect(first).toMatch(/^[a-f0-9-]{36}$/u);
+    expect(await managedCommandBootId()).toBe(first);
+  },
+  12_000,
+);
 
 describe("resolveHostPlatform", () => {
   it("reports each supported operating system", () => {

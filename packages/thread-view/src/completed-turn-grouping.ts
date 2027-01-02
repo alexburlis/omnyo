@@ -230,6 +230,7 @@ function groupCompletedTurnSummaryMessages(
   let groupedMessages: EventProjectionMessage[] = [];
   let segmentIndex = 0;
   let externalBoundaryIndex = 0;
+  let awaitingSteerReply = false;
 
   function appendSummaryGroup(sourceMessages: EventProjectionMessage[]): void {
     if (sourceMessages.length === 0) {
@@ -285,13 +286,25 @@ function groupCompletedTurnSummaryMessages(
     ) {
       flushGroupedMessages(true);
       externalBoundaryIndex += 1;
+      awaitingSteerReply = true;
     }
   }
 
   for (const message of summaryMessages) {
     flushExternalBoundariesBefore(message);
 
-    if (visibleResponseIds.has(message.id)) {
+    const steerReply =
+      awaitingSteerReply && isAssistantResponseMessage(message);
+
+    if (steerReply) awaitingSteerReply = false;
+
+    if (message.kind === "user" && isHumanThreadInput(message)) {
+      awaitingSteerReply =
+        message.turnRequest.kind === "steer" &&
+        message.turnRequest.status === "accepted";
+    }
+
+    if (steerReply || visibleResponseIds.has(message.id)) {
       flushGroupedMessages();
       items.push({
         kind: "ungrouped-message",

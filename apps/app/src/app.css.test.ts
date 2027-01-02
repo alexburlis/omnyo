@@ -237,10 +237,10 @@ describe("app.css compact prompt controls", () => {
     expect(panelsCss).toContain(
       "min-height: calc(2lh + var(--editor-top) + var(--editor-bottom))",
     );
-    expect(panelsCss).toContain(
+    expect(panelsCss).not.toContain(
       "[data-promptbox-resize] { position: absolute;",
     );
-    expect(panelsCss).toContain("scroll-padding-top: var(--editor-top)");
+    expect(panelsCss).toContain("scroll-padding-block: 0.75rem");
     expect(panelsCss).toContain(
       ":is( [data-composer-prompt-visible], [data-composer-mobile-action], [data-composer-prompt-placeholder] )",
     );
@@ -514,13 +514,13 @@ describe("mobile composer dock rounding and queue attachment", () => {
     );
 
     expect(selectors).toContain(
-      "& > [data-composer-upper-chrome], & [data-composer-banner-band]:not(:has([data-composer-strip][data-has-trailing])) { grid-template-rows: 0fr; opacity: 0; pointer-events: none; visibility: hidden; }",
+      "& > [data-composer-upper-chrome], & [data-composer-banner-band]:not(:has([data-composer-strip][data-has-trailing], [data-queued-message-inline-editor])) { grid-template-rows: 0fr; opacity: 0; pointer-events: none; visibility: hidden; }",
     );
     expect(selectors).toContain(
-      "[data-composer-banner-band-content]:has(> [data-composer-strip][data-has-trailing])",
+      "[data-composer-banner-band-content]:not(:has([data-queued-message-inline-editor])):has(> [data-composer-strip][data-has-trailing])",
     );
     expect(selectors).toContain(
-      "&[data-scrolled-above] { mask-image: linear-gradient(to bottom, transparent calc(var(--editor-top) - 6px), black var(--editor-top)); }",
+      "&[data-scrolled-above] { mask-image: linear-gradient(transparent, black 0.75rem); }",
     );
     expect(composerPanelsCss).toContain(
       "--composer-leading-radius: var(--mobile-composer-radius);",
@@ -536,7 +536,7 @@ describe("mobile composer dock rounding and queue attachment", () => {
       "container: composer-summary / inline-size;",
     );
     expect(composerPanelsCss).toContain(
-      "@container composer-summary (width < 9rem)",
+      "@container composer-summary (width < 8rem)",
     );
   });
 

@@ -7,6 +7,12 @@ import type {
 } from "@/components/promptbox/FollowUpPromptBox";
 import type { PluginComposerHost } from "@/components/plugin/plugin-composer-host";
 
+export const QUEUED_MESSAGE_SAVE = {
+  submitLabel: "Save",
+  submitTitle: "Save queued message (Enter)",
+  submitIcon: "Check",
+} as const;
+
 export interface InlineDraftComposerOptions {
   attachments: FollowUpPromptBoxProps["attachments"];
   canModifierSubmit: boolean;
@@ -29,6 +35,8 @@ export interface InlineDraftComposerOptions {
   promptPlaceholder: string;
   submit: () => void;
   submitMode: FollowUpSubmitMode;
+  submitLabel?: string;
+  submitIcon?: FollowUpComposerProps["submitIcon"];
   submitTitle?: string;
   suppressPluginComposerCustomizations?: boolean;
   textEffects: FollowUpPromptBoxProps["textEffects"];
@@ -61,6 +69,8 @@ export function buildInlineDraftComposer(options: InlineDraftComposerOptions) {
         onModifierSubmit: options.submit,
         onSubmit: options.submit,
         onEscape: options.onEscape,
+        submitLabel: options.submitLabel,
+        submitIcon: options.submitIcon,
         submitTitle: options.submitTitle,
         compactPromptPlaceholder: options.compactPromptPlaceholder,
         promptPlaceholder: options.promptPlaceholder,

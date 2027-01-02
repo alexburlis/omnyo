@@ -18,9 +18,14 @@ import type {
   PinnedRepository,
 } from "@omnyo/plugin-sdk/environment-provider";
 import {
-  CowWorkspaceEngine,
-  readInstanceMountMetadataForWorktree,
+  hasUnpreservedIgnoredFiles,
+  type CowWorkspaceEngine,
+  type CowWorkspaceInstance,
 } from "omnyo-environment-provider-host/cow-workspace";
+import {
+  forkPreparedWorktree,
+  recoverWorktreeImage,
+} from "./automatic-worktree.js";
 import { resolveWorktreeTargetPath } from "./paths.js";
 
 class ReviewRequired extends Error {}
@@ -173,6 +178,7 @@ async function proof(
   m: PinnedRepository,
   register: boolean,
   signal: AbortSignal,
+  instance: CowWorkspaceInstance | null,
 ) {
   const commonDir = await fs.realpath(
     await getGitCommonDir(m.source, { signal }),
@@ -220,13 +226,28 @@ async function proof(
     stamp = await fs.readFile(marker, "utf8");
   }
 
+  const targetIdentity = await identity(target);
+
+  if (instance) {
+    check(
+      instance.sourcePath === m.source &&
+        instance.targetCommit === m.pin &&
+        instance.branchName === m.branch &&
+        instance.gitDir === dir &&
+        instance.ownership,
+      "The worktree image changed. Reconcile this checkout.",
+    );
+
+    targetIdentity[1] = instance.ownership.dev;
+  }
+
   return digest([
     m.id,
     m.pin,
     m.sourceIdentity,
     await identity(m.source),
     await identity(commonDir),
-    await identity(target),
+    targetIdentity,
     await identity(dir),
     stamp,
   ]);
@@ -236,9 +257,10 @@ async function inspect(
   m: PinnedRepository,
   receipt: string,
   signal: AbortSignal,
+  instance: CowWorkspaceInstance | null,
 ) {
   check(
-    (await proof(m, false, signal)) === receipt,
+    (await proof(m, false, signal, instance)) === receipt,
     "Ownership changed. Reconcile this checkout.",
   );
 
@@ -258,9 +280,22 @@ async function inspect(
     .split(/\s+/u)
     .map(Number);
 
+  const status = await runGit(
+    [
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=all",
+      "--ignored=matching",
+      "-z",
+    ],
+    { cwd: m.path, signal },
+  );
+
   const dirty =
-    (await git("status", "--porcelain", "--untracked-files=all", "--ignored"))
-      .length !== 0;
+    status.stdout
+      .split("\0")
+      .some((entry) => entry !== "" && !entry.startsWith("!! ")) ||
+    (await hasUnpreservedIgnoredFiles(m.path, status.stdout, instance, signal));
 
   return {
     kind: "inspected" as const,
@@ -306,6 +341,8 @@ export async function repositoryOperation(
         "Base or source changed. Review the repositories again.",
       );
 
+      let instance: CowWorkspaceInstance | null = null;
+
       if (m.ownership === "create") {
         await fs.mkdir(path.dirname(m.path), { recursive: true });
         check(
@@ -316,27 +353,20 @@ export async function repositoryOperation(
 
         const cowEngine = options?.cowEngine;
 
-        const compatibleBase =
-          cowEngine && options?.cowImageWorktrees !== false
-            ? await cowEngine.findCompatibleBase({
+        instance =
+          cowEngine && options?.cowImageWorktrees
+            ? await forkPreparedWorktree(cowEngine, {
                 sourcePath: m.source,
+                targetPath: m.path,
+                branchName: m.branch,
                 targetCommit: m.pin,
-                prepareDependencies: "auto",
+
+                allowPreparation: false,
                 signal,
               })
             : null;
 
-        if (cowEngine && compatibleBase) {
-          await cowEngine.forkWorkspace({
-            sourcePath: m.source,
-            targetPath: m.path,
-            branchName: m.branch,
-            baseRef: m.pin,
-            branchMode: "reset",
-            basePolicy: "require-existing",
-            signal,
-          });
-        } else {
+        if (!instance) {
           await fs.mkdir(m.path);
           await runGitWithWorktreeMetadataLock(
             ["worktree", "add", "-b", m.branch, "--", m.path, m.pin],
@@ -357,49 +387,45 @@ export async function repositoryOperation(
         "The target branch changed.",
       );
 
-      return { kind: "ready", receipt: await proof(m, true, signal) };
+      return { kind: "ready", receipt: await proof(m, true, signal, instance) };
     }
 
-    if (input.kind === "inspect")
-      return await inspect(m, input.receipt, signal);
-    check(
-      m.ownership === "create" &&
+    if (m.ownership === "create") {
+      check(
         m.path ===
           resolveWorktreeTargetPath({
             dataDir,
             pathKey: "repo-" + m.id,
             sourcePath: m.source,
           }),
-      "Adopted or unrecognized checkout retained.",
-    );
+        "Unrecognized checkout retained.",
+      );
+    }
+
+    const instance =
+      m.ownership === "create"
+        ? await recoverWorktreeImage(options?.cowEngine, m.path, signal)
+        : null;
+
+    if (input.kind === "inspect")
+      return await inspect(m, input.receipt, signal, instance);
+    check(m.ownership === "create", "Adopted checkout retained.");
 
     const removed = await tryWithCheckoutMutationLock(
       m.path,
       async () => {
-        const status = await inspect(m, input.receipt, signal);
+        const status = await inspect(m, input.receipt, signal, instance);
 
         if (status.dirty || status.head !== input.expectedHead) return false;
-        const cowMeta = await readInstanceMountMetadataForWorktree(m.path);
 
-        if (cowMeta || options?.cowEngine) {
-          const instance =
-            (await options?.cowEngine?.findInstanceByWorktreePath(m.path)) ??
-            null;
+        if (instance && options?.cowEngine) {
+          await options.cowEngine.retireWorkspace({
+            targetOrId: instance.instanceId,
+            force: false,
+            signal,
+          });
 
-          if (instance || cowMeta) {
-            const engine =
-              instance && options?.cowEngine
-                ? options.cowEngine
-                : new CowWorkspaceEngine({ cowRoot: cowMeta!.cowRoot });
-
-            await engine.retireWorkspace({
-              targetOrId: instance?.instanceId ?? cowMeta!.instanceId,
-              force: false,
-              signal,
-            });
-
-            return true;
-          }
+          return true;
         }
 
         await runGitWithWorktreeMetadataLock(

@@ -37,15 +37,17 @@ export interface PendingInteractionSourceThread {
 interface PendingInteractionShellProps {
   threadId?: string;
   label: string;
+  minimizeLabel?: string;
   title?: string;
   expandedByDefault: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
   errorMessage?: string | null;
   headerActions?: ReactNode;
   questionForm?: boolean;
   headerBadge?: ReactNode;
   headerProgressRef?: Ref<HTMLDivElement>;
   footer?: ReactNode;
-  children?: (isExpanded: boolean) => ReactNode;
+  children?: (isExpanded: boolean, minimize: () => void) => ReactNode;
   sourceThread?: PendingInteractionSourceThread;
   testId: string;
   interactionKey?: string;
@@ -58,8 +60,10 @@ interface PendingInteractionShellProps {
 export function PendingInteractionShell({
   threadId,
   label,
+  minimizeLabel,
   title,
   expandedByDefault,
+  onExpandedChange,
   errorMessage,
   headerActions,
   questionForm = false,
@@ -84,7 +88,11 @@ export function PendingInteractionShell({
 
   const isExpanded = isCompactViewport ? mobile.isOpen : inlineExpanded;
 
-  const setIsExpanded = isCompactViewport ? mobile.setOpen : setInlineExpanded;
+  const setIsExpanded = (expanded: boolean) => {
+    if (isCompactViewport) mobile.setOpen(expanded);
+    else setInlineExpanded(expanded);
+    onExpandedChange?.(expanded);
+  };
 
   const [previousExpandedByDefault, setPreviousExpandedByDefault] =
     useState(expandedByDefault);
@@ -153,6 +161,11 @@ export function PendingInteractionShell({
 
   const handleToggle = () => setIsExpanded(!isExpanded);
 
+  const minimize = () => {
+    setIsExpanded(false);
+    toggleRef.current?.focus();
+  };
+
   const progress = headerProgressRef ? (
     <div ref={headerProgressRef} className="ml-auto shrink-0" />
   ) : null;
@@ -170,10 +183,16 @@ export function PendingInteractionShell({
       type="button"
       aria-controls={contentId}
       aria-expanded={isExpanded}
-      aria-label={isExpanded ? "Hide details" : "Show details"}
+      aria-label={
+        isExpanded ? (minimizeLabel ?? "Hide details") : "Show details"
+      }
       onClick={handleToggle}
-      className={headerIconButtonClass}
+      className={cn(
+        headerIconButtonClass,
+        isExpanded && minimizeLabel && "w-auto gap-1 px-2",
+      )}
     >
+      {isExpanded && minimizeLabel}
       <Icon
         name="ChevronDown"
         className={cn(
@@ -250,7 +269,7 @@ export function PendingInteractionShell({
           ) : null}
           {children ? (
             <div className={title && !questionForm ? "mt-2" : undefined}>
-              {children(isExpanded)}
+              {children(isExpanded, minimize)}
             </div>
           ) : null}
           {footer && !isCompactViewport ? (

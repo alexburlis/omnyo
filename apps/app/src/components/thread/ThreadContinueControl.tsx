@@ -54,6 +54,7 @@ interface RecoveryCopy {
 
 export type ThreadRecoveryPhase =
   | { kind: "hidden" }
+  | { kind: "checking" }
   | { kind: "starting" }
   | { kind: "load-error" }
   | { kind: "checkout"; setup: ThreadCheckoutSetup; message: string | null }
@@ -135,19 +136,7 @@ export function deriveThreadRecoveryPhase(args: {
   const state = args.state;
   const fallbackError = nonEmpty(args.fallbackErrorText);
 
-  if (state === undefined) {
-    return {
-      kind: "ready",
-      ...recoveryCopy({
-        label: null,
-        fallbackLabel: GENERIC_FAILURE_LABEL,
-        cause: fallbackError,
-        hint: null,
-      }),
-      currentModel: null,
-      permissionMode: null,
-    };
-  }
+  if (state === undefined) return { kind: "checking" };
 
   const cause = nonEmpty(state.cause) ?? fallbackError;
   const hint = nonEmpty(state.message);
@@ -797,6 +786,14 @@ export function ThreadContinueControl({
 
   if (phase.kind === "hidden" || phase.kind === "starting") {
     return null;
+  }
+
+  if (phase.kind === "checking") {
+    return (
+      <div role="status" className="px-1 text-sm text-muted-foreground">
+        Checking recovery…
+      </div>
+    );
   }
 
   if (phase.kind === "checkout") {

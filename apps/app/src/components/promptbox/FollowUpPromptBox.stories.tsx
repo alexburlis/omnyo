@@ -1,3 +1,6 @@
+import { Icon } from "@omnyo/shared-ui/icon";
+import { QUEUED_MESSAGE_SAVE } from "../thread/embedded-chat/buildInlineDraftComposer";
+import { ComposerPanel, ComposerPanelsProvider } from "./ComposerPanels";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import type {
   PermissionMode,
@@ -504,6 +507,8 @@ function Row({
                   onChangeMessage: handleChangeInlineMessage,
                   onModifierSubmit: handleSubmit,
                   onSubmit: handleSubmit,
+                  onEscape: dismissInlineEditor,
+                  ...QUEUED_MESSAGE_SAVE,
                   compactPromptPlaceholder: resolvedCompactPlaceholder,
                   promptPlaceholder: resolvedPlaceholder,
                   canModifierSubmit: true,
@@ -575,6 +580,7 @@ function Row({
         stack={stack}
         working={threadRuntimeDisplayStatus === "active" ? "timeline" : null}
         queue={queueElement}
+        editingQueue={Boolean(inlineEditor)}
         queuedMessageCount={storyQueuedMessages.length}
         composer={
           hideComposer
@@ -809,5 +815,102 @@ export function CompactStatusTray() {
         />
       </div>
     </CompactViewportOverrideProvider>
+  );
+}
+
+const tasks = [
+  "Review the keyboard shortcuts",
+  "Check the narrow layout",
+  "Verify the final draft",
+];
+
+export function Interactive({ scene = "Handoff" }: { scene?: string }) {
+  const combined = scene === "Combined";
+  const [handoff, setHandoff] = useState(scene === "Handoff" || combined);
+  const [stopped, setStopped] = useState(false);
+
+  const running =
+    !stopped && (combined || scene === "Queue" || scene === "Running");
+
+  const execution = useInteractiveExecutionControls(baseExecution);
+  const failed = scene === "Model error";
+  const loading = scene === "Loading";
+
+  const long = Array.from({ length: 12 }, (_, i) =>
+    tasks.map((task, j) => String(i * 3 + j + 1) + ". " + task).join("\n"),
+  ).join("\n");
+
+  return (
+    <ComposerPanelsProvider>
+      {(combined || scene === "Handoff") && (
+        <ComposerPanel
+          title="Tasks"
+          panelKey="todos"
+          icon={<Icon name="ListTodo" className="size-4 shrink-0" />}
+          summary={tasks[1]}
+          status={<span>1/3</span>}
+        >
+          <ol className="space-y-2 px-4 py-3 text-xs">
+            {tasks.map((task, i) => (
+              <li
+                className={
+                  i === 1 ? "text-foreground" : "text-muted-foreground"
+                }
+                key={task}
+              >
+                {i === 0 ? "✓" : i + 1}　{task}
+              </li>
+            ))}
+          </ol>
+        </ComposerPanel>
+      )}
+      <Row
+        execution={{
+          ...execution,
+          ...(loading || failed
+            ? {
+                model: {
+                  ...execution.model,
+                  active: null,
+                  selected: "",
+                  options: [],
+                  moreOptions: [],
+                  isLoading: loading,
+                  loadFailed: failed,
+                  loadError: failed ? codexModelLoadError : null,
+                },
+              }
+            : {}),
+          handoff: {
+            active: handoff,
+            sourceProviderId: "codex",
+            onStart: () => setHandoff(true),
+            onExit: () => setHandoff(false),
+          },
+        }}
+        initialMessage={
+          scene === "Long draft"
+            ? long
+            : combined || scene === "Queue"
+              ? "Keep the current draft while I edit the queue."
+              : ""
+        }
+        queuedMessages={
+          combined
+            ? queuedMessagesWithReasons
+            : scene === "Queue"
+              ? queuedMessages
+              : undefined
+        }
+        submitMode={
+          running
+            ? { kind: "queue", onStop: () => setStopped(true) }
+            : scene === "Stopping"
+              ? { kind: "queue-while-stopping" }
+              : { kind: "ready" }
+        }
+        threadRuntimeDisplayStatus={running ? "active" : "idle"}
+      />
+    </ComposerPanelsProvider>
   );
 }

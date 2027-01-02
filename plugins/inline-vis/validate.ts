@@ -1,3 +1,4 @@
+import { previewBlocks } from "./portable.js";
 import { parseDirectiveAttributeBody } from "./directive-attributes";
 import {
   FRAME_MAX_HEIGHT,
@@ -18,10 +19,6 @@ export type InlineVisReport = {
   directives: number;
   problems: InlineVisProblem[];
 };
-
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-
-const DIRECTIVE_LINE = /^\s*::inline-vis(?:\{(.*)\}|\[(.*)\])\s*$/;
 
 const RESOURCE_ATTRIBUTE =
   /<(script|img|source|video|audio|track|link|input|image|use)\b[^>]*?\s(src|href|xlink:href|poster)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
@@ -245,24 +242,12 @@ export function validateInlineVis(markdown: string): InlineVisReport {
   let fences = 0;
   let directives = 0;
 
-  for (let index = 0; index < lines.length; index += 1) {
-    const text = lines[index] ?? "";
-    const open = FENCE_OPEN.exec(text);
+  for (const block of previewBlocks(lines)) {
+    const { index } = block;
 
-    if (open !== null) {
-      const marker = open[1] ?? "```";
-      const info = (open[2] ?? "").trim();
-
-      if (marker.startsWith("`") && info.includes("`")) continue;
+    if (block.kind === "fence") {
+      const { marker, info, end } = block;
       const language = info.split(/\s+/, 1)[0].toLowerCase();
-
-      const close = new RegExp(
-        `^ {0,3}${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`,
-      );
-
-      let end = index + 1;
-
-      while (end < lines.length && !close.test(lines[end] ?? "")) end += 1;
 
       if (language === "inline-vis" || language === REPLY_LANGUAGE) {
         fences += 1;
@@ -291,7 +276,6 @@ export function validateInlineVis(markdown: string): InlineVisReport {
 
           if (!result.ok)
             problems.push({ severity: "error", line, message: result.error });
-          index = end;
           continue;
         }
 
@@ -309,14 +293,10 @@ export function validateInlineVis(markdown: string): InlineVisReport {
         }
       }
 
-      index = end;
       continue;
     }
 
-    if (!text.includes("::inline-vis")) continue;
-    const directive = DIRECTIVE_LINE.exec(text);
-
-    if (directive === null) {
+    if (block.body === undefined) {
       problems.push({
         severity: "error",
         line: index + 1,
@@ -327,7 +307,7 @@ export function validateInlineVis(markdown: string): InlineVisReport {
     }
 
     directives += 1;
-    checkDirective(directive[1] ?? directive[2] ?? "", index + 1, problems);
+    checkDirective(block.body, index + 1, problems);
   }
 
   return { fences, directives, problems };

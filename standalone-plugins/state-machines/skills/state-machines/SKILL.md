@@ -47,7 +47,9 @@ omnyo state-machines resume INSTANCE_ID --expected-revision CONTROL_REVISION --r
 omnyo state-machines stop INSTANCE_ID --expected-revision CONTROL_REVISION --request-id REQUEST_ID --json
 ```
 
-Every run has a **home chat** in the machine's project. `start` creates one named after the machine unless `--home-thread THREAD_ID` names an existing visible chat in that project. Agent steps run in visible chats nested under the home chat and stay there until the home chat is archived. Each gate, unknown outcome or stopped step opens as a form in the home chat, so it reaches the owner's Inbox and notifications; the panel and `attention` list the same item, and answering anywhere resolves it. A gate shows the step that stopped, how it ended and its reason. Never answer a home-chat form on the owner's behalf.
+Every run has a **home chat** in the machine's project. `start` creates one named after the machine unless `--home-thread THREAD_ID` names an existing visible chat in that project. Agent steps run in visible chats nested under the home chat and stay there until the home chat is archived. Decisions open as forms in the home chat and reach the owner's Inbox and notifications. The panel and `attention` list the same decision. Answering anywhere resolves it. Never answer a home-chat form on the owner's behalf.
+
+A busy machine leaves the step queued until capacity returns. Check the run for elapsed time and the reason. If a launch is uncertain, Omnyo checks the worker automatically and keeps ownership. Inspect `attention --instance INSTANCE_ID` for details. Never infer that a step can be retried from its error text or a missing worker.
 
 `--expected-revision` on run controls is **controlRevision**, not the instance's general revision. Pause blocks new dispatch and transitions; active work remains owned. Pause-after-step drains current owned work. Stop requests cancellation and can remain **stopping** while a worker or process remains live. A submitted result, idle notification, disconnected host or elapsed deadline does not prove quiescence.
 

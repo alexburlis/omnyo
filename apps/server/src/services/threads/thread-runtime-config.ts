@@ -20,6 +20,10 @@ import {
   getProject,
   listLatestThreadStateEventRowsByThreadIds,
 } from "@omnyo/db";
+import {
+  PARALLEL_TASKS_TOOL,
+  parallelTaskLimit,
+} from "./parallel-task-tool.js";
 import { parseStoredEvent } from "./thread-data.js";
 import {
   CLAUDE_GOAL_EXTENSION_KIND,
@@ -322,7 +326,11 @@ function resolveDynamicTools(
       ? [{ tool: YIELD_TOOL, instructions: null, pluginId: null }]
       : []),
     ...pluginTools
-      .filter((c) => c.tool.name !== YIELD_TOOL.name)
+      .filter(
+        (c) =>
+          c.tool.name !== YIELD_TOOL.name &&
+          c.tool.name !== PARALLEL_TASKS_TOOL.name,
+      )
       .map((contribution) => ({
         tool: contribution.tool,
         instructions: contribution.instructions,
@@ -943,12 +951,20 @@ export async function resolveThreadRuntimeCommandConfig(
     explicitWaits,
   );
 
-  const dynamicTools = dynamicToolContributions.map(
-    (contribution) => contribution.tool,
-  );
-
   const interactiveOnly = deps.providerRegistry.isInteractiveOnly(
     args.thread.providerId,
+  );
+
+  if (!interactiveOnly && parallelTaskLimit(deps.db, args.thread) > 0) {
+    dynamicToolContributions.push({
+      tool: PARALLEL_TASKS_TOOL,
+      instructions: null,
+      pluginId: null,
+    });
+  }
+
+  const dynamicTools = dynamicToolContributions.map(
+    (contribution) => contribution.tool,
   );
 
   const questionOwnerThread = resolveQuestionOwnerThread(deps, args.thread);

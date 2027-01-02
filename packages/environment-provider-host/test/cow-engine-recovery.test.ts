@@ -11,8 +11,10 @@ import {
   COW_IMAGE_METADATA_FILE,
   COW_SCHEMA_VERSION,
   hashRepoIdentity,
+  readSetupSatisfactionReceipt,
   type CommandRunner,
   type CowWorkspaceInstance,
+  type CowWorkspaceEngineOptions,
 } from "../src/cow-workspace/index.js";
 
 const execFileAsync = promisify(execFile);
@@ -99,6 +101,245 @@ function makeFakeBtrfsRunner(
     return { stdout: "", stderr: "", exitCode: 0 };
   };
 }
+
+async function setupRepo(
+  setupRunner: CowWorkspaceEngineOptions["setupRunner"],
+) {
+  const { root, repo, cowRoot } = await makeRepo();
+
+  const engine = new CowWorkspaceEngine({
+    cowRoot,
+    setupRunner,
+    inspectProcesses: async () => ({ kind: "idle", message: "idle" }),
+    storageGuardBypassForTests: true,
+    backendOptions: {
+      preferredKind: "linux-btrfs",
+      platform: "linux",
+      runCommand: makeFakeBtrfsRunner(new Set(), { value: false }),
+    },
+  });
+
+  const git = async (...args: string[]) =>
+    (await execFileAsync("git", args, { cwd: repo })).stdout.trim();
+
+  async function commit(file: string, value: string) {
+    const target = path.join(repo, file);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, value);
+    await git("add", ".");
+    await git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-m",
+      file,
+    );
+
+    return git("rev-parse", "HEAD");
+  }
+
+  await Promise.all([
+    fs.writeFile(path.join(repo, "package.json"), "{}\n"),
+    fs.writeFile(path.join(repo, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n"),
+  ]);
+
+  const head = await commit(
+    ".omnyo-env-setup.sh",
+    "pnpm install --frozen-lockfile\n",
+  );
+
+  const prepare = { sourcePath: repo, automatic: true, runSetupInBase: true };
+
+  const lookup = (targetCommit: string) =>
+    engine.findCompatibleBase({
+      sourcePath: repo,
+      prepareDependencies: "auto",
+      targetCommit,
+      requirePreparedBase: true,
+    });
+
+  const fork = {
+    sourcePath: repo,
+    branchName: "feature/image",
+    branchMode: "create",
+    requirePreparedBase: true,
+    targetPath: path.join(root, "clone", "repo"),
+  } as const;
+
+  return { engine, root, git, commit, head, prepare, lookup, fork };
+}
+
+describe.skipIf(process.platform === "win32")("prepared image reuse", () => {
+  it("reuses source-only changes, protects existing branches and rejects stale generators", async () => {
+    const calls: string[] = [];
+
+    const { engine, root, git, commit, head, prepare, lookup, fork } =
+      await setupRepo(async ({ mode }) => {
+        calls.push(mode);
+      });
+
+    const base = await engine.prepareBaseImage({
+      ...prepare,
+      automatic: false,
+    });
+
+    expect((await lookup(head))?.baseId).toBe(base.baseId);
+
+    const source = await commit("hello.txt", "source change\n");
+    expect((await lookup(source))?.baseId).toBe(base.baseId);
+    await git("branch", "raced", head);
+    await expect(
+      engine.forkWorkspace({
+        ...fork,
+        branchName: "raced",
+        baseRef: source,
+        targetPath: path.join(root, "race", "repo"),
+      }),
+    ).rejects.toMatchObject({ code: "git_command_failed" });
+    expect(await git("rev-parse", "raced")).toBe(head);
+
+    const clone = await engine.forkWorkspace({ ...fork, baseRef: source });
+    expect(await git("rev-parse", fork.branchName)).toBe(source);
+    expect(
+      await fs.readFile(path.join(clone.worktreePath, "hello.txt"), "utf8"),
+    ).toBe("source change\n");
+    expect((await readSetupSatisfactionReceipt(clone.worktreePath))?.head).toBe(
+      source,
+    );
+    expect(calls).toEqual(["setup-script"]);
+
+    const generated = await commit(
+      "packages/templates/src/templates/a.md",
+      "new\n",
+    );
+
+    expect(await lookup(generated)).toBeNull();
+    const targetPath = path.join(root, "later", "repo");
+
+    const later = {
+      ...fork,
+      branchName: "later",
+      baseRef: generated,
+      targetPath,
+    };
+
+    await expect(engine.forkWorkspace(later)).rejects.toMatchObject({
+      code: "cow_base_missing",
+    });
+
+    const manual = await engine.forkWorkspace({
+      ...later,
+      requirePreparedBase: false,
+    });
+
+    expect(manual.setupSatisfied).toBe(false);
+    expect(await readSetupSatisfactionReceipt(manual.worktreePath)).toBeNull();
+  });
+
+  it("pins automatic installs to their commit and leaves unrelated missing worktrees registered", async () => {
+    const { engine, root, prepare, commit, git, lookup } = await setupRepo(
+      async () => undefined,
+    );
+
+    await commit(
+      "package.json",
+      JSON.stringify({ scripts: { prepare: "node generate.js" } }),
+    );
+    const first = await commit("generate.js", "console.log(1)\n");
+    const other = path.join(root, "unrelated");
+    await git("worktree", "add", "--detach", other, first);
+    await fs.rename(other, other + "-away");
+    const base = await engine.prepareBaseImage(prepare);
+    expect((await lookup(first))?.baseId).toBe(base.baseId);
+    const later = await commit("generate.js", "console.log(2)\n");
+    expect(await lookup(later)).toBeNull();
+    expect(await git("worktree", "list", "--porcelain")).toContain(other);
+  });
+
+  it("keeps ignored edits when recovering interrupted registration", async () => {
+    const { engine, prepare, commit, fork } = await setupRepo(
+      async ({ cwd }) => {
+        await fs.writeFile(path.join(cwd, "local.txt"), "generated");
+      },
+    );
+
+    const baseRef = await commit(".gitignore", "local.txt\n");
+    await engine.prepareBaseImage(prepare);
+    const workspace = await engine.forkWorkspace({ ...fork, baseRef });
+    const file = path.join(workspace.worktreePath, "local.txt");
+    await fs.writeFile(file, "edited");
+    await engine.store.saveInstance({ ...workspace, phase: "registering" });
+    const report = await engine.reconcileAll();
+    expect(report.held).toContainEqual(
+      expect.objectContaining({
+        instanceId: workspace.instanceId,
+        reason: expect.stringMatching(/ignored/u),
+      }),
+    );
+    expect(await fs.readFile(file, "utf8")).toBe("edited");
+  });
+
+  it("checks setup, dependencies, toolchain and mounted image identity again at fork", async () => {
+    const { engine, prepare, head, lookup, fork } = await setupRepo(
+      async () => undefined,
+    );
+
+    const base = await engine.prepareBaseImage(prepare);
+    expect((await lookup(head))?.baseId).toBe(base.baseId);
+
+    for (const drift of [
+      { setupRanInBase: false },
+      { dependenciesPrepared: false },
+      { setupFingerprint: "0".repeat(64) },
+      { lockfileFingerprint: "0".repeat(64) },
+      { nodeVersion: process.versions.node + ".1" },
+    ]) {
+      await engine.store.saveBaseManifest({ ...base, ...drift });
+      expect(await lookup(head)).toBeNull();
+      await expect(engine.forkWorkspace(fork)).rejects.toMatchObject({
+        code: "cow_base_missing",
+      });
+    }
+
+    await engine.store.saveBaseManifest(base);
+    const seal = path.join(base.imagePath, COW_IMAGE_METADATA_FILE);
+    await atomicWriteJson(seal, {
+      ...JSON.parse(await fs.readFile(seal, "utf8")),
+      generatedInputsFingerprint: "0".repeat(64),
+    });
+    await expect(engine.forkWorkspace(fork)).rejects.toMatchObject({
+      code: "cow_image_identity_mismatch",
+    });
+  });
+
+  it("disables staging checkout hooks, rejects dirty setup and rechecks the script before running it", async () => {
+    const { engine, prepare, commit, head, lookup } = await setupRepo(
+      async ({ cwd }) => {
+        await fs.writeFile(path.join(cwd, "extra.txt"), "untracked\n");
+      },
+    );
+
+    const hook = path.join(
+      prepare.sourcePath,
+      ".git",
+      "hooks",
+      "post-checkout",
+    );
+
+    await fs.mkdir(path.dirname(hook), { recursive: true });
+    await fs.writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    await expect(engine.prepareBaseImage(prepare)).rejects.toMatchObject({
+      code: "cow_base_dirty",
+    });
+    expect(await lookup(head)).toBeNull();
+    await commit(".omnyo-env-setup.sh", "echo other-setup\n");
+    await expect(engine.prepareBaseImage(prepare)).rejects.toMatchObject({
+      code: "cow_setup_changed",
+    });
+  });
+});
 
 describe("CowWorkspaceEngine recovery and rollback", () => {
   it("remounts ready instances whose symlink mount vanished, retires retiring instances, and cleans cloning instances", async () => {

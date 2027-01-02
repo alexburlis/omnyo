@@ -99,6 +99,48 @@ test("Inbox places every chat once and tracks unread independently of action sta
   );
 });
 
+test("Working rows replace summaries with agent steps, regardless of section", () => {
+  const running = (id: string, done: number) =>
+    entry(id, {
+      view: "running",
+      card: null,
+      recap: "Building the new release",
+      running: { label: "Building", progress: { done, total: 4 } },
+    });
+
+  const { rows } = conversationModel(
+    [
+      chat("plan"),
+      chat("bot", "open", { originPluginId: "automations" }),
+      chat("local", "working"),
+    ],
+    snapshot({ running: [running("plan", 0), running("bot", 2)] }),
+    null,
+    false,
+  );
+
+  assert.equal(rows.get("plan")?.summary, null);
+  assert.deepEqual(rows.get("plan")?.run?.progress, { done: 0, total: 4 });
+  assert.equal(rows.get("bot")?.group, "Bots");
+  assert.deepEqual(rows.get("bot")?.run?.progress, { done: 2, total: 4 });
+  assert.deepEqual(rows.get("local")?.run, { progress: null });
+});
+
+test("An answer takes priority over parallel work and archives never show progress", () => {
+  const { rows } = conversationModel(threads, data, null, false);
+  assert.equal(rows.get("review")?.run, null);
+  assert.equal(rows.get("failed")?.run, null);
+
+  const archived = conversationModel(
+    [chat("working", "working", { isArchived: true })],
+    data,
+    null,
+    true,
+  );
+
+  assert.equal(archived.rows.get("working")?.run, null);
+});
+
 test("An answered bot returns to Bots in its original project", () => {
   const answered = snapshot({ running: [entry("review", { view: "running" })] });
   const model = conversationModel(threads, answered, "omnyo", false);

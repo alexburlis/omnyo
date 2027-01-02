@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { PluginApi } from "@omnyo/plugin-sdk";
+import { suggestionPolicy } from "../account-pool/src/suggestion-policy";
 import {
   createCleanupStack,
   createDeferred,
@@ -2226,6 +2227,44 @@ describe("prediction server public boundaries", () => {
       }
     },
   );
+
+  it("shows a single decision draft without resolving the user's choice or calling another model", async () => {
+    const test = await setup({});
+    test.source.reportEvents = {
+      started: [],
+      accepted: [],
+      requests: [
+        {
+          seq: 30,
+          type: "client/turn/requested",
+          data: { requestId: "request_one" },
+        },
+      ],
+    };
+
+    const draft =
+      "Compare the rollback risks and recommend one of the two options.";
+
+    await test.api.storage.kv.set("completion-report:v1:thr_one", {
+      turnId: "turn_one",
+      requestSeq: 30,
+      report: {
+        status: "open",
+        objective: { goal: "Choose a migration strategy", status: "ongoing" },
+        owner: "user",
+        blocker: "The user is choosing between two strategies.",
+        next: "Choose a strategy.",
+      },
+      suggestedReply: draft,
+      alternateReply: null,
+    });
+    await expect(test.request()).resolves.toMatchObject({
+      sameChat: true,
+      text: draft,
+      archiveReadiness: { ready: false, kind: "open", owner: "user" },
+    });
+    expect(poolCalls(test)).toHaveLength(0);
+  });
 
   it("cancels a pending fixed Codex request when switched to Same chat", async () => {
     const test = await setup();
@@ -5344,13 +5383,16 @@ describe("automatic compaction", () => {
         "report_chat_outcome",
       ]);
       expect(sameChatConfig.instructions).toContain("suggestedReply");
-      expect(sameChatConfig.instructions).toContain("fix the root cause");
-      expect(sameChatConfig.instructions).toContain("both to null");
-      expect(sameChatConfig.instructions).toContain("leave it open");
+      expect(sameChatConfig.instructions).toContain(suggestionPolicy);
+      expect(sameChatConfig.instructions).toContain("both to null only");
       expect(sameChatConfig.instructions).toMatch(/user's voice/i);
       expect(sameChatConfig.instructions).toMatch(/never.*assistant reply/i);
 
       const reportTool = sameChatConfig.tools[0];
+      expect(reportTool?.instructions).toContain(suggestionPolicy);
+      expect(reportSubmissionSchema.shape.suggestedReply.description).toContain(
+        "when the user needs to decide",
+      );
       expect(reportTool?.description).toMatch(/user's voice/i);
       expect(reportTool?.instructions).toMatch(/user's voice/i);
       expect(reportTool?.instructions).toMatch(/never.*assistant reply/i);

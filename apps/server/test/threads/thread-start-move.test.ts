@@ -25,6 +25,7 @@ import {
 } from "@omnyo/db";
 import {
   MACHINE_PING_MS,
+  systemOperationEventDataSchema,
   turnScope,
   PERSONAL_PROJECT_ID,
   type MachineMetrics,
@@ -159,6 +160,21 @@ function holdStartsOn(...heldHostIds: string[]): void {
 function seedMachines(harness: TestAppHarness): void {
   seedHostSession(harness.deps, { id: ORIGIN, name: "Origin" });
   seedHostSession(harness.deps, { id: TARGET, name: "Target" });
+}
+
+function overflowFailures(h: TestAppHarness, threadId: string) {
+  const events = listEvents(h.db, { threadId });
+  expect(JSON.stringify(events)).not.toContain("private diagnostic");
+
+  return events
+    .filter((event) => event.type === "system/operation")
+    .map((event) =>
+      systemOperationEventDataSchema.parse(JSON.parse(event.data)),
+    )
+    .filter(
+      (event) => event.operation === "machine_placement" && event.metadata,
+    )
+    .map((event) => event.metadata);
 }
 
 function createPersonalChat(
@@ -1168,6 +1184,11 @@ describe("moveWaitingThreadStart", () => {
           { timeout: 4000 },
         );
         expect(provider.contexts).toHaveLength(failure === "copy" ? 1 : 0);
+
+        if (failure === "copy")
+          expect(overflowFailures(h, thread.id)).toMatchObject([
+            { stage: "provisioning", errorCode: "copy_source_changed" },
+          ]);
         expect(getThread(h.db, thread.id)?.status).toBe("pending");
         expect(
           await moveWaitingThreadStart(h.deps, args, readyProbe),
@@ -1284,7 +1305,11 @@ describe("moveWaitingThreadStart", () => {
           inputs: z.object({}).passthrough(),
           decide: () =>
             fail
-              ? { action: "reject", message: "Host is not connected" }
+              ? {
+                  action: "reject",
+                  message:
+                    "Could not copy the project: ENOSPC, write /private diagnostic",
+                }
               : { action: "wait", reason: "Testing" },
         });
 
@@ -1497,6 +1522,15 @@ describe("moveWaitingThreadStart", () => {
               ownerThreadId: null,
               teardownStatus: "removed",
             });
+            expect(overflowFailures(h, thread.id)).toMatchObject([
+              {
+                stage: "provisioning",
+                errorCode: "ENOSPC",
+                targetHostId: TARGET,
+                environmentId: retired.id,
+                attempt: retired.attempt,
+              },
+            ]);
             expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
               { content: expect.stringContaining("Follow up") },
             ]);
@@ -1836,37 +1870,51 @@ describe("moveWaitingThreadStart", () => {
       });
     },
   );
-  it("returns a failed follow-up copy without re-sending the transferred history", async () => {
-    await withTestHarness(async (h) => {
-      const { thread, args } = followUp(h);
-      installFakePersonalWorkspaceProvider(() => ({
-        action: "reject",
-        message: "Host is not connected",
-      }));
-      expect(
-        await moveWaitingThreadStart(h.deps, args, readyProbe),
-      ).toMatchObject({ kind: "moved" });
-      await vi.waitFor(
-        () =>
-          expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
-            {
-              waitingOn: expect.stringContaining("Origin is full"),
-              content: expect.stringContaining("Next question"),
-            },
-          ]),
-        { timeout: 4000 },
-      );
-      expect(getThread(h.db, thread.id)).toMatchObject({
-        status: "idle",
-        environmentId: thread.environmentId,
+  it.each([
+    ["Host is not connected", "host_offline"],
+    [
+      "The overflow machine is unavailable.",
+      "overflow_destination_unavailable",
+    ],
+    ["Could not copy the project: cancelled", "cancelled"],
+    ["private diagnostic", "environment_provider_rejected"],
+  ])(
+    "returns a failed follow-up copy without re-sending the transferred history on %s",
+    async (message, errorCode) => {
+      await withTestHarness(async (h) => {
+        const { thread, args } = followUp(h);
+        installFakePersonalWorkspaceProvider(() => ({
+          action: "reject",
+          message,
+        }));
+        expect(
+          await moveWaitingThreadStart(h.deps, args, readyProbe),
+        ).toMatchObject({ kind: "moved" });
+        await vi.waitFor(
+          () =>
+            expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
+              {
+                waitingOn: expect.stringContaining("Origin is full"),
+                content: expect.stringContaining("Next question"),
+              },
+            ]),
+          { timeout: 4000 },
+        );
+        expect(getThread(h.db, thread.id)).toMatchObject({
+          status: "idle",
+          environmentId: thread.environmentId,
+        });
+        expect(
+          listQueuedThreadMessages(h.db, thread.id)[0]?.content,
+        ).not.toContain("User message 1");
+        expect(existingCandidate(h.deps, thread, TARGET)).toBeNull();
+        expect(readThreadProvisionContext(h.db, thread.id)).toBeNull();
+        expect(overflowFailures(h, thread.id)).toMatchObject([
+          { stage: "provisioning", errorCode, targetHostId: TARGET },
+        ]);
       });
-      expect(
-        listQueuedThreadMessages(h.db, thread.id)[0]?.content,
-      ).not.toContain("User message 1");
-      expect(existingCandidate(h.deps, thread, TARGET)).toBeNull();
-      expect(readThreadProvisionContext(h.db, thread.id)).toBeNull();
-    });
-  });
+    },
+  );
   it("retains a failed attachment until cleanup succeeds, including exhaustion and explicit recovery", async () => {
     await withTestHarness(async (h) => {
       let repaired = false;
@@ -1971,7 +2019,7 @@ describe("moveWaitingThreadStart", () => {
 
       await reportQueuedCommandError(h, attach, {
         errorCode: "host_offline",
-        errorMessage: "Host is not connected",
+        errorMessage: "private diagnostic",
       });
       await vi.waitFor(() =>
         expect(listQueuedThreadMessages(h.db, thread.id)).toMatchObject([
@@ -1982,6 +2030,9 @@ describe("moveWaitingThreadStart", () => {
         status: "idle",
         environmentId: thread.environmentId,
       });
+      expect(overflowFailures(h, thread.id)).toMatchObject([
+        { stage: "attach", errorCode: "host_offline", targetHostId: TARGET },
+      ]);
     });
   });
   it("does not deliver prior history after permission is revoked during setup", async () => {

@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { unified } from "unified";
@@ -126,28 +133,77 @@ it.each([true, false])(
   },
 );
 
-it("cancels replaced static documents and render configurations without showing late results", async () => {
+it("drops a replaced document and applies the latest image policy to the pending parse", async () => {
   const source = (title: string) =>
     `# ${title}\n\n![preview](https://example.com/a.png)\n\n${padding}`;
 
   const view = render(preview(source("First")));
   const first = worker();
   view.rerender(preview(source("Second")));
-  expect(first.terminated).toBe(true);
+  expect(first.terminated).toBe(false);
   await act(async () => first.reply());
   expect(view.container.querySelector("h1")).toBeNull();
   const second = worker();
   view.rerender(preview(source("Second"), { imagePolicy: "alt-text" }));
-  expect(second.terminated).toBe(true);
-  await act(async () => second.reply());
+  expect(second.terminated).toBe(false);
   expect(view.container.querySelector("h1")).toBeNull();
-  await act(async () => worker().reply());
+  await act(async () => second.reply());
   expect(view.container.querySelector("h1")?.textContent).toBe("Second");
   expect(view.container.querySelector("img")).toBeNull();
   expect(view.container.textContent).toContain("preview");
   const last = worker();
   view.unmount();
   expect(last.terminated).toBe(true);
+});
+
+it("keeps a completed long reply mounted across link handler refreshes", async () => {
+  const source =
+    "[Guide](https://example.com)\n\n```markdown\n" +
+    "An example line of Markdown.\n".repeat(1_585) +
+    "```\n\nEnd.";
+
+  const reply = (onOpenLink: () => boolean) =>
+    preview(source, {
+      incrementalBlocks: true,
+      streamingTailOwner: "long-reply",
+      linkRouting: { onOpenLink },
+    });
+
+  const view = render(reply(() => true));
+  await act(async () => worker().reply());
+  const block = view.container.querySelector("pre");
+
+  if (!block) throw new Error("Missing code block");
+
+  for (let i = 0; i < 3; i++) {
+    const open = vi.fn(() => true);
+    view.rerender(reply(open));
+    expect(view.container.querySelector('[role="status"]')).toBeNull();
+    expect(block.isConnected).toBe(true);
+    fireEvent.click(within(view.container).getByRole("link"));
+    expect(open).toHaveBeenCalledWith({ href: "https://example.com" });
+  }
+});
+
+it("does not reuse inserted line breaks after disabling soft break preservation", async () => {
+  const source = "First\nSecond\n\n" + padding;
+
+  const reply = (preserveSoftBreaks: boolean) =>
+    preview(source, {
+      threadMentions: { mentions: [], preserveSoftBreaks },
+    });
+
+  const view = render(reply(true));
+  await act(async () => worker().reply());
+  expect(view.container.querySelector("br")).not.toBeNull();
+  view.rerender(reply(false));
+
+  if (view.container.querySelector('[role="status"]')) {
+    await act(async () => worker().reply());
+  }
+
+  expect(view.container.querySelector("p")?.textContent).toBe("First\nSecond");
+  expect(view.container.querySelector("br")).toBeNull();
 });
 
 it("preserves selection at completion and hides superseded static content", async () => {

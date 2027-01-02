@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ThreadEvent } from "@omnyo/domain";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { createAgentRuntime } from "./runtime.js";
 import {
   createScriptedEchoLaunch,
@@ -528,6 +529,94 @@ describe("codex process topology", () => {
     expect(topology.bridges()).toBe(2);
     expect(topology.bridgeExits).toHaveLength(1);
   }, 60_000);
+
+  it.each(["late", "early", "missing"] as const)(
+    "keeps the active parent through idle cleanup when the follow-up link is %s",
+    async (link) => {
+      const turnModule = join(workspaceDir, "followup.mjs");
+      writeFileSync(
+        turnModule,
+        `export async function runTurn({ threadId, turnId, notify, request, close }) {
+          notify("turn/started", { threadId, turn: { id: turnId, status: "inProgress" } });
+          const link = ${JSON.stringify(link)};
+          const child = link === "missing" ? threadId : threadId + "-child";
+          const interact = (method) => notify(method, {
+            threadId, turnId, item: {
+              type: "subAgentActivity", kind: "interacted", id: "resume",
+              agentThreadId: child, agentPath: "/root/reviewer",
+            },
+          });
+          if (link !== "missing") interact("item/started");
+          if (link === "early") interact("item/completed");
+          notify("item/agentMessage/delta", {
+            threadId: child, turnId: "followup", itemId: "answer", delta: "Done",
+          });
+          if (link === "late") interact("item/completed");
+          notify("turn/completed", { threadId: child, turn: { id: "followup", status: "completed" } });
+          await request("item/tool/call", {
+            threadId, turnId, callId: "hold", tool: "omnyo_lookup", arguments: {},
+          });
+          notify("turn/completed", { threadId, turn: { id: turnId, status: "completed" } });
+          close();
+        }`,
+      );
+      const finishParent = createDeferredPromise<void>();
+
+      const { runtime, events } = createCodexTopologyRuntime({
+        fakeScript: { turnModule },
+        onToolCall: async () => {
+          await finishParent.promise;
+
+          return { success: true, contentItems: [] };
+        },
+      });
+
+      const providerThreadId = await startCodexThread(runtime, "t1");
+      await runPromptTurn(runtime, "follow up with the reviewer");
+      const thread = { events, runtime, threadId: "t1" };
+      const { turnId } = await waitForThreadTurnStarted(thread);
+
+      const sweep = () =>
+        runtime.reapIdleProviderSessions({
+          idleForMs: 120_000,
+          nowMs: Date.now() + 180_000,
+        });
+
+      try {
+        await waitForThreadTurnCompleted(thread);
+        expect(await sweep()).toMatchObject({
+          reapedSessions: [],
+          retainedSessions: [{ threadId: "t1", reason: "active-turn" }],
+        });
+        expect(runtime.getActiveTurnId("t1")).toBe(turnId);
+        const starts = events.filter((event) => event.type === "turn/started");
+        expect(starts).toHaveLength(2);
+
+        if (link !== "missing") {
+          const delegation = events.find(
+            (event) =>
+              event.type === "item/started" && event.item.type === "delegation",
+          );
+
+          expect(delegation).toMatchObject({
+            type: "item/started",
+            scope: { turnId },
+            item: {
+              id: starts[1]?.parentToolCallId,
+              childRef: providerThreadId + "-child",
+            },
+          });
+        }
+      } finally {
+        finishParent.resolve();
+      }
+
+      await waitForThreadTurnCompleted({ ...thread, turnId });
+      expect((await sweep()).reapedSessions).toMatchObject([
+        { threadId: "t1", providerThreadId },
+      ]);
+    },
+  );
 
   it("interrupt-stop settles the turn on the wire and then releases the thread's child", async () => {
     const topology = createCodexTopologyRuntime();

@@ -419,7 +419,8 @@ function InstanceLoaded({
           )}
           {instance.unknownOutcomes.length > 0 && instance.lifecycle === "stopped" ? (
             <Alert tone="warning" title="Stopped with an unknown outcome.">
-              Check the attention card before starting again.
+              Omnyo is checking whether the previous step stopped. Restarting is blocked to prevent
+              duplicate work.
             </Alert>
           ) : null}
         </>
