@@ -428,7 +428,12 @@ export function createCodexEventTranslator(
   const childrenAwaitingDelegation = new Map<string, PendingChild>();
   const finishedChildTurns = new Set<string>();
 
-  function observeChildThread(threadId: string, parentThreadId?: string): void {
+  function observeChildThread(
+    threadId: string,
+    parentThreadId?: string,
+    turnId?: string,
+  ): void {
+    if (turnId && finishedChildTurns.has(turnId)) return;
     const pending = childrenAwaitingDelegation.get(threadId);
 
     if (pending) {
@@ -2114,10 +2119,12 @@ export function createCodexEventTranslator(
 
       if (opens && alreadyOpen) return [];
 
+      const item = envelope.method.startsWith("item/");
+
       if (pending) {
         pending.notifications.push(envelope);
 
-        if (opens) {
+        if (opens || item) {
           const activity = takeUnclassifiedCodexInteraction({
             providerThreadId: threadId,
             startedTurnId: turnId,
@@ -2135,7 +2142,7 @@ export function createCodexEventTranslator(
           : releaseChild(threadId, pending);
       }
 
-      if (!alreadyOpen && (closes || envelope.method.startsWith("item/"))) {
+      if (!alreadyOpen && (closes || item)) {
         earlier.push(
           ...translateEnvelope(
             {

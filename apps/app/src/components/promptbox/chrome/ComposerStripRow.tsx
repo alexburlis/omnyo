@@ -30,7 +30,7 @@ export function ComposerStripButton({
       aria-expanded={drawerOpen}
       className={cn(
         COMPOSER_STRIP_CELL_CLASS,
-        "cursor-pointer text-left hover:bg-state-hover",
+        "cursor-pointer text-left hover:bg-state-hover aria-expanded:bg-state-active",
         CONTROL_HOVER_TRANSITION,
         INSET_FOCUS_RING_CLASS,
         className,

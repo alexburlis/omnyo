@@ -1405,7 +1405,7 @@ function SortableGroupBoundaryHandle({
                 <Icon
                   name="DragDropHorizontal"
                   className={cn(
-                    "size-3.5 opacity-55 transition-opacity queue-boundary-row-hover:opacity-100 queue-boundary-row-focus-within:opacity-100",
+                    "size-3.5 opacity-0 transition-opacity queue-boundary-row-hover:opacity-100 queue-boundary-row-focus-within:opacity-100",
                     HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
                   )}
                   aria-hidden="true"
@@ -2137,7 +2137,7 @@ function QueuedMessagesSurface({
                     aria-controls={listId}
                     onClick={isExpanded ? collapseDrawer : showDrawer}
                     className={cn(
-                      "relative z-30 ml-1 inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border-hairline bg-surface-recessed pl-1 pr-1.5 text-2xs font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground",
+                      "aria-expanded:bg-state-active aria-expanded:text-foreground relative z-30 ml-1 inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border-hairline bg-surface-recessed pl-1 pr-1.5 text-2xs font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground",
                       hiddenFailure &&
                         "border-destructive/35 text-destructive-text",
                       CONTROL_HOVER_TRANSITION,
@@ -2146,8 +2146,8 @@ function QueuedMessagesSurface({
                   >
                     <QueuedMessagesCountPill
                       arrivals={arrivals}
-                      count={hiddenCount}
-                      prefix="+"
+                      count={isExpanded ? orderedMessages.length : hiddenCount}
+                      prefix={isExpanded ? "" : "+"}
                       tone={hiddenFailure ? "failed" : "neutral"}
                     />
                     {hiddenFailure ? (
@@ -2191,7 +2191,7 @@ function QueuedMessagesSurface({
     );
   }
 
-  const isFlushAttached = attachedToComposer && !inlineEditor;
+  const isFlushAttached = attachedToComposer;
 
   const body = (
     <div

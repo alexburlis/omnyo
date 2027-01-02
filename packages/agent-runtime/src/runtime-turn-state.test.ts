@@ -45,19 +45,24 @@ describe("RuntimeTurnState", () => {
     expect(state.getActiveThreadIds()).toEqual([]);
   });
 
-  it("keeps the root turn active when a delegated child completes", () => {
-    const state = new RuntimeTurnState();
+  it.each([{ parentToolCallId: "tool-1" }, {}])(
+    "keeps the root active until it completes when a child starts with %j",
+    (link) => {
+      const state = new RuntimeTurnState();
+      state.observe(turnStarted("root-turn"));
+      state.observe(turnStarted("child-turn", link));
+      expect(state.getActiveTurnId("t1")).toBe("root-turn");
 
-    state.observe(turnStarted("root-turn"));
-    state.observe(turnStarted("child-turn", { parentToolCallId: "tool-1" }));
-    state.observe(turnCompleted("child-turn"));
+      state.observe(turnCompleted("child-turn"));
+      expect(state.getActiveTurnId("t1")).toBe("root-turn");
 
-    expect(state.getActiveTurnId("t1")).toBe("root-turn");
+      state.observe(turnCompleted("root-turn"));
+      expect(state.getActiveTurnId("t1")).toBeNull();
 
-    state.observe(turnCompleted("root-turn"));
-
-    expect(state.getActiveTurnId("t1")).toBeNull();
-  });
+      state.observe(turnStarted("next-turn"));
+      expect(state.getActiveTurnId("t1")).toBe("next-turn");
+    },
+  );
 
   it("ignores delegated child turn starts for active foreground state", async () => {
     vi.useFakeTimers();
