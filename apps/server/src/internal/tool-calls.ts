@@ -26,6 +26,8 @@ import {
   UPDATE_ENVIRONMENT_DIRECTORY_TOOL,
   UPDATE_ENVIRONMENT_DIRECTORY_TOOL_NAME,
 } from "../services/threads/thread-environment-directory.js";
+import { PARALLEL_TASKS_TOOL } from "../services/threads/parallel-task-tool.js";
+import { handleParallelTasks } from "../services/threads/parallel-tasks.js";
 import { requireAuthenticatedDaemonSession } from "./session-state.js";
 import { proposeYield, YIELD_TOOL } from "../services/inbox/yield-boundary.js";
 import { awaitRequestEventsThrough } from "../services/hosts/event-receipt-watermarks.js";
@@ -152,6 +154,33 @@ export function registerInternalToolCallRoutes(app: Hono, deps: AppDeps): void {
             catalogRevision: payload.catalogRevision,
             input: payload.arguments,
           }),
+        );
+      }
+
+      if (payload.tool === PARALLEL_TASKS_TOOL.name) {
+        const check = validateCompactToolCallDispatch({
+          threadId: thread.id,
+          catalogRevision: payload.catalogRevision,
+          toolName: payload.tool,
+          arguments: payload.arguments,
+          currentRegisteredSchema: PARALLEL_TASKS_TOOL.inputSchema,
+          pluginActive: true,
+        });
+
+        if (!check.ok)
+          return context.json({
+            success: false,
+            contentItems: [{ type: "inputText", text: check.error }],
+          });
+
+        return context.json(
+          await handleParallelTasks(
+            deps,
+            payload,
+            thread,
+            environment,
+            context.req.raw.signal,
+          ),
         );
       }
 
