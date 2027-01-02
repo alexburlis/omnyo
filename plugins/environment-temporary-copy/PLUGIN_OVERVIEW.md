@@ -1,4 +1,4 @@
-Run a new chat on another machine without changing either machine's checkout. Omnyo creates a temporary Git repo and sends commits back to the origin repo.
+Run a chat on another machine in an isolated copy of the project.
 
 ## Project folders outside Git
 
@@ -6,7 +6,7 @@ Outside Git, the agent starts in an empty directory on a trusted machine, where 
 
 ## What gets copied
 
-With [per-machine overflow](../concurrency-limit/PLUGIN_OVERVIEW.md), Omnyo makes a fresh copy even if the destination already has the project. Legacy overflow uses this provider when the destination lacks it.
+[Per-machine overflow](../concurrency-limit/PLUGIN_OVERVIEW.md) always creates a fresh copy. Legacy overflow copies only if the destination lacks the project.
 
 The origin sends the base commit. **Include local edits** adds staged/unstaged changes, deletions, and eligible untracked files (keeping staged and working versions separate, skipping ignored files) for every destination.
 
@@ -24,7 +24,7 @@ To include newer changes or replace an expired snapshot, run `omnyo temporary-co
 
 ## Getting work back
 
-Omnyo copies commits back after each turn and via `omnyo temporary-copy sync <thread-id>`, leaving origin working trees untouched. If a branch was rewritten, checked out, or rebasing, refs under `refs/omnyo/temporary-copy/<thread-id>/` hold the work.
+After each turn Omnyo copies refs from this Git repository to the origin. Separate clones and thread storage stay on the worker. Origin working trees stay untouched. Rewritten, checked out or rebasing branches return under `refs/omnyo/temporary-copy/<thread-id>/`.
 
 Archiving deletes the copy only after the origin confirms every ref. If offline or containing an unpreservable nested repo, Omnyo keeps the copy and retries. If you see Needs recovery, resolve it before running `omnyo environment cleanup`.
 
@@ -40,6 +40,6 @@ Commits that cannot return (e.g., merges/rebases onto history the shallow copy l
 
 - `omnyo temporary-copy run <thread-id> -- <command>` runs on the origin (`--detach` before `--` for long jobs).
 - `omnyo temporary-copy pull <thread-id>` fetches commits from a detached run.
-- `omnyo temporary-copy sync <thread-id>` copies commits back without running anything.
+- `omnyo temporary-copy sync <thread-id>` copies commits back now. Add `--expect-commit <full-tip-id> --json` to verify the exact commit on the origin and resume from `verifiedRef.name`.
 
 The copy has no push remote. Use the original machine for authorized pushes and deliveries.

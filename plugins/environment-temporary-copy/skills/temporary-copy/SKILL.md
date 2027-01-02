@@ -17,18 +17,25 @@ Group related origin-only reads when possible. Keep searches, hashing,
 analysis and compatible tests on the worker with verified inputs. Honor
 explicit machine choices, device requirements and build queues.
 
-Keep work in the temporary copy. Check Git status before editing. The copy
-may include the user's staged, unstaged and untracked files. Preserve them.
-Commit only your own changes. Omnyo sends commits back after each turn.
+The temporary copy is already isolated. Save its root with
+`copy=$(git rev-parse --show-toplevel)` at startup. Check Git status and
+preserve existing edits. Commit only your work on the copy’s task branch.
+Keep any required linked worktree in the same Git repository. The copy has
+no push remote. If the project needs a fresh remote base, use the return
+command below before editing. Run authorized GitHub steps on the original
+machine. Never request write access for a worker account to finish a push.
 
-On a worker, use these commands only for the current chat. They use existing
-command access to the original machine. If access is missing or revoked, keep
-the local commit and report the gap. Automatic commit return still runs.
+On a worker, use these commands only for the current chat. Manual `sync`,
+`run` and `pull` need existing command access to the original machine.
+Automatic copy-back and `return` have separate checks. If command access
+is unavailable, keep the commit and follow the return steps below.
 
 If project setup left dependencies missing, prepare and verify them within
 your permissions. For a step that needs the original machine, verify that
 the required tools or device are available there and that the step is
-authorized. Stop and report the gap if either check fails.
+authorized. If the remaining authorized work needs the original machine,
+use `return --continue` with that work and the verified commit details.
+Report any missing permission that still prevents the task there.
 
 ```sh
 omnyo temporary-copy run "$OMNYO_THREAD_ID" -- xcodebuild -version
@@ -59,14 +66,38 @@ merged or rebased onto newer `main`, cannot come back. The output names the
 ref that keeps them on the original machine. Preserve it until the work is
 safely integrated.
 
-To copy commits back without running anything, use
-`omnyo temporary-copy sync "$OMNYO_THREAD_ID" --json`. It names the original machine,
-checkout and branch. When `branchUpdated` is false, the branch was rewritten or
-is checked out there, and the work is under
-`refs/omnyo/temporary-copy/<thread-id>/` in that checkout instead.
+## Verify committed work before returning
 
-To move this chat back to its original machine once your changes are committed,
-run:
+Capture the full task tip in the checkout where you committed, before
+removing a worktree. Check it against the reviewed change.
+
+```sh
+tip=$(git rev-parse HEAD)
+omnyo temporary-copy sync "$OMNYO_THREAD_ID" --expect-commit "$tip" --json
+```
+
+Check that `verifiedRef.sha` matches the task tip. Pass the SHA and
+`verifiedRef.name` to the next turn. The original checkout stays untouched.
+A branch update alone can refer to the unchanged base.
+
+If the commit is in a separate local repository, preserve it. Verify the
+same project, base and full outgoing history first. Only for the reviewed
+task commits, fetch the exact tip into a new branch of the managed copy from
+the task checkout and repeat the checked sync.
+
+```sh
+git -C "$copy" fetch --no-tags --no-write-fetch-head "$PWD" "$tip:refs/heads/handoff-$tip"
+```
+
+If command access is unavailable, automatic copy-back still covers branches
+in the managed copy. Verify the task tip is on a branch there. Include the
+SHA in the return prompt and verify it under
+`refs/omnyo/temporary-copy/<thread-id>/` on the original machine before
+continuing. Keep unconfirmed work and report any missing commit.
+
+Return before editing if required, or after preserving your work. For a PR,
+ask the next turn to verify the commit, check current main and finish the
+authorized GitHub steps. Include any outstanding checks.
 
 ```sh
 omnyo temporary-copy return "$OMNYO_THREAD_ID" --continue "<next step>"

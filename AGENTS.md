@@ -1,7 +1,8 @@
 # Shared Checkout & Worktree Rules
 
-- **Never edit or commit directly in the shared `main` checkout.** Read-only inspection is fine; before any edit, run `git fetch origin` and work in a fresh worktree from `origin/main`:
+- **Never edit or commit directly in the shared `main` checkout.** Read-only inspection is fine. For a regular checkout, before any edit, run `git fetch origin` and work in a fresh worktree from `origin/main`:
   `git worktree add -b <branch> ~/worktrees/omnyo/<owner>--<task> origin/main`
+- **In an Omnyo temporary Git copy**, use its isolated task branch. The copy has no push remote. Do not switch to a separate repository on the worker. If you need a fresh `origin/main` before editing, return to the original machine with `omnyo temporary-copy return "$OMNYO_THREAD_ID" --continue "<remaining work>"` and end the turn. Otherwise use the temporary-copy skill to verify the exact commit on the origin before handing off. For remaining authorized GitHub work, return with `--continue` and include the commit ID and its origin ref. If manual sync is unavailable, keep the commit on the managed branch and verify automatic copy-back by ID on the original machine.
 - **Never edit in the shared checkout and copy files into a worktree.** That leaves stale duplicates behind and inflates local diff counts.
 - **Always submit new changes through a pull request.** After verification, push only your task branch to `origin`, open or update its PR against `main`, and share the PR link. This authorizes the branch push and PR for requested changes unless the user asks to keep them local. Never push directly to `main`. Merging and releasing require separate authority.
 - **Fast-forward the shared `main` checkout after an authorized merge only if clean.** If `git status --porcelain` in the shared checkout is empty, run `git pull --ff-only` there. If dirty, leave foreign work untouched and warn the user.
