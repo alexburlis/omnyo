@@ -111,8 +111,11 @@ export function ActiveWork({
                       <span className="stm-work-title">{title}</span>
                       <span className="stm-work-status">{stepStatusText(step, now, frozen)}</span>
                       <span className="stm-work-meta">
-                        {step.kind === "agent" ? "Agent" : "Command"} · attempt {step.attempt}/
-                        {step.maxAttempts} · {step.environmentLabel}
+                        {step.kind === "agent" ? "Agent" : "Command"}
+                        {display === "queued"
+                          ? null
+                          : ` · attempt ${step.attempt}/${step.maxAttempts}`}{" "}
+                        · {step.environmentLabel}
                         {step.deadlineAt === null ? null : (
                           <>
                             {" · "}

@@ -64,6 +64,8 @@ describe("CTO RunOverviewScreen", () => {
       return inv;
     };
 
+    f.adapter.agentAdmission = async () =>
+      "Mac Pro is busy. Work will start automatically when capacity returns.";
     await completeStep("check-issues", "issue-found", {
       runId: "run_cto_42",
       activeRouteId: "route_1",
@@ -80,20 +82,41 @@ describe("CTO RunOverviewScreen", () => {
       githubRepository: "example/omnyo",
     });
 
+    const queued = f.service.inspectInstance({ instanceId: inst.instanceId });
+    expect(queued).toMatchObject({ stateId: "reproduce", phase: "queued", unknownOutcomes: [] });
+    expect(f.service.listAttention()).toEqual([]);
+    expect(f.adapter.starts.map((entry) => entry.state.id)).toEqual(["check-issues"]);
+
+    const app = await loadPluginApp(() => import("../../app.js"));
+    const panel = app.navPanels[0]!;
+
+    const waiting = await renderSlot<PluginNavPanelProps, typeof stateMachinesRpc>(
+      { component: panel.component },
+      { subPath: `m/${machine.machineId}/i/${inst.instanceId}/run/run_cto_42` },
+      { rpc: buildUiRpc(f.service, ENVIRONMENT), context: { projectId: "project" } },
+    );
+
+    expect(
+      await waiting.findByText(/Mac Pro is busy\. Work will start automatically/),
+    ).toBeTruthy();
+    expect(waiting.queryByText("Needs your input")).toBeNull();
+    expect(waiting.queryByText("Running checks")).toBeNull();
+    cleanup();
+    f.adapter.agentAdmission = async () => null;
+
     const reproInv = await completeStep("reproduce", "reproduced", {
       reproEnvironment: "Mac Pro · node 24",
       reproCommand: "pnpm test tests/provider.test.ts -t unknown",
       rootCause: "Fallback switch in provider.ts drops unknown error code.",
     });
 
+    expect(reproInv.attemptId).toBe(queued.steps[0]?.attemptId);
+    expect(f.adapter.starts.filter((entry) => entry.state.id === "reproduce")).toHaveLength(1);
     await completeStep("solve", "fixed", {
       commitSha: "b".repeat(40),
       summary: "Map unknown provider rejection into structured error.",
       verificationReport: "14/14 vitest provider tests passed.",
     });
-
-    const app = await loadPluginApp(() => import("../../app.js"));
-    const panel = app.navPanels[0]!;
 
     const slot = await renderSlot<PluginNavPanelProps, typeof stateMachinesRpc>(
       { component: panel.component },
@@ -199,7 +222,10 @@ describe("CTO RunOverviewScreen", () => {
 
     expect(await slot.findByText("Broken model startup")).toBeTruthy();
     expect(slot.getAllByText("Failed").length).toBeGreaterThanOrEqual(1);
-    expect(slot.getAllByText("Selected AI model isn't available").length).toBeGreaterThanOrEqual(1);
+    expect(slot.getByText("Couldn't confirm whether this step ran")).toBeTruthy();
+    expect(slot.queryByRole("button", { name: "Check outcome" })).toBeNull();
+    expect(slot.queryByText("Input required")).toBeNull();
+    expect(slot.queryByText("Needs your input")).toBeNull();
     expect(
       slot.getByText("Not reached yet — this run stopped before identifying the bug's root cause."),
     ).toBeTruthy();

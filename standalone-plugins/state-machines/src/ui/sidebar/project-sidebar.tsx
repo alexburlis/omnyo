@@ -248,7 +248,7 @@ function classifyCycle(args: {
     (step) =>
       step.dismissedAt === null &&
       (step.skipped ||
-        ((step.status === "failed" || step.status === "timed-out" || step.status === "uncertain") &&
+        ((step.status === "failed" || step.status === "timed-out") &&
           !cycle.steps.some(
             (later) =>
               later.stateId === step.stateId &&
@@ -289,9 +289,15 @@ function classifyCycle(args: {
       ? (cycle.completedAt ?? (latestThreadUpdatedAt > 0 ? latestThreadUpdatedAt : cycle.updatedAt))
       : null;
 
+  const checkingWorker = cycle.steps.some((step) => step.status === "uncertain");
+
   const result = {
     label: formatCycleLabel(cycle),
-    stopReason: problemStep ? stepStopReason(problemStep) : null,
+    stopReason: problemStep
+      ? stepStopReason(problemStep)
+      : checkingWorker
+        ? "Checking worker status"
+        : null,
     rowState,
     completedAt,
     sortOrder: Math.max(cycle.updatedAt, latestThreadUpdatedAt),

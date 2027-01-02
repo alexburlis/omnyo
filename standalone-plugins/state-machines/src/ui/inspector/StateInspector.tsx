@@ -1177,10 +1177,10 @@ function ActionPolicy(
           />
         </div>
         <p className="stm-note">
-          Default deadline {isAgent ? "30" : "10"} minutes. It starts at dispatch, not while queued,
-          and keeps running while paused. Retries back off 5s, then 30s. Only rejections before the
-          step started retry; after it may have started, only adapter-verified safe steps retry.
-          Unknown outcomes always go to a person.
+          Default deadline {isAgent ? "30" : "10"} minutes. It starts at dispatch and keeps running
+          while paused. Waiting for machine capacity uses no attempts. Safe retries wait 5s, then
+          30s. If a launch is uncertain, Omnyo checks the worker automatically and blocks
+          duplicates.
         </p>
       </Section>
       <Section title="Effects and authority">

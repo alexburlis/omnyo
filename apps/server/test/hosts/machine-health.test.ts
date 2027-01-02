@@ -69,6 +69,7 @@ it.each([
     const store = new MachineHealthStore();
     store.ping("pc", { ...idle, ...load }, 0);
     expect(store.read("pc", 0, 0).status).toBe("busy");
+    expect(store.read("pc", 0, 0).startPressure).toBeNull();
     expect(() => store.assertCanStart("pc", 0)).not.toThrow();
   },
 );
@@ -85,6 +86,10 @@ it.each([
   expect(() => store.assertCanStart("pc", 5000)).not.toThrow();
   store.ping("pc", saturated, 10000);
   expect(store.read("pc", 10000, 10000).status).toBe("busy");
+  expect(store.read("pc", 10000, 10000).startPressure).toBe(
+    store.startPressure("pc", 10000),
+  );
+  expect(store.read("pc", 26000, 26000).startPressure).toBeNull();
   expect(() => store.assertCanStart("pc", 10000)).toThrow(
     expect.objectContaining({
       status: 503,

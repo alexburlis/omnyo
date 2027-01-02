@@ -41,7 +41,7 @@ export function RunDecision({ interaction, submit }: PluginPendingInteractionPro
         </h3>
       </header>
       <AttentionContext item={item} />
-      {item.lastError === null ? null : (
+      {item.lastError === null || item.kind === "uncertain" ? null : (
         <p
           className="m-0 px-3 py-2 rounded-xl border border-surface-destructive-border bg-surface-destructive text-destructive-text text-xs"
           role="alert"
