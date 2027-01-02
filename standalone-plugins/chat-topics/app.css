@@ -735,6 +735,7 @@ html[data-window-focused="false"] .ctf-wait-pulse {
 .ct-row[data-active="true"] .ct-row-title {
   color: var(--foreground);
 }
+.op-thread[data-working],
 .ct-row[data-working],
 .ctf-row[data-working] > .ctf-row-surface,
 .ctf-kid-row[data-working] {

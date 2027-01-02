@@ -141,6 +141,7 @@ function ConversationRow({
         data-open-in-pane={openInPane || undefined}
         data-unread={isUnread}
         data-state={failed ? "failed" : group === "Needs you" ? "need" : run ? "run" : node.state}
+        data-working={(!failed && !!run) || undefined}
         data-sidebar-row-presentation="owned"
         style={child ? { marginInlineStart: Math.min(depth - 1, 4) * 14 } : undefined}
         onKeyDown={(event) => {
