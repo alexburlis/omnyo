@@ -3172,6 +3172,8 @@ async function stopThreadExplicitly(
         );
 
   if (appended?.interrupted) {
+    deps.terminalSessions.stopManagedCommands(thread.id);
+
     if (interruptionReason === "manual-stop") {
       syncRetainedExplicitWaitTerminals(deps);
     }

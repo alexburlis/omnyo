@@ -51,12 +51,16 @@ interface OptionalServerFieldGroup {
 
 const OPTIONAL_SERVER_FIELD_GROUP_LIMIT = 46;
 
-const TIMELINE_BASES = [
-  "threadTimelineResponseSchema.activeBackgroundCommands",
-  "threadTimelineResponseSchema.activeWorkflows",
+const TIMELINE_ROWS = [
   "threadTimelineResponseSchema.delta.upsertRows",
   "threadTimelineResponseSchema.rows",
   "threadTimelineResponseSchema.timelinePage.olderRowUpdates",
+];
+
+const TIMELINE_BASES = [
+  "threadTimelineResponseSchema.activeBackgroundCommands",
+  "threadTimelineResponseSchema.activeWorkflows",
+  ...TIMELINE_ROWS,
 ];
 
 const PROMPT_INPUT_BASES = [
@@ -86,8 +90,9 @@ function dotJoin(
 const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   {
     reason:
-      "Older parent notices have no per-child outcomes. New notices omit interruption details for completed, failed, or unclassified turns; a recorded host-connection-loss cause is optional even when the interruption reason is known.",
+      "Older parent notices have no per-child outcomes. New notices include an incident key only for linked incidents. Interruption details and host connection loss causes depend on what was recorded.",
     fields: [
+      ...dotJoin(TIMELINE_ROWS, ["systemMessageSubject.outcomes.incidentKey"]),
       "threadTimelineResponseSchema.delta.upsertRows.systemMessageSubject.outcomes",
       "threadTimelineResponseSchema.delta.upsertRows.systemMessageSubject.outcomes.interruption",
       "threadTimelineResponseSchema.delta.upsertRows.systemMessageSubject.outcomes.interruption.cause",
@@ -227,8 +232,9 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "A plan step carries a status only once the provider reports progress on it; absence means the step is listed but not yet started, which is not the same as pending. Legacy assistant rows may omit status, so rendering derives streaming from the active assistant message identity.",
+      "Plan steps carry status once progress is reported. Legacy assistant rows may omit status, so rendering derives streaming from the active assistant message identity. Only providers distinguishing commentary from final answers declare a phase.",
     fields: [
+      ...dotJoin(TIMELINE_ROWS, ["phase"]),
       "threadTimelineResponseSchema.delta.upsertRows.steps.status",
       "threadTimelineResponseSchema.rows.steps.status",
       "threadTimelineResponseSchema.timelinePage.olderRowUpdates.steps.status",
@@ -381,8 +387,12 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "Follow-up and queued messages may omit requestId so the server supplies a request identity, and execution fields so the thread's current/default execution settings are reused. Only durable sends carry a submission ID from prompt input to timeline row.",
+      "Follow-up and queued messages default to the current placement and execution settings. Callers may pin the expected environment and provide a request identity. Only durable sends carry a submission ID from prompt input to timeline row.",
     fields: [
+      ...dotJoin(
+        ["sendMessageRequestSchema", "createQueuedMessageRequestSchema"],
+        ["expectedEnvironmentId"],
+      ),
       ...dotJoin(PROMPT_INPUT_BASES, ["submissionId"]),
       ...dotJoin(
         ["createQueuedMessageRequestSchema"],
@@ -433,8 +443,12 @@ const OPTIONAL_SERVER_FIELD_GROUPS: readonly OptionalServerFieldGroup[] = [
   },
   {
     reason:
-      "Queued and follow-up messages omit senderThreadId unless the request originates from another thread. messageSource is absent when no structured source notice was supplied or stored; existing author metadata still identifies the sender.",
+      "Only cross-thread messages identify a sender thread. Structured source notices are optional. Queue details depend on the wait kind and can include a time reason, a starting head or a pending service restart.",
     fields: [
+      ...dotJoin(
+        ["sendQueuedMessageResponseSchema.queuedMessage.waitingOn"],
+        ["reason", "starting", "serviceRestart"],
+      ),
       "createQueuedMessageRequestSchema.messageSource",
       "createQueuedMessageRequestSchema.senderThreadId",
       "sendMessageRequestSchema.messageSource",
@@ -959,6 +973,41 @@ describe("public host contracts", () => {
 });
 
 describe("public terminal contracts", () => {
+  it("only admits bounded argv commands with a stable operation ID", () => {
+    const admission = {
+      mode: "exclusive",
+      operationId: "09fd2341-2db1-487a-bb84-e7c7179f5a21",
+    };
+
+    const request = {
+      cols: 80,
+      rows: 24,
+      target: { kind: "thread", threadId: "thr_1" },
+      start: { mode: "argv", argv: ["pnpm", "build"] },
+      admission,
+    };
+
+    expect(createTerminalRequestSchema.parse(request)).toEqual(request);
+
+    for (const invalid of [
+      { start: undefined },
+      { start: { mode: "shell" } },
+      { start: { mode: "command", command: "pnpm build" } },
+      { start: { mode: "argv", argv: [""] } },
+      { start: { mode: "argv", argv: ["pnpm", "b\0uild"] } },
+      { start: { ...request.start, timeoutMs: 1 } },
+      { admission: { ...admission, timeoutMs: 1 } },
+      { admission: { ...admission, mode: "unknown" } },
+      { admission: { mode: "shared" } },
+      { admission: { ...admission, operationId: "unstable" } },
+    ]) {
+      expect(
+        createTerminalRequestSchema.safeParse({ ...request, ...invalid })
+          .success,
+      ).toBe(false);
+    }
+  });
+
   it("allows threadless terminal session responses", () => {
     expect(
       terminalSessionSchema.safeParse({

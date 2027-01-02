@@ -11,6 +11,7 @@ import {
   hosts,
   installedPlugins,
   terminalSessions,
+  commandAdmissions,
   threadWaitResults,
   threads,
   listRetryingFailures,
@@ -404,8 +405,13 @@ function readPendingCommands(
       threadId: terminalSessions.threadId,
       host: hosts.name,
       status: terminalSessions.status,
+      admission: commandAdmissions.phase,
     })
     .from(terminalSessions)
+    .leftJoin(
+      commandAdmissions,
+      eq(commandAdmissions.terminalId, terminalSessions.id),
+    )
     .innerJoin(hosts, eq(hosts.id, terminalSessions.hostId))
     .innerJoin(threads, eq(threads.id, terminalSessions.threadId))
     .where(
@@ -426,10 +432,12 @@ function readPendingCommands(
       kind: "command",
       phase,
       label:
-        `${phase === "queued" ? "Starting" : "Running"} command on ${job.host}`.slice(
-          0,
-          1000,
-        ),
+        job.admission === "queued"
+          ? `Waiting for other work on ${job.host}`.slice(0, 1000)
+          : `${phase === "queued" ? "Starting" : "Running"} command on ${job.host}`.slice(
+              0,
+              1000,
+            ),
       actor: { kind: "agent", id: job.threadId, label: "Command" },
     });
   }
