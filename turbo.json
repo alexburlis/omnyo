@@ -1813,6 +1813,21 @@
         ".vitest-report/**"
       ]
     },
+    "omnyo-plugin-omnyo--runshelf#typecheck": {
+      "dependsOn": [
+        "@omnyo/plugin-sdk#build:types",
+        "topo"
+      ]
+    },
+    "omnyo-plugin-omnyo--runshelf#test": {
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "topo"
+      ],
+      "outputs": [
+        ".vitest-report/**"
+      ]
+    },
     "omnyo-plugin-omnyo--slack-bot#typecheck": {
       "dependsOn": [
         "@omnyo/plugin-sdk#build:types",
@@ -2395,6 +2410,7 @@
     },
     "omnyo-plugin-voice-mode#test": {
       "dependsOn": [
+        "//#ensure-native-modules",
         "@omnyo/plugin-sdk#build",
         "topo"
       ],
