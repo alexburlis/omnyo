@@ -1,4 +1,5 @@
 import {
+  archiveThread,
   createQueuedThreadMessage,
   getPendingInteraction,
   getThread,
@@ -9,12 +10,15 @@ import {
   listThreadsWithUpdateActivity,
 } from "@omnyo/db";
 import {
+  threadAttentionSnapshotSchema,
+  threadAttentionResultSchema,
   encodeClientTurnRequestIdNumber,
   turnRequestEventDataSchema,
   turnScope,
   type ResolvedThreadExecutionOptions,
 } from "@omnyo/domain";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as threadCommands from "../../src/services/threads/thread-commands.js";
 import { stopRunningWorkForAppUpdate } from "../../src/services/server-move/stop-work.js";
 import {
   reserveHostUpdateDrain,
@@ -26,6 +30,7 @@ import {
 } from "../../src/services/threads/thread-startup-store.js";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import {
+  acceptSteer,
   agentRequest,
   answerRetryHealthChecks,
   endTurn,
@@ -37,6 +42,7 @@ import {
 } from "../inbox/inbox-driver.js";
 import { reconcileDaemonReportedThreads } from "../../src/services/threads/thread-lifecycle.js";
 import {
+  listQueuedThreadCommands,
   internalAuthHeaders,
   listQueuedCommands,
   reportQueuedCommandSuccess,
@@ -56,6 +62,32 @@ import {
   seedTurnStarted,
 } from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
+
+function appQuestions(h: TestAppHarness, threadId: string) {
+  const headers = {
+    "content-type": "application/json",
+    "x-omnyo-gate-user-role": "owner",
+    "x-omnyo-gate-user-id": "relay-owner",
+    "x-omnyo-gate-auth": "session",
+    "x-omnyo-gate-caller-surface": "app",
+    "x-omnyo-tunnel-proof": h.tunnelProofToken,
+  };
+
+  return {
+    async snapshot() {
+      const res = await h.app.request("/api/v1/thread-attention", { headers });
+      expect(res.status).toBe(200);
+
+      return threadAttentionSnapshotSchema.parse(await res.json());
+    },
+    answer: (body: object, fromApp = true) =>
+      h.app.request(`/api/v1/threads/${threadId}/attention/linked-answer`, {
+        method: "POST",
+        headers: fromApp ? headers : { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+  };
+}
 
 function seedRunningThread(
   harness: TestAppHarness,
@@ -626,17 +658,46 @@ describe("stopping running chats for an Omnyo update", () => {
           "pending",
         );
 
-        const notice = await waitForQueuedCommand(
-          harness,
-          ({ command }) =>
-            command.type === "turn.submit" && command.threadId === sender.id,
-        );
+        const app = appQuestions(harness, threadId);
+        const snapshot = await app.snapshot();
+        expect(snapshot.linkedQuestions).toMatchObject([
+          {
+            sourceThreadId: sender.id,
+            threadId,
+            questionId: interactionId,
+            kind: "provider",
+          },
+        ]);
+        const requestId = snapshot.linkedQuestions![0]!.requestId;
 
-        if (notice.command.type !== "turn.submit")
-          throw new Error("Missing notification");
-        expect(JSON.stringify(notice.command.input)).toContain(
-          `@thread:${threadId}`,
-        );
+        const request = {
+          sourceThreadId: sender.id,
+          requestId,
+          kind: "provider",
+          interactionId,
+          resolution: createUserAnswerResolution(),
+        };
+
+        expect((await app.answer(request, false)).status).toBe(403);
+        expect(
+          (await app.answer({ ...request, sourceThreadId: other.id })).status,
+        ).toBe(409);
+        expect((await app.answer(request)).status).toBe(200);
+        expect((await app.answer(request)).status).toBe(200);
+        expect(
+          (
+            await app.answer({
+              ...request,
+              resolution: createUserAnswerResolution({
+                selected: ["production"],
+              }),
+            })
+          ).status,
+        ).toBe(409);
+        expect(
+          listQueuedThreadCommands(harness, "turn.submit", sender.id),
+        ).toHaveLength(0);
+        expect(listQueuedThreadMessages(harness.db, sender.id)).toHaveLength(0);
         expect((await resolve(interactionId, other.id)).status).toBe(403);
         expect((await resolve(interactionId, threadId)).status).toBe(403);
         expect((await resolve(interactionId, sender.id)).status).toBe(200);
@@ -668,6 +729,8 @@ describe("stopping running chats for an Omnyo update", () => {
         expect(listQueuedCommands(harness, "interactive.resolve")).toHaveLength(
           0,
         );
+        expect((await app.snapshot()).linkedQuestions ?? []).toEqual([]);
+        expect((await app.snapshot()).linkedQuestions ?? []).toEqual([]);
         await endTurn(world, turn, "completed");
         await ownerSend(world, threadId, "A new task");
         turn = await startSubmittedTurn(world, threadId);
@@ -679,6 +742,7 @@ describe("stopping running chats for an Omnyo update", () => {
 
         if (next.outcome !== "created")
           throw new Error("Missing next question");
+        expect((await app.snapshot()).linkedQuestions ?? []).toEqual([]);
         expect((await resolve(next.interaction.id, sender.id)).status).toBe(
           403,
         );
@@ -798,6 +862,259 @@ describe("stopping running chats for an Omnyo update", () => {
       expect(turnRequests(harness, thread.id).at(-1)?.input).toMatchObject([
         { text: "Also add tests" },
       ]);
+    });
+  });
+});
+
+describe("linked native questions", () => {
+  async function peers(h: TestAppHarness) {
+    const world = seedInboxWorld(h, "host-linked-native");
+    answerRetryHealthChecks(world);
+    const { id: target } = seedChat(world);
+    const sender = seedChat(world);
+
+    const sent = await agentRequest(
+      world,
+      sender.id,
+      `/threads/${target}/send`,
+      {
+        mode: "queue-if-active",
+        input: [{ type: "text", text: "Compare versions" }],
+        senderThreadId: sender.id,
+      },
+    );
+
+    expect(sent.status).toBe(200);
+    const turn = await startSubmittedTurn(world, target);
+
+    const run = async (body: object, fromAgent = true) => {
+      const path = `/threads/${target}/attention`;
+
+      const res = await (fromAgent
+        ? agentRequest(world, target, path, body)
+        : ownerRequest(world, path, body));
+
+      expect(res.status).toBe(200);
+
+      return threadAttentionResultSchema.parse(await res.json()).questions[0]!;
+    };
+
+    return { ...appQuestions(h, target), run, target, sender, world, turn };
+  }
+
+  const input = {
+    prompt: "Which version?",
+    mode: "required",
+    options: [
+      { label: "Stable", value: "stable" },
+      { label: "Current", value: "current" },
+    ],
+  };
+
+  it("leaves an owner's manual retry independent of the earlier sender", async () => {
+    await withTestHarness(async (h) => {
+      const f = await peers(h);
+
+      await endTurn(f.world, f.turn, "failed");
+
+      const retried = await ownerRequest(
+        f.world,
+        `/threads/${f.target}/retry`,
+        {},
+      );
+
+      expect(retried.status).toBe(200);
+      await startSubmittedTurn(f.world, f.target);
+      await f.run({ action: "open", questions: [input] });
+      const snapshot = await f.snapshot();
+      expect(snapshot.questions).toHaveLength(1);
+      expect(snapshot.linkedQuestions ?? []).toEqual([]);
+    });
+  });
+  it("does not borrow the previous sender after a steer", async () => {
+    await withTestHarness(async (h) => {
+      const f = await peers(h);
+      await ownerSend(f.world, f.target, "Change scope");
+      await acceptSteer(f.world, f.turn);
+      await f.run({ action: "open", questions: [input] });
+      expect((await f.snapshot()).linkedQuestions ?? []).toEqual([]);
+    });
+  });
+  it("rejects a stale provider card after the sending chat is archived", async () => {
+    await withTestHarness(async (h) => {
+      const f = await peers(h);
+
+      const registered = h.deps.pendingInteractions.registerPendingInteraction({
+        interaction: {
+          ...f.turn,
+          providerId: "codex",
+          providerThreadId: f.world.providerThreadIds.get(f.target)!,
+          providerRequestId: "provider-before-archive",
+          payload: createUserQuestionPayload(),
+        },
+      });
+
+      if (registered.outcome !== "created")
+        throw new Error("Missing provider question");
+      const [link] = (await f.snapshot()).linkedQuestions!;
+      const interactionId = registered.interaction.id;
+
+      archiveThread(h.db, h.hub, f.sender.id);
+      expect((await f.snapshot()).linkedQuestions ?? []).toEqual([]);
+
+      const response = await f.answer({
+        kind: "provider",
+        interactionId,
+        sourceThreadId: f.sender.id,
+        requestId: link!.requestId,
+        resolution: createUserAnswerResolution(),
+      });
+
+      expect(response.status).toBe(409);
+      expect(getPendingInteraction(h.db, interactionId)?.status).toBe(
+        "pending",
+      );
+    });
+  });
+  it("leaves a revoked sender unable to submit but keeps the original actionable", async () => {
+    await withTestHarness(async (h) => {
+      const f = await peers(h);
+      const q = await f.run({ action: "open", questions: [input] });
+      const [link] = (await f.snapshot()).linkedQuestions!;
+
+      const answers = [
+        { id: q.id, revision: q.revision, answer: { selected: ["stable"] } },
+      ];
+
+      archiveThread(h.db, h.hub, f.sender.id);
+      expect((await f.snapshot()).linkedQuestions ?? []).toEqual([]);
+      expect(
+        (
+          await f.answer({
+            kind: "native",
+            sourceThreadId: f.sender.id,
+            requestId: link!.requestId,
+            answers,
+          })
+        ).status,
+      ).toBe(409);
+      expect((await f.run({ action: "answers", answers }, false)).state).toBe(
+        "answered",
+      );
+    });
+  });
+  it("rechecks the sender when access changes during answer preparation", async () => {
+    await withTestHarness(async (h) => {
+      const f = await peers(h);
+      const q = await f.run({ action: "open", questions: [input] });
+      const [link] = (await f.snapshot()).linkedQuestions!;
+      const prepare = threadCommands.buildExecutionOptions;
+
+      const hook = vi
+        .spyOn(threadCommands, "buildExecutionOptions")
+        .mockImplementationOnce(async (...args) => {
+          const options = await prepare(...args);
+          archiveThread(h.db, h.hub, f.sender.id);
+
+          return options;
+        });
+
+      try {
+        expect(
+          (
+            await f.answer({
+              kind: "native",
+              sourceThreadId: f.sender.id,
+              requestId: link!.requestId,
+              answers: [
+                {
+                  id: q.id,
+                  revision: q.revision,
+                  answer: { selected: ["stable"] },
+                },
+              ],
+            })
+          ).status,
+        ).toBe(409);
+        expect(hook).toHaveBeenCalledOnce();
+        expect((await f.snapshot()).questions).toMatchObject([
+          { id: q.id, state: "open" },
+        ]);
+        expect(listQueuedThreadMessages(h.db, f.target)).toHaveLength(0);
+      } finally {
+        hook.mockRestore();
+      }
+    });
+  });
+  it("binds native decisions to their revision and rejects unrelated answers in a batch", async () => {
+    await withTestHarness(async (h) => {
+      const f = await peers(h);
+      const run = f.run;
+      const q = await run({ action: "open", questions: [input] });
+
+      const other = await run(
+        { action: "open", questions: [{ ...input, prompt: "Unrelated" }] },
+        false,
+      );
+
+      const snapshot = await f.snapshot();
+      expect(snapshot.questions).toHaveLength(2);
+      expect(snapshot.linkedQuestions).toMatchObject([
+        { kind: "native", questionId: q.id, revision: 1 },
+      ]);
+      const link = snapshot.linkedQuestions![0]!;
+      const answer = { selected: ["stable"] };
+      const one = { id: q.id, revision: q.revision, answer };
+
+      const command = {
+        kind: "native",
+        requestId: link.requestId,
+        sourceThreadId: f.sender.id,
+        answers: [one],
+      };
+
+      expect(
+        (
+          await f.answer({
+            ...command,
+            answers: [one, { id: other.id, revision: other.revision, answer }],
+          })
+        ).status,
+      ).toBe(409);
+      expect((await f.snapshot()).questions).toHaveLength(2);
+
+      const changed = await run({
+        action: "update",
+        id: q.id,
+        revision: q.revision,
+        question: { ...input, prompt: "Which tag?" },
+      });
+
+      expect((await f.answer(command)).status).toBe(409);
+      expect((await f.snapshot()).linkedQuestions).toMatchObject([
+        { questionId: q.id, revision: changed.revision },
+      ]);
+
+      const latest = {
+        ...command,
+        answers: [{ ...one, revision: changed.revision }],
+      };
+
+      expect((await f.answer(latest)).status).toBe(200);
+      expect((await f.answer(latest)).status).toBe(200);
+      expect(
+        (
+          await f.answer({
+            ...latest,
+            answers: [
+              { ...latest.answers[0], answer: { selected: ["current"] } },
+            ],
+          })
+        ).status,
+      ).toBe(409);
+      const remaining = await f.snapshot();
+      expect(remaining.questions.map((q) => q.id)).toEqual([other.id]);
+      expect(remaining.linkedQuestions ?? []).toEqual([]);
     });
   });
 });

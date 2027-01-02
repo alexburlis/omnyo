@@ -26,6 +26,8 @@ import {
 } from "@omnyo/host-daemon-contract/hono-typed-routes";
 import {
   attentionCommandSchema,
+  linkedAnswerCommandSchema,
+  type LinkedAnswerResult,
   chatRequestCommandSchema,
 } from "../api/thread-attention.js";
 import {
@@ -167,6 +169,11 @@ export const attentionRoutes = {
   snapshot: getRoute(
     "/thread-attention",
     jsonResponse<ThreadAttentionSnapshot>(),
+  ),
+  answerLinked: postRoute(
+    "/threads/:id/attention/linked-answer",
+    jsonRequest(linkedAnswerCommandSchema),
+    jsonResponse<LinkedAnswerResult>(),
   ),
   command: postRoute(
     "/threads/:id/attention",
