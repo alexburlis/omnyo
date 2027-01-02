@@ -645,6 +645,10 @@ export function compactClosingInstructions(
     "Check Tidy obligations even for trivial edits.",
   ];
 
+  if (toolNames.has("parallel_tasks")) {
+    steps.push("Use parallel_tasks when faster.");
+  }
+
   const reports: string[] = [];
   const guidance: string[] = [];
 
@@ -977,22 +981,24 @@ export function deriveThreadContextCatalog(args: {
   const projectedTools: DynamicTool[] = [];
 
   let hasDeferredLookupTool = false;
-  let hasPluginTool = false;
+
+  const hasPluginTool = args.selectedTools.some(
+    (record) => record.pluginId !== null,
+  );
 
   const sortedTools = [...args.selectedTools].sort((left, right) =>
     left.tool.name.localeCompare(right.tool.name),
   );
 
   for (const record of sortedTools) {
-    if (record.pluginId !== null) {
-      hasPluginTool = true;
-    }
-
     const classification =
       record.pluginId === null ? null : classifyPluginId(record.pluginId);
 
+    // INVARIANT: A standalone core tool must remain callable without a plugin catalog.
     const exposure =
-      record.pluginId === null && record.tool.name === "parallel_tasks"
+      !hasPluginTool &&
+      record.pluginId === null &&
+      record.tool.name === "parallel_tasks"
         ? "eager"
         : classifyToolExposure(classification, args.discoveryStrategy);
 

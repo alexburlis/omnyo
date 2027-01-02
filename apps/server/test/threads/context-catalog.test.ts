@@ -85,16 +85,16 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
         workspaceAgentInstructions: null,
       };
 
+      const parallelTask = {
+        tool: PARALLEL_TASKS_TOOL,
+        pluginId: null,
+        instructions: null,
+        registeredInputSchema: PARALLEL_TASKS_TOOL.inputSchema,
+      };
+
       const parallel = deriveThreadContextCatalog({
         ...input,
-        selectedTools: [
-          {
-            tool: PARALLEL_TASKS_TOOL,
-            pluginId: null,
-            instructions: null,
-            registeredInputSchema: PARALLEL_TASKS_TOOL.inputSchema,
-          },
-        ],
+        selectedTools: [parallelTask],
       });
 
       expect(parallel.dynamicTools).toContainEqual(
@@ -111,11 +111,33 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
         }),
       );
 
+      const combined = deriveThreadContextCatalog({
+        ...input,
+        selectedTools: [parallelTask, ...selectedTools],
+      });
+
+      const exposure =
+        discoveryStrategy === "static-full"
+          ? "eager"
+          : discoveryStrategy === "lookup-activation"
+            ? "deferred-lookup"
+            : "deferred-native";
+
+      expect(combined.instructions).toContain("parallel_tasks");
+      expect(combined.dynamicTools).toContainEqual(
+        expect.objectContaining({ ...PARALLEL_TASKS_TOOL, exposure }),
+      );
+      expect(combined.eligibleToolByName.get("parallel_tasks")).toMatchObject({
+        exposure,
+        effectiveInputSchema: PARALLEL_TASKS_TOOL.inputSchema,
+      });
+
       const manual = deriveThreadContextCatalog({
         ...input,
         selectedTools,
       });
 
+      expect(manual.instructions).not.toContain("parallel_tasks");
       expect(manual.instructions).toContain(
         "Batch authorized independent reads when supported.",
       );
