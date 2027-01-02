@@ -210,6 +210,7 @@ const unpackagedInputs = new Set([
   "scripts/run-parallel.mjs",
   "scripts/start-omnyo-launcher.mjs",
   "scripts/start-omnyo.mjs",
+  "scripts/supervisor.mjs",
   "scripts/sync-design-system.mjs",
   "scripts/sync-turbo-plugin-tasks.mjs",
   "scripts/test-modes.mjs",
@@ -227,6 +228,7 @@ export function isUnpackagedInput(path) {
     ) ||
     path.startsWith("tools/oxlint/") ||
     path.startsWith("scripts/fleet-eval/") ||
-    path.startsWith("scripts/performance-actions/")
+    path.startsWith("scripts/performance-actions/") ||
+    path.startsWith("scripts/supervisor/")
   );
 }
