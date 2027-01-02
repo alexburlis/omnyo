@@ -119,6 +119,7 @@ const launcherEnvironment: ReuseThreadOption = {
 
 function renderDock({
   project = omnyoProject,
+  projects = [omnyoProject, stratoclash],
   projectless = false,
   locked = false,
   compact = false,
@@ -132,6 +133,7 @@ function renderDock({
   worktreeOptions = [],
 }: {
   project?: typeof omnyoProject;
+  projects?: { id: string; name: string }[];
   projectless?: boolean;
   locked?: boolean;
   compact?: boolean;
@@ -152,14 +154,11 @@ function renderDock({
       : {
           where,
           defaultThreadMachineId: MAC,
-          rankedProjectIds: [omnyoProject.id, stratoclash.id],
+          rankedProjectIds: projects.map(({ id }) => id),
           select,
         },
     project: {
-      projects: [omnyoProject, stratoclash].map(({ id, name }) => ({
-        id,
-        name,
-      })),
+      projects,
       value: projectless ? null : project.id,
       onChange: onProjectChange,
       allowNoProject: true,
@@ -215,6 +214,17 @@ afterEach(() => {
 });
 
 describe("NewChatDock", () => {
+  it("allows picking the last of 24 projects directly in the dock", () => {
+    const projects = Array.from({ length: 24 }, (_, i) => ({
+      id: `project_${i}`,
+      name: `Project ${i + 1}`,
+    }));
+
+    const { onProjectChange } = renderDock({ projects, projectless: true });
+    fireEvent.click(screen.getByTitle("Project 24"));
+    expect(onProjectChange).toHaveBeenCalledExactlyOnceWith("project_23");
+  });
+
   it.each([
     ["ArrowLeft", stratoclash.id],
     ["ArrowRight", omnyoProject.id],

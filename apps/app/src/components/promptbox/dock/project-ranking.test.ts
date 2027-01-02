@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   adjacentProject,
-  visibleProjectIds,
   rankLauncherProjects,
   type RankableProject,
 } from "./project-ranking";
@@ -102,7 +101,7 @@ describe("rankLauncherProjects", () => {
   });
 });
 
-describe("visibleProjectIds", () => {
+describe("adjacentProject", () => {
   const ranked = [
     "omnyo",
     "paraspeech",
@@ -114,17 +113,6 @@ describe("visibleProjectIds", () => {
     "hardware",
   ];
 
-  it("keeps ranked order while the pick is visible", () => {
-    expect(visibleProjectIds(ranked, "sledge")).toEqual(ranked.slice(0, 7));
-  });
-
-  it("keeps a pick beyond the first seven visible without adding a row", () => {
-    expect(visibleProjectIds(ranked, "hardware")).toEqual([
-      "hardware",
-      ...ranked.slice(0, 6),
-    ]);
-  });
-
   it("cycles through hidden projects and wraps in both directions", () => {
     expect(adjacentProject(ranked, "prim", 1)).toBe("hardware");
     expect(adjacentProject(ranked, "hardware", 1)).toBe("omnyo");
@@ -132,16 +120,5 @@ describe("visibleProjectIds", () => {
     expect(adjacentProject(ranked, null, 1)).toBe("omnyo");
     expect(adjacentProject(ranked, null, -1)).toBe("hardware");
     expect(adjacentProject([], null, 1)).toBeUndefined();
-  });
-
-  it("preserves the ranked list for projectless chats", () => {
-    expect(visibleProjectIds(ranked, null)).toEqual(ranked.slice(0, 7));
-  });
-
-  it("does not duplicate a selected project in a short list", () => {
-    expect(visibleProjectIds(["omnyo", "prim"], "prim")).toEqual([
-      "omnyo",
-      "prim",
-    ]);
   });
 });
