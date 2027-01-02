@@ -649,7 +649,7 @@ export function ProviderQuestion() {
   return (
     <Frame
       label="provider question"
-      hint="asked through the agent's own tool; Cancel stops the turn"
+      hint="Later minimizes the question and keeps the draft."
     >
       <Stage
         width={1100}
@@ -657,7 +657,7 @@ export function ProviderQuestion() {
         decision={questionRequest([providerQuestion], {
           key: "pi:story",
           source: "provider",
-          cancelLabel: "Cancel",
+          cancelLabel: "Later",
           interactionId: "pi_story",
         })}
         context={backgroundContext}

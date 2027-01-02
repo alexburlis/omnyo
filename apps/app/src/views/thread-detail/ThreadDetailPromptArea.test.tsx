@@ -1394,6 +1394,45 @@ describe("Decision view hosting", () => {
   });
 });
 
+it("offers the linked question above the sender composer without blocking its own messages", () => {
+  testQueryClient.setQueryData(threadAttentionQueryKey, {
+    questions: [
+      threadQuestionSchema.parse({
+        id: "linked",
+        threadId: "thr_destination",
+        revision: 1,
+        question: { prompt: "Choose a folder", mode: "required" },
+        state: "open",
+        answer: null,
+        queuedMessageId: null,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    ],
+    callbacks: [],
+    linkedQuestions: [
+      {
+        sourceThreadId: "thr_1",
+        threadId: "thr_destination",
+        title: "Other chat",
+        projectId: "proj_1",
+        requestId: "request",
+        kind: "native",
+        questionId: "linked",
+        revision: 1,
+      },
+    ],
+  } satisfies ThreadAttentionSnapshot);
+  renderPromptArea();
+  const card = screen.getByTestId("linked-native-question");
+  expect(within(card).getByText("Choose a folder")).toBeTruthy();
+  expect(within(card).queryByRole("button", { name: /Stop/u })).toBeNull();
+  expect(screen.getByTestId("composer-hidden").textContent).toBe("false");
+  expect(screen.getByTestId("submit-mode").textContent).not.toContain(
+    "pending-interaction",
+  );
+});
+
 it("shows incoming waiting chats without a question or outgoing wait", () => {
   const attention: ThreadAttentionSnapshot = {
     questions: [],

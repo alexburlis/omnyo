@@ -17,6 +17,7 @@ export interface DecisionViewRequestIdentity {
 export interface DecisionViewPresentation {
   hosted: boolean;
   expanded: boolean;
+  minimized: boolean;
   minimize: () => void;
   expand: () => void;
 }
@@ -233,5 +234,11 @@ export function useDecisionViewPresentation(
     expandDecisionRequest(threadId, { key, optional });
   }, [key, optional, threadId]);
 
-  return { hosted, expanded, minimize, expand };
+  return {
+    hosted,
+    expanded,
+    minimized: key !== null && state.minimizedKeys.has(key),
+    minimize,
+    expand,
+  };
 }
